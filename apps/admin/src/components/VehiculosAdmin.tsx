@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { PastillaDePapeles } from './Papeles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Car, Check, Pencil, Plus, Search } from 'lucide-react';
+import { Car, Check, Plus, Search } from 'lucide-react';
 import type { VehicleType } from '@tax/shared';
 import { VEHICLE_TYPES, VEHICLE_TYPE_LABEL } from '@tax/shared';
 import { Banner, Button, Card, EmptyState, Field, Input, Modal, Select, StatusPill, cn, useToast } from '@tax/ui';
@@ -32,6 +34,8 @@ export interface Vehiculo {
   rtoExpiresOn: string | null;
   /** Campos adicionales de la oficina, por id del campo. */
   extra: Record<string, string>;
+  /** Lo primero que se le vence (`AAAA-MM-DD`), o nulo si no tiene fechas. */
+  papelesVence?: string | null;
   /** Conductores vigentes que lo tienen permitido. */
   conductores: number;
   /** Quiénes son: los conductores que lo pueden manejar. */
@@ -191,6 +195,7 @@ export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
   const vehiculos = useVehiculos();
   const [busqueda, setBusqueda] = useState('');
   const [editando, setEditando] = useState<Vehiculo | 'nuevo' | null>(null);
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
 
@@ -255,20 +260,37 @@ export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
           <table className="w-full text-left text-base">
             <thead className="border-b border-line bg-surface-sunk text-micro uppercase tracking-[0.07em] text-ink-muted">
               <tr>
-                <th className="px-4 py-2 font-semibold">Interno</th>
+                <th className="px-4 py-2 font-semibold">Móvil</th>
                 <th className="px-4 py-2 font-semibold">Placa</th>
                 <th className="px-4 py-2 font-semibold">Tipo</th>
                 <th className="hidden px-4 py-2 font-semibold sm:table-cell">Marca</th>
                 <th className="px-4 py-2 font-semibold">Conductores</th>
+                <th className="px-4 py-2 font-semibold">Papeles</th>
                 <th className="px-4 py-2 font-semibold">Estado</th>
                 {gestionar ? <th className="px-4 py-2" /> : null}
               </tr>
             </thead>
             <tbody>
               {filas.map((v) => (
-                <tr key={v.id} className={cn('border-b border-line last:border-0', !v.active && 'text-ink-muted')}>
-                  <td className="px-4 py-2.5 font-mono">{v.internalNumber ?? '—'}</td>
-                  <td className="px-4 py-2.5 font-mono font-medium">{v.plate}</td>
+                <tr
+                  key={v.id}
+                  // Un clic abre la ficha completa del vehículo (29/11/2026).
+                  onClick={() => navigate(`/flota/vehiculo/${v.id}`)}
+                  className={cn(
+                    'cursor-pointer border-b border-line transition-colors duration-150 last:border-0 hover:bg-surface-sunk',
+                    !v.active && 'text-ink-muted',
+                  )}
+                >
+                  <td className="px-4 py-2.5">
+                    {v.internalNumber ? (
+                      <span className="tnum rounded bg-ink px-1.5 py-0.5 text-caption font-semibold text-on-ink">{v.internalNumber}</span>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="tnum rounded-sm border border-ink bg-[var(--plate)] px-1.5 font-mono text-caption text-ink">{v.plate}</span>
+                  </td>
                   <td className="px-4 py-2.5">
                     {VEHICLE_TYPE_LABEL[v.type]} · {v.capacity}
                   </td>
@@ -277,20 +299,21 @@ export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
                     {v.modelYear ? ` ${v.modelYear}` : ''}
                   </td>
                   <td className="px-4 py-2.5 tnum">{v.conductores}</td>
+                  <td className="px-4 py-2.5">{v.active ? <PastillaDePapeles fecha={v.papelesVence} /> : null}</td>
                   <td className="px-4 py-2.5">
                     <StatusPill tone={v.active ? 'positive' : 'neutral'}>{v.active ? 'Activo' : 'Inactivo'}</StatusPill>
                   </td>
                   {gestionar ? (
                     <td className="px-4 py-2.5">
                       <div className="flex justify-end gap-1.5">
-                        <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={() => setEditando(v)}>
-                          Editar
-                        </Button>
                         <Button
                           size="sm"
                           variant="secondary"
                           loading={cambiarActivo.isPending && cambiarActivo.variables?.id === v.id}
-                          onClick={() => cambiarActivo.mutate(v)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            cambiarActivo.mutate(v);
+                          }}
                         >
                           {v.active ? 'Desactivar' : 'Activar'}
                         </Button>

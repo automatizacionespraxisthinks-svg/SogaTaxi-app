@@ -455,10 +455,16 @@ export function GestionConductor({
   suspender,
   eliminar = false,
   rideCode,
+  enFicha = false,
 }: {
   driver: Driver;
   gestionar: boolean;
   suspender: boolean;
+  /**
+   * Dentro de la ficha completa (29/11/2026): los datos ya se editan ahí, así
+   * que aquí no se repite «Editar datos» ni se pide la cédula.
+   */
+  enFicha?: boolean;
   /** Si quien mira tiene «Eliminar conductores». */
   eliminar?: boolean;
   /** Su carrera en curso, si tiene: con ella no se puede eliminar. */
@@ -469,7 +475,7 @@ export function GestionConductor({
   const toast = useToast();
   const qc = useQueryClient();
 
-  const cedula = useCedula(driver.id, gestionar);
+  const cedula = useCedula(driver.id, gestionar && !enFicha);
   const dispositivos = useQuery({
     queryKey: ['dispositivos', driver.id],
     queryFn: () => api.get<Dispositivo[]>(`/v1/admin/drivers/${driver.id}/devices`),
@@ -567,7 +573,7 @@ export function GestionConductor({
         <SectionLabel>Gestión</SectionLabel>
 
         <div className="mt-2 space-y-3 rounded-md border border-line p-3">
-          {gestionar ? (
+          {gestionar && !enFicha ? (
             <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
               <div className="min-w-0">
                 <p className="text-base text-ink">Datos del conductor</p>

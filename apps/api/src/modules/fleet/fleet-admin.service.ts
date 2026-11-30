@@ -90,11 +90,37 @@ export interface CambiosVehiculo {
   brand?: string | null;
   modelYear?: number | null;
   ownerName?: string | null;
+  /** El celular del propietario y los números de los documentos: opcionales. */
+  ownerPhone?: string | null;
+  soatNumber?: string | null;
+  rtoNumber?: string | null;
+  /* La ficha completa del vehículo (29/11/2026). */
+  fuel?: string | null;
+  engineNumber?: string | null;
+  chassisNumber?: string | null;
+  weightKg?: number | null;
+  registeredOn?: string | null;
+  /** La cédula del propietario, solo dígitos; nula la borra. Va cifrada. */
+  ownerCedula?: string | null;
   /** `AAAA-MM-DD`, o nulo para borrarla. */
   soatExpiresOn?: string | null;
   rtoExpiresOn?: string | null;
   /** Campos adicionales, por id del campo; vacío borra el valor. */
   extra?: Record<string, string>;
+}
+
+/**
+ * Para la bitácora: la dirección, la fecha de nacimiento y el contacto de
+ * emergencia se dicen como «registrado» o vacío, nunca con su valor. La
+ * bitácora es de solo inserción, y al eliminar a un conductor sus datos
+ * personales tienen que desaparecer de verdad.
+ */
+function sinDatosDeLaCasa<T extends Record<string, unknown>>(fila: T): Record<string, unknown> {
+  const copia: Record<string, unknown> = { ...fila };
+  for (const campo of ['address', 'birthDate', 'emergencyName', 'emergencyPhone']) {
+    if (campo in copia) copia[campo] = copia[campo] ? 'registrado' : null;
+  }
+  return copia;
 }
 
 export interface CambiosConductor {
@@ -110,6 +136,14 @@ export interface CambiosConductor {
   /** `AAAA-MM-DD`, o nulo para borrarla. */
   licenseExpiresOn?: string | null;
   licenseRestriction?: string | null;
+  /* La ficha completa (29/11/2026): todo opcional; vacío o nulo lo borra. */
+  licenseNumber?: string | null;
+  licenseCategory?: string | null;
+  address?: string | null;
+  /** `AAAA-MM-DD`. */
+  birthDate?: string | null;
+  emergencyName?: string | null;
+  emergencyPhone?: string | null;
   /** Campos adicionales, por id del campo; vacío borra el valor. */
   extra?: Record<string, string>;
 }
@@ -244,6 +278,12 @@ export class FleetAdminService {
         capacidades: drivers.capacidades,
         licenseExpiresOn: drivers.licenseExpiresOn,
         licenseRestriction: drivers.licenseRestriction,
+        licenseNumber: drivers.licenseNumber,
+        licenseCategory: drivers.licenseCategory,
+        address: drivers.address,
+        birthDate: drivers.birthDate,
+        emergencyName: drivers.emergencyName,
+        emergencyPhone: drivers.emergencyPhone,
         extra: drivers.extra,
       })
       .from(drivers)
@@ -268,7 +308,16 @@ export class FleetAdminService {
       ? capacidades.some(esMedioElectronico) || soloMarcaVieja
       : (cambios.aceptaPagoElectronico ?? antes.aceptaPagoElectronico);
 
+    // Lo que no viene se queda como estaba; lo que viene vacío o nulo se borra.
+    const opcional = (nuevo: string | null | undefined, actual: string | null) =>
+      nuevo === undefined ? actual : nuevo?.trim() || null;
     const despues = {
+      licenseNumber: opcional(cambios.licenseNumber, antes.licenseNumber),
+      licenseCategory: opcional(cambios.licenseCategory, antes.licenseCategory)?.toUpperCase() ?? null,
+      address: opcional(cambios.address, antes.address),
+      birthDate: cambios.birthDate === undefined ? antes.birthDate : cambios.birthDate,
+      emergencyName: opcional(cambios.emergencyName, antes.emergencyName),
+      emergencyPhone: opcional(cambios.emergencyPhone, antes.emergencyPhone),
       name: cambios.name?.trim() ?? antes.name,
       phone: cambios.phone?.trim() ?? antes.phone,
       active: cambios.active ?? antes.active,
@@ -316,9 +365,10 @@ export class FleetAdminService {
             action: accion,
             entity: 'drivers',
             entityId: antes.code,
-            before: antes,
-            // La cédula no queda en la bitácora: solo que se cambió.
-            after: cedula ? { ...despues, cedula: 'actualizada' } : despues,
+            // Ni la cédula ni los datos de la casa quedan en la bitácora, que
+            // no se borra: solo que se cambiaron.
+            before: sinDatosDeLaCasa(antes),
+            after: cedula ? { ...sinDatosDeLaCasa(despues), cedula: 'actualizada' } : sinDatosDeLaCasa(despues),
             ip: actor.ip,
           },
           tx as unknown as Database,
@@ -643,6 +693,12 @@ export class FleetAdminService {
             phone: null,
             licenseExpiresOn: null,
             licenseRestriction: null,
+            licenseNumber: null,
+            licenseCategory: null,
+            address: null,
+            birthDate: null,
+            emergencyName: null,
+            emergencyPhone: null,
             // No es un hash válido: ningún PIN puede coincidir con él.
             pinHash: '!eliminado',
             suspendidoHasta: null,
@@ -866,6 +922,14 @@ export class FleetAdminService {
         brand: vehicles.brand,
         modelYear: vehicles.modelYear,
         ownerName: vehicles.ownerName,
+        ownerPhone: vehicles.ownerPhone,
+        soatNumber: vehicles.soatNumber,
+        rtoNumber: vehicles.rtoNumber,
+        fuel: vehicles.fuel,
+        engineNumber: vehicles.engineNumber,
+        chassisNumber: vehicles.chassisNumber,
+        weightKg: vehicles.weightKg,
+        registeredOn: vehicles.registeredOn,
         soatExpiresOn: vehicles.soatExpiresOn,
         rtoExpiresOn: vehicles.rtoExpiresOn,
         extra: vehicles.extra,
@@ -887,6 +951,14 @@ export class FleetAdminService {
       brand: texto(cambios.brand, antes.brand),
       modelYear: cambios.modelYear === undefined ? antes.modelYear : cambios.modelYear,
       ownerName: texto(cambios.ownerName, antes.ownerName),
+      ownerPhone: texto(cambios.ownerPhone, antes.ownerPhone),
+      soatNumber: texto(cambios.soatNumber, antes.soatNumber),
+      rtoNumber: texto(cambios.rtoNumber, antes.rtoNumber),
+      fuel: texto(cambios.fuel, antes.fuel),
+      engineNumber: texto(cambios.engineNumber, antes.engineNumber),
+      chassisNumber: texto(cambios.chassisNumber, antes.chassisNumber),
+      weightKg: cambios.weightKg === undefined ? antes.weightKg : cambios.weightKg,
+      registeredOn: cambios.registeredOn === undefined ? antes.registeredOn : cambios.registeredOn,
       soatExpiresOn: cambios.soatExpiresOn === undefined ? antes.soatExpiresOn : cambios.soatExpiresOn,
       rtoExpiresOn: cambios.rtoExpiresOn === undefined ? antes.rtoExpiresOn : cambios.rtoExpiresOn,
       extra: cambios.extra ? await this.extraValidado('vehiculo', antes.extra, cambios.extra) : antes.extra,
@@ -902,7 +974,19 @@ export class FleetAdminService {
 
     try {
       await this.db.transaction(async (tx) => {
-        await tx.update(vehicles).set({ ...despues, updatedAt: new Date() }).where(eq(vehicles.id, vehicleId));
+        // La cédula del propietario va cifrada y no entra en la bitácora.
+        const cedulaDelPropietario =
+          cambios.ownerCedula === undefined
+            ? {}
+            : {
+                ownerDocumentEncrypted: cambios.ownerCedula
+                  ? encryptColumn(loadEnv().ENCRYPTION_KEY, cambios.ownerCedula.replace(/\D/g, ''))
+                  : null,
+              };
+        await tx
+          .update(vehicles)
+          .set({ ...despues, ...cedulaDelPropietario, updatedAt: new Date() })
+          .where(eq(vehicles.id, vehicleId));
         await this.audit.record(
           {
             actorId: actor.id,
@@ -1063,6 +1147,13 @@ export class FleetAdminService {
         soatExpiresOn: vehicles.soatExpiresOn,
         rtoExpiresOn: vehicles.rtoExpiresOn,
         extra: vehicles.extra,
+        /** Lo primero que se le vence, contando lo que agregó la oficina. */
+        papelesVence: sql<string | null>`(
+          select least("vehicles"."soat_expires_on", "vehicles"."rto_expires_on", min(doc.vence_el))::text
+          from (select 1) uno
+          left join documents doc on doc.vehicle_id = "vehicles"."id"
+            and exists (select 1 from document_types t where t.id = doc.type_id and t.activo)
+        )`,
         /*
          * Cuántos conductores vigentes lo tienen permitido.
          *

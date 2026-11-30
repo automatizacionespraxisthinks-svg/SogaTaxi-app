@@ -22,6 +22,7 @@ import {
   telefonoColombiano,
   type MedioDePago,
   type RideStatus,
+  MAX_CARRERAS_ACTIVAS,
 } from '@tax/shared';
 import { zodBody } from '../../common/zod.pipe';
 import { AppError } from '../../common/problem';
@@ -49,7 +50,21 @@ const listQuerySchema = z.object({
         ?.split(',')
         .filter((s): s is RideStatus => RIDE_STATUSES.includes(s as RideStatus)),
     ),
-  limit: z.coerce.number().int().min(1).max(500).default(200),
+  limit: z.coerce.number().int().min(1).max(1000).default(200),
+  /** Días de Sogamoso, `AAAA-MM-DD`, los dos incluidos. */
+  desde: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    // Que exista: «2027-02-30» llegaba a Postgres y respondía un error 500.
+    .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), 'Esa fecha no existe').optional(),
+  hasta: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    // Que exista: «2027-02-30» llegaba a Postgres y respondía un error 500.
+    .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), 'Esa fecha no existe').optional(),
+  q: z.string().trim().max(80).optional(),
+  /** Solo las que registró esta persona de la oficina. */
+  creadaPor: z.string().uuid().optional(),
 });
 
 const addressSchema = z.object({
@@ -105,8 +120,12 @@ export class AdminRidesController {
     @Req() request: FastifyRequest,
     @Body(zodBody(crearCarreraOficinaSchema)) body: z.infer<typeof crearCarreraOficinaSchema>,
   ) {
+    // `otroTaxi`: el cliente ya tiene una carrera y pide uno más. La carrera
+    // nueva se numera después de las que tiene, que es lo que le permite
+    // convivir con ellas; sin eso, la base rechaza la segunda.
+    const { otroTaxi, ...pedido } = body;
     return this.rides.create(
-      { ...body, numeroEnPedido: 1, line: LINEA_OFICINA },
+      { ...pedido, numeroEnPedido: otroTaxi ? Math.min(otroTaxi + 1, MAX_CARRERAS_ACTIVAS) : 1, line: LINEA_OFICINA },
       operator(request),
     );
   }
@@ -134,7 +153,7 @@ export class AdminRidesController {
 
   @Get()
   list(@Query(zodBody(listQuerySchema)) query: z.infer<typeof listQuerySchema>) {
-    return this.rides.list(query.status, query.limit);
+    return this.rides.list(query.status, query.limit, { desde: query.desde, hasta: query.hasta, q: query.q, creadaPor: query.creadaPor });
   }
 
   @Get(':rideId')

@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { CreateRideInput, MedioDePago, Point, RideStatus, TransitionActor } from '@tax/shared';
 import {
@@ -25,6 +25,7 @@ import {
   rides,
   vehicles,
   wahaSessions,
+  users,
 } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { AuditService } from '../audit/audit.service';
@@ -739,9 +740,23 @@ export class RidesService {
         customerName: customers.name,
         customerPhone: customers.phone,
         customerEsPrueba: customers.esPrueba,
+        /*
+         * Para el listado de Carreras (29/11/2026): quién la registró en la
+         * oficina y qué taxi la llevó. El conductor y el carro van con la
+         * carrera y no se sacan de la flota en vivo, porque una carrera de
+         * ayer la pudo llevar alguien que hoy no está en turno.
+         */
+        createdByName: users.name,
+        driverName: drivers.name,
+        driverCode: drivers.code,
+        vehiclePlate: vehicles.plate,
+        vehicleInternalNumber: vehicles.internalNumber,
       })
       .from(rides)
-      .innerJoin(customers, eq(customers.id, rides.customerId));
+      .innerJoin(customers, eq(customers.id, rides.customerId))
+      .leftJoin(users, eq(users.id, rides.createdBy))
+      .leftJoin(drivers, eq(drivers.id, rides.driverId))
+      .leftJoin(vehicles, eq(vehicles.id, rides.vehicleId));
   }
 
   private static flatten(row: {
@@ -749,12 +764,22 @@ export class RidesService {
     customerName: string | null;
     customerPhone: string;
     customerEsPrueba: boolean;
+    createdByName?: string | null;
+    driverName?: string | null;
+    driverCode?: string | null;
+    vehiclePlate?: string | null;
+    vehicleInternalNumber?: string | null;
   }) {
     return {
       ...row.ride,
       customerName: row.customerName,
       customerPhone: row.customerPhone,
       customerEsPrueba: row.customerEsPrueba,
+      createdByName: row.createdByName ?? null,
+      driverName: row.driverName ?? null,
+      driverCode: row.driverCode ?? null,
+      vehiclePlate: row.vehiclePlate ?? null,
+      vehicleInternalNumber: row.vehicleInternalNumber ?? null,
     };
   }
 
@@ -867,6 +892,23 @@ export class RidesService {
   async clienteParaLaOficina(telefono: string): Promise<{
     nombre: string | null;
     recogidas: { texto: string; referencia: string | null; punto: Point | null; veces: number }[];
+    /** Cuántas carreras ha pedido y cuántas se cancelaron: una línea para la operadora. */
+    carreras: number;
+    canceladas: number;
+    /**
+     * Las que tiene en curso ahora (29/11/2026): con ellas la operadora
+     * responde «¿dónde está mi taxi?» sin salir de «Nueva carrera», y no le
+     * crea otra por error.
+     */
+    activas: {
+      id: string;
+      code: string;
+      status: RideStatus;
+      recogida: string;
+      driverId: string | null;
+      etaMinutes: number | null;
+      creada: string;
+    }[];
   } | null> {
     const [cliente] = await this.db
       .select({ id: customers.id, name: customers.name })
@@ -904,12 +946,71 @@ export class RidesService {
         veces: 1,
       });
     }
-    return { nombre: cliente.name, recogidas: [...porTexto.values()].slice(0, 4) };
+    const [cuenta] = await this.db
+      .select({
+        carreras: sql<number>`count(*)::int`,
+        canceladas: sql<number>`count(*) filter (where ${rides.status} = 'CANCELLED')::int`,
+      })
+      .from(rides)
+      .where(eq(rides.customerId, cliente.id));
+    const activas = await this.db
+      .select({
+        id: rides.id,
+        code: rides.code,
+        status: rides.status,
+        recogida: rides.pickupText,
+        driverId: rides.driverId,
+        etaMinutes: rides.etaMinutes,
+        creada: rides.createdAt,
+      })
+      .from(rides)
+      .where(and(eq(rides.customerId, cliente.id), inArray(rides.status, [...OPEN_RIDE_STATUSES])))
+      .orderBy(desc(rides.createdAt))
+      .limit(MAX_CARRERAS_ACTIVAS);
+
+    return {
+      nombre: cliente.name,
+      recogidas: [...porTexto.values()].slice(0, 4),
+      carreras: cuenta?.carreras ?? 0,
+      canceladas: cuenta?.canceladas ?? 0,
+      activas: activas.map((a) => ({ ...a, creada: a.creada.toISOString() })),
+    };
   }
 
-  async list(status?: RideStatus[], limit = 100) {
+  /**
+   * El listado del panel. Sin fechas trae las más recientes, como siempre;
+   * con `desde` y `hasta` (días de Sogamoso, los dos incluidos) trae las de
+   * ese periodo, y `q` busca en lo que la operadora tiene a la mano: código,
+   * cliente, celular, dirección, móvil, placa o conductor.
+   */
+  async list(status?: RideStatus[], limit = 100, filtros: { desde?: string; hasta?: string; q?: string; creadaPor?: string } = {}) {
+    const condiciones: SQL[] = [];
+    if (filtros.creadaPor) condiciones.push(eq(rides.createdBy, filtros.creadaPor));
+    if (status?.length) condiciones.push(inArray(rides.status, status));
+    if (filtros.desde) {
+      condiciones.push(gte(rides.createdAt, sql`(${filtros.desde}::date)::timestamp at time zone 'America/Bogota'`));
+    }
+    if (filtros.hasta) {
+      condiciones.push(lt(rides.createdAt, sql`(${filtros.hasta}::date + 1)::timestamp at time zone 'America/Bogota'`));
+    }
+    const q = filtros.q?.trim();
+    if (q) {
+      // `%` y `_` escritos por la operadora se buscan tal cual.
+      const patron = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const soloDigitos = q.replace(/\D/g, '');
+      const busqueda = or(
+        ilike(rides.code, patron),
+        ilike(customers.name, patron),
+        ilike(rides.pickupText, patron),
+        ilike(drivers.name, patron),
+        ilike(vehicles.plate, patron),
+        ilike(vehicles.internalNumber, patron),
+        soloDigitos.length >= 4 ? ilike(customers.phone, `%${soloDigitos}%`) : undefined,
+      );
+      if (busqueda) condiciones.push(busqueda);
+    }
     const query = this.withCustomer().orderBy(desc(rides.createdAt)).limit(limit);
-    const rows = await (status?.length ? query.where(inArray(rides.status, status)) : query);
+    const rows = await (condiciones.length ? query.where(and(...condiciones)) : query);
     return rows.map(RidesService.flatten);
   }
 
@@ -933,7 +1034,9 @@ export class RidesService {
       .limit(1);
 
     if (active) {
-      return { activeRide: RidesService.flatten(active), pendingOffer: null };
+      // Quién de la oficina la registró no es asunto del conductor.
+      const { createdByName: _oficina, ...carrera } = RidesService.flatten(active) as ReturnType<typeof RidesService.flatten> & { createdByName?: unknown };
+      return { activeRide: carrera, pendingOffer: null };
     }
 
     // Una oferta viva que el conductor no vio porque estaba sin cobertura.

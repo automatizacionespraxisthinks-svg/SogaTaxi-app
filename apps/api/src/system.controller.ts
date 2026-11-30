@@ -10,6 +10,7 @@ import { loadEnv } from './config/env';
 import { RequierePermiso, SessionGuard } from './modules/identity/guards';
 import { WahaMonitorService } from './modules/integrations/waha-monitor.service';
 import { GeocodingService } from './modules/pricing/geocoding.service';
+import { versionPublicada } from './app-conductor.controller';
 
 /** Más que esto sin respuesta y el servicio cuenta como caído. */
 const TIEMPO_LIMITE_MS = 3_000;
@@ -66,6 +67,60 @@ export class SystemController {
         heapMb: Math.round(memoria.heapUsed / 1024 / 1024),
         limitMb: limite === null ? null : Math.round(limite / 1024 / 1024),
       },
+    };
+  }
+
+  /**
+   * Conexiones (29/11/2026): lo que el sistema necesita de fuera para
+   * funcionar —WhatsApp, Google, n8n— y la app de los conductores, dicho
+   * para la oficina. Sin versiones de la base ni memoria: eso es `checks`.
+   */
+  @Get('conexiones')
+  @RequierePermiso('sistema.tecnico')
+  async conexiones() {
+    const [whatsapp, n8n, clave, google, app] = await Promise.all([
+      this.whatsapp(),
+      this.n8n(),
+      this.claveDeApi(),
+      this.geocoding.estado(),
+      this.appDeConductores(),
+    ]);
+    return { checkedAt: new Date().toISOString(), whatsapp, n8n, clave, google, app };
+  }
+
+  /** Qué versión está publicada y en cuántos celulares hay una sesión viva. */
+  private async appDeConductores() {
+    const publicada = versionPublicada(this.env);
+    const { rows } = await this.db.execute<{
+      vivos: number;
+      semana: number;
+      conductores: number;
+      al_dia: number;
+      atrasados: number;
+      sin_dato: number;
+    }>(sql`
+      select count(*)::int as vivos,
+             count(*) filter (where dd.last_seen_at > now() - interval '7 days')::int as semana,
+             count(distinct dd.driver_id)::int as conductores,
+             count(*) filter (where dd.app_version >= ${publicada.versionCode ?? 0})::int as al_dia,
+             count(*) filter (where dd.app_version < ${publicada.versionCode ?? 0})::int as atrasados,
+             count(*) filter (where dd.app_version is null)::int as sin_dato
+        from driver_devices dd
+        join drivers d on d.id = dd.driver_id
+       where dd.revoked_at is null and d.active and not d.es_prueba
+    `);
+    const f = rows[0]!;
+    return {
+      versionCode: publicada.versionCode,
+      versionName: publicada.versionName,
+      minVersionCode: publicada.minVersionCode,
+      conEnlace: publicada.url !== null,
+      dispositivos: f.vivos,
+      vistosEnLaSemana: f.semana,
+      conductores: f.conductores,
+      alDia: publicada.versionCode ? f.al_dia : 0,
+      atrasados: publicada.versionCode ? f.atrasados : 0,
+      sinDato: f.sin_dato,
     };
   }
 

@@ -181,7 +181,7 @@ export function generarPdf(
     size: 'A4',
     margin: 40,
     bufferPages: true,
-    info: { Title: opciones.titulo, Author: 'SogaTaxi S.A.' },
+    info: { Title: opciones.titulo, Author: 'SOGATAXI S.A.' },
   });
 
   const partes: Buffer[] = [];

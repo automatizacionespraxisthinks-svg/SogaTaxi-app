@@ -286,7 +286,7 @@ export async function generarExcel(
   },
 ): Promise<Buffer> {
   const libro = new ExcelJS.Workbook();
-  libro.creator = 'SogaTaxi S.A.';
+  libro.creator = 'SOGATAXI S.A.';
   libro.created = new Date();
 
   hojaResumen(libro, periodo, opciones);

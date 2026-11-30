@@ -1,0 +1,1 @@
+ALTER TABLE "driver_devices" ADD COLUMN "app_version" integer;

@@ -1,4 +1,3 @@
-import type { StatusTone } from './labels';
 
 /**
  * Comprobaciones de la página de estado (§10.4).
@@ -41,16 +40,3 @@ export interface SystemChecks {
   };
 }
 
-export const CHECK_STATE_LABEL: Record<CheckState, string> = {
-  ok: 'Operativo',
-  aviso: 'Atención',
-  fallo: 'Con fallo',
-  apagado: 'Sin configurar',
-};
-
-export const CHECK_STATE_TONE: Record<CheckState, StatusTone> = {
-  ok: 'positive',
-  aviso: 'warning',
-  fallo: 'critical',
-  apagado: 'neutral',
-};

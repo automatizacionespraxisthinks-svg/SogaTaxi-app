@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Redis } from 'ioredis';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import {
   MEDIOS_ELECTRONICOS,
@@ -15,16 +15,22 @@ import {
   ACTIVE_RIDE_STATUSES,
   estimateEtaMinutes,
   ZONA_HORARIA_LOCAL,
-  avisosDeDocumentos,
+  DIAS_DE_AVISO_POR_DEFECTO,
+  avisosDeLosDocumentos,
   documentosVencidos,
   finDeSuspension,
   sigueSuspendido,
   type AvisoDeDocumento,
+  type DocumentoConFecha,
 } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
 import { REDIS, redisKeys } from '../../redis/redis.module';
 import {
   reglasDeFlota,
+  documentos,
+  excepcionesDeDocumentos,
+  recordatoriosDeDocumentos,
+  tiposDeDocumento,
   driverDevices,
   driverPositions,
   driverShifts,
@@ -47,21 +53,76 @@ import { isUniqueViolation } from '../../common/pg-errors';
  */
 export const noSuspendido = sql`(${drivers.suspendidoHasta} is null or ${drivers.suspendidoHasta} <= now())`;
 
+const HOY_EN_SOGAMOSO = sql`(now() at time zone 'America/Bogota')::date`;
+
+/** Una excepción en pie para este conductor: lo habilita aunque tenga algo vencido. */
+const conductorHabilitado = sql`exists (
+  select 1 from document_exceptions e
+  where e.driver_id = ${drivers.id} and e.revoked_at is null and e.hasta > now()
+)`;
+
+/** Lo mismo para el carro del turno. */
+const vehiculoHabilitado = sql`exists (
+  select 1 from document_exceptions e
+  where e.vehicle_id = ${vehicles.id} and e.revoked_at is null and e.hasta > now()
+)`;
+
 /**
- * Con el bloqueo por documentos activado, solo quien tiene la licencia, el
- * SOAT y la técnico-mecánica sin vencer (27/11/2026). Una fecha vacía no
- * cuenta como vencida. Dice lo mismo que `documentosVencidos()` de
- * packages/shared, con la fecha de Sogamoso. Necesita `drivers` y `vehicles`
- * en la consulta.
+ * Con el bloqueo por documentos activado, solo quien tiene al día todo lo que
+ * bloquea (27/11/2026; ampliado el 29/11/2026): la licencia, el SOAT y la
+ * técnico-mecánica, que están en sus columnas, y los demás documentos que la
+ * oficina marcó con «bloquea» en «Qué se exige». Una fecha vacía no cuenta
+ * como vencida.
+ *
+ * Los del conductor y los del carro se miran por separado, porque la
+ * excepción también es por separado: habilitar a la persona cubre sus
+ * documentos, y habilitar el carro, los del carro.
+ *
+ * Dice lo mismo que `vencidosQueBloquean()`, con la fecha de Sogamoso.
+ * Necesita `drivers` y `vehicles` en la consulta.
  */
 export const documentosAlDia = sql`(
   not coalesce((select r.bloquear_por_documentos from fleet_rules r where r.id = 1), false)
   or (
-    (${drivers.licenseExpiresOn} is null or ${drivers.licenseExpiresOn} >= (now() at time zone 'America/Bogota')::date)
-    and (${vehicles.soatExpiresOn} is null or ${vehicles.soatExpiresOn} >= (now() at time zone 'America/Bogota')::date)
-    and (${vehicles.rtoExpiresOn} is null or ${vehicles.rtoExpiresOn} >= (now() at time zone 'America/Bogota')::date)
+    (
+      ${conductorHabilitado}
+      or (
+        (${drivers.licenseExpiresOn} is null or ${drivers.licenseExpiresOn} >= ${HOY_EN_SOGAMOSO})
+        and not exists (
+          select 1 from documents d join document_types t on t.id = d.type_id
+          where d.driver_id = ${drivers.id} and t.activo and t.bloquea and d.vence_el < ${HOY_EN_SOGAMOSO}
+        )
+      )
+    )
+    and (
+      ${vehiculoHabilitado}
+      or (
+        (${vehicles.soatExpiresOn} is null or ${vehicles.soatExpiresOn} >= ${HOY_EN_SOGAMOSO})
+        and (${vehicles.rtoExpiresOn} is null or ${vehicles.rtoExpiresOn} >= ${HOY_EN_SOGAMOSO})
+        and not exists (
+          select 1 from documents d join document_types t on t.id = d.type_id
+          where d.vehicle_id = ${vehicles.id} and t.activo and t.bloquea and d.vence_el < ${HOY_EN_SOGAMOSO}
+        )
+      )
+    )
   )
 )`;
+
+/** Una excepción en pie, para decirle al conductor hasta cuándo vale. */
+export interface ExcepcionVigente {
+  /** `conductor` si lo habilita a él; `vehiculo` si habilita un carro suyo. */
+  de: 'conductor' | 'vehiculo';
+  placa?: string;
+  hasta: Date;
+}
+
+/** Lo que la oficina configuró sobre los recordatorios. */
+export interface ReglasDeDocumentos {
+  bloqueo: boolean;
+  diasDeAviso: number[];
+  avisarAlConductor: boolean;
+  avisarALaOficina: boolean;
+}
 
 /** Un vehículo permitido del conductor: del listado maestro o del panel. */
 export interface MovilVinculado {
@@ -370,14 +431,20 @@ export class FleetService {
 
   /* ------------------------------------------------ documentos al día --- */
 
+  /** Las reglas de los documentos: el bloqueo, los plazos y a quién se avisa. */
+  async reglasDeDocumentos(): Promise<ReglasDeDocumentos> {
+    const [regla] = await this.db.select().from(reglasDeFlota).where(eq(reglasDeFlota.id, 1)).limit(1);
+    return {
+      bloqueo: regla?.bloquearPorDocumentos ?? false,
+      diasDeAviso: regla?.diasDeAviso?.length ? regla.diasDeAviso : [...DIAS_DE_AVISO_POR_DEFECTO],
+      avisarAlConductor: regla?.avisarAlConductor ?? true,
+      avisarALaOficina: regla?.avisarALaOficina ?? true,
+    };
+  }
+
   /** Si la empresa activó el bloqueo por documentos vencidos. */
   async bloqueoPorDocumentos(): Promise<boolean> {
-    const [regla] = await this.db
-      .select({ activo: reglasDeFlota.bloquearPorDocumentos })
-      .from(reglasDeFlota)
-      .where(eq(reglasDeFlota.id, 1))
-      .limit(1);
-    return regla?.activo ?? false;
+    return (await this.reglasDeDocumentos()).bloqueo;
   }
 
   async fijarBloqueoPorDocumentos(activo: boolean): Promise<void> {
@@ -388,12 +455,12 @@ export class FleetService {
   }
 
   /**
-   * Lo que el conductor tiene vencido o por vencer: su licencia y los
-   * papeles del carro. Con turno abierto, el carro del turno; sin turno, los
-   * que tiene permitidos, porque todavía no se sabe en cuál va a salir.
+   * Los documentos del conductor con su fecha: su licencia y los papeles del
+   * carro, más lo que la oficina haya agregado en «Qué se exige». Con turno
+   * abierto, el carro del turno; sin turno, los que tiene permitidos, porque
+   * todavía no se sabe en cuál va a salir.
    */
-  async avisosDeDocumentos(driverId: string, soloEsteCarro?: string): Promise<AvisoDeDocumento[]> {
-    const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_HORARIA_LOCAL }).format(new Date());
+  async documentosDelConductor(driverId: string, soloEsteCarro?: string): Promise<DocumentoConFecha[]> {
     const [conductor] = await this.db
       .select({ licencia: drivers.licenseExpiresOn })
       .from(drivers)
@@ -402,23 +469,131 @@ export class FleetService {
     if (!conductor) return [];
 
     const delTurno = soloEsteCarro ?? (await this.openShiftOf(driverId))?.vehicleId;
+    const columnas = {
+      id: vehicles.id,
+      placa: vehicles.plate,
+      soat: vehicles.soatExpiresOn,
+      tecnomecanica: vehicles.rtoExpiresOn,
+    };
     const carros = delTurno
-      ? await this.db
-          .select({ placa: vehicles.plate, soat: vehicles.soatExpiresOn, tecnomecanica: vehicles.rtoExpiresOn })
-          .from(vehicles)
-          .where(eq(vehicles.id, delTurno))
+      ? await this.db.select(columnas).from(vehicles).where(eq(vehicles.id, delTurno))
       : await this.db
-          .select({ placa: vehicles.plate, soat: vehicles.soatExpiresOn, tecnomecanica: vehicles.rtoExpiresOn })
+          .select(columnas)
           .from(vehicleDrivers)
           .innerJoin(vehicles, eq(vehicles.id, vehicleDrivers.vehicleId))
           .where(and(eq(vehicleDrivers.driverId, driverId), eq(vehicles.active, true)));
-    return avisosDeDocumentos(hoy, conductor.licencia, carros);
+
+    const lista: DocumentoConFecha[] = [
+      { clave: 'licencia', nombre: 'Licencia de conducción', fecha: conductor.licencia, avisa: true, bloquea: true },
+    ];
+    for (const carro of carros) {
+      const delCarro = { avisa: true, bloquea: true, placa: carro.placa, vehicleId: carro.id };
+      lista.push(
+        { clave: 'soat', nombre: 'SOAT', fecha: carro.soat, ...delCarro },
+        { clave: 'tecnomecanica', nombre: 'Técnico-mecánica', fecha: carro.tecnomecanica, ...delCarro },
+      );
+    }
+
+    // Los que agregó la oficina: del conductor y de esos carros.
+    const idsDeCarros = carros.map((c) => c.id);
+    const otros = await this.db
+      .select({
+        clave: tiposDeDocumento.clave,
+        nombre: tiposDeDocumento.nombre,
+        avisa: tiposDeDocumento.avisa,
+        bloquea: tiposDeDocumento.bloquea,
+        fecha: documentos.venceEl,
+        vehicleId: documentos.vehicleId,
+      })
+      .from(documentos)
+      .innerJoin(tiposDeDocumento, eq(tiposDeDocumento.id, documentos.tipoId))
+      .where(
+        and(
+          eq(tiposDeDocumento.activo, true),
+          eq(tiposDeDocumento.fijo, false),
+          idsDeCarros.length
+            ? or(eq(documentos.driverId, driverId), inArray(documentos.vehicleId, idsDeCarros))
+            : eq(documentos.driverId, driverId),
+        ),
+      );
+    const placaDe = new Map(carros.map((c) => [c.id, c.placa]));
+    for (const d of otros) {
+      lista.push({
+        clave: d.clave,
+        nombre: d.nombre,
+        fecha: d.fecha,
+        avisa: d.avisa,
+        bloquea: d.bloquea,
+        ...(d.vehicleId ? { vehicleId: d.vehicleId, placa: placaDe.get(d.vehicleId) } : {}),
+      });
+    }
+    return lista;
+  }
+
+  /** Lo que el conductor tiene vencido o por vencer, lo vencido primero. */
+  async avisosDeDocumentos(driverId: string, soloEsteCarro?: string): Promise<AvisoDeDocumento[]> {
+    const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_HORARIA_LOCAL }).format(new Date());
+    const [lista, reglas] = await Promise.all([
+      this.documentosDelConductor(driverId, soloEsteCarro),
+      this.reglasDeDocumentos(),
+    ]);
+    return avisosDeLosDocumentos(hoy, lista, reglas.diasDeAviso);
+  }
+
+  /**
+   * Las excepciones en pie que le sirven a este conductor: la suya y las de
+   * sus carros. Una excepción vencida o retirada no cuenta.
+   */
+  async excepcionesVigentes(
+    driverId: string,
+    vehicleIds: string[],
+  ): Promise<{ driver: Date | null; vehiculos: Map<string, Date> }> {
+    const filas = await this.db
+      .select({
+        driverId: excepcionesDeDocumentos.driverId,
+        vehicleId: excepcionesDeDocumentos.vehicleId,
+        hasta: excepcionesDeDocumentos.hasta,
+      })
+      .from(excepcionesDeDocumentos)
+      .where(
+        and(
+          isNull(excepcionesDeDocumentos.revokedAt),
+          gt(excepcionesDeDocumentos.hasta, new Date()),
+          vehicleIds.length
+            ? or(eq(excepcionesDeDocumentos.driverId, driverId), inArray(excepcionesDeDocumentos.vehicleId, vehicleIds))
+            : eq(excepcionesDeDocumentos.driverId, driverId),
+        ),
+      );
+    const delConductor = filas.filter((f) => f.driverId).map((f) => f.hasta.getTime());
+    const driver = delConductor.length ? new Date(Math.max(...delConductor)) : null;
+    const vehiculos = new Map<string, Date>();
+    for (const f of filas) {
+      if (f.vehicleId) {
+        const ya = vehiculos.get(f.vehicleId);
+        vehiculos.set(f.vehicleId, !ya || f.hasta > ya ? f.hasta : ya);
+      }
+    }
+    return { driver, vehiculos };
+  }
+
+  /**
+   * De los avisos, los que de verdad le impiden trabajar: vencidos, que
+   * bloquean y sin una excepción que los cubra. La excepción del conductor
+   * cubre sus documentos; la del carro, los del carro.
+   */
+  async vencidosQueBloquean(avisos: AvisoDeDocumento[], driverId: string): Promise<AvisoDeDocumento[]> {
+    const vencidos = avisos.filter((a) => a.vencido && a.bloqueaAlVencer);
+    if (vencidos.length === 0) return [];
+    const carros = [...new Set(vencidos.map((a) => a.vehicleId).filter((v): v is string => Boolean(v)))];
+    const excepciones = await this.excepcionesVigentes(driverId, carros);
+    return vencidos.filter((a) => (a.vehicleId ? !excepciones.vehiculos.has(a.vehicleId) : !excepciones.driver));
   }
 
   /** No deja abrir turno con documentos vencidos, si el bloqueo está activado. */
   private async exigirDocumentosAlDia(driverId: string, vehicle: { id: string }): Promise<void> {
     if (!(await this.bloqueoPorDocumentos())) return;
-    const vencidos = documentosVencidos(await this.avisosDeDocumentos(driverId, vehicle.id));
+    const bloquean = await this.vencidosQueBloquean(await this.avisosDeDocumentos(driverId, vehicle.id), driverId);
+    const vencidos = documentosVencidos(bloquean);
     if (vencidos) {
       throw new AppError(
         'DOCUMENTS_EXPIRED',
@@ -430,7 +605,88 @@ export class FleetService {
   /** Lo que impide asignarle una carrera a mano por documentos; `null` si nada. */
   async impedimentoPorDocumentos(driverId: string): Promise<string | null> {
     if (!(await this.bloqueoPorDocumentos())) return null;
-    return documentosVencidos(await this.avisosDeDocumentos(driverId));
+    return documentosVencidos(await this.vencidosQueBloquean(await this.avisosDeDocumentos(driverId), driverId));
+  }
+
+  /**
+   * Los avisos tal como los ve el conductor en su aplicación (29/11/2026).
+   *
+   * Cada recordatorio queda anotado la primera vez que se le muestra —una
+   * fila por documento, vencimiento y plazo—, y de ahí sale si ya lo cerró
+   * con la X. Uno cerrado no vuelve a salir hasta el plazo siguiente; uno
+   * vencido que le impide trabajar sale siempre, porque es la explicación de
+   * por qué no puede iniciar turno.
+   */
+  async avisosParaElConductor(driverId: string): Promise<{
+    avisos: (AvisoDeDocumento & { id: string; visto: boolean; bloquea: boolean })[];
+    excepciones: ExcepcionVigente[];
+  }> {
+    const [avisos, reglas] = await Promise.all([this.avisosDeDocumentos(driverId), this.reglasDeDocumentos()]);
+    const carros = [...new Set(avisos.map((a) => a.vehicleId).filter((v): v is string => Boolean(v)))];
+    const vigentes = await this.excepcionesVigentes(driverId, carros);
+    const excepciones: ExcepcionVigente[] = [];
+    if (vigentes.driver) excepciones.push({ de: 'conductor', hasta: vigentes.driver });
+    for (const [vehicleId, hasta] of vigentes.vehiculos) {
+      excepciones.push({ de: 'vehiculo', placa: avisos.find((a) => a.vehicleId === vehicleId)?.placa, hasta });
+    }
+    const cubierto = (a: AvisoDeDocumento) => (a.vehicleId ? vigentes.vehiculos.has(a.vehicleId) : Boolean(vigentes.driver));
+    const bloquea = (a: AvisoDeDocumento) => reglas.bloqueo && a.vencido && a.bloqueaAlVencer && !cubierto(a);
+
+    if (avisos.length === 0) return { avisos: [], excepciones };
+    if (!reglas.avisarAlConductor) {
+      // Con el aviso al conductor apagado, igual se le dice lo que lo bloquea.
+      return { avisos: avisos.filter(bloquea).map((a) => ({ ...a, id: '', visto: false, bloquea: true })), excepciones };
+    }
+
+    await this.db
+      .insert(recordatoriosDeDocumentos)
+      .values(
+        avisos.map((a) => ({
+          id: uuidv7(),
+          driverId,
+          clave: a.clase,
+          vehicleId: a.vehicleId ?? null,
+          venceEl: a.fecha,
+          plazo: a.plazo,
+        })),
+      )
+      .onConflictDoNothing();
+    const anotados = await this.db
+      .select({
+        id: recordatoriosDeDocumentos.id,
+        clave: recordatoriosDeDocumentos.clave,
+        vehicleId: recordatoriosDeDocumentos.vehicleId,
+        venceEl: recordatoriosDeDocumentos.venceEl,
+        plazo: recordatoriosDeDocumentos.plazo,
+        seenAt: recordatoriosDeDocumentos.seenAt,
+      })
+      .from(recordatoriosDeDocumentos)
+      .where(eq(recordatoriosDeDocumentos.driverId, driverId));
+    const llave = (clave: string, vehicleId: string | null | undefined, venceEl: string, plazo: number) =>
+      `${clave}|${vehicleId ?? ''}|${venceEl}|${plazo}`;
+    const porLlave = new Map(anotados.map((r) => [llave(r.clave, r.vehicleId, r.venceEl, r.plazo), r]));
+
+    return {
+      avisos: avisos.map((a) => {
+        const fila = porLlave.get(llave(a.clase, a.vehicleId, a.fecha, a.plazo));
+        return { ...a, id: fila?.id ?? '', visto: Boolean(fila?.seenAt), bloquea: bloquea(a) };
+      }),
+      excepciones,
+    };
+  }
+
+  /** El conductor cerró un recordatorio con la X: queda como visto. */
+  async marcarRecordatorioVisto(driverId: string, recordatorioId: string): Promise<void> {
+    await this.db
+      .update(recordatoriosDeDocumentos)
+      .set({ seenAt: new Date() })
+      .where(
+        and(
+          eq(recordatoriosDeDocumentos.id, recordatorioId),
+          eq(recordatoriosDeDocumentos.driverId, driverId),
+          isNull(recordatoriosDeDocumentos.seenAt),
+        ),
+      );
   }
 
   /* -------------------------------------------------- sanción automática --- */
@@ -922,6 +1178,38 @@ export class FleetService {
       movilesDe.set(driverId, [...(movilesDe.get(driverId) ?? []), movil]);
     }
 
+    /*
+     * Lo primero que se le vence a cada uno (29/11/2026): su licencia, los
+     * papeles de los carros que maneja y lo que la oficina haya agregado en
+     * «Qué se exige». Con esa sola fecha la tabla de Flota pinta la columna
+     * «Papeles» sin pedir la ficha de cada conductor.
+     */
+    const vencimientos = await this.db.execute<{ id: string; vence: string | null }>(sql`
+      select d.id, min(x.vence)::text as vence
+      from drivers d
+      left join lateral (
+        select d.license_expires_on as vence
+        union all
+        select least(v.soat_expires_on, v.rto_expires_on)
+          from vehicle_drivers vd join vehicles v on v.id = vd.vehicle_id
+          where vd.driver_id = d.id and v.active
+        union all
+        select doc.vence_el
+          from documents doc join document_types t on t.id = doc.type_id and t.activo
+          where doc.driver_id = d.id
+        union all
+        select doc.vence_el
+          from documents doc
+          join document_types t on t.id = doc.type_id and t.activo
+          join vehicle_drivers vd on vd.vehicle_id = doc.vehicle_id
+          join vehicles v on v.id = vd.vehicle_id and v.active
+          where vd.driver_id = d.id
+      ) x on true
+      where d.eliminado_at is null
+      group by d.id
+    `);
+    const venceDe = new Map(vencimientos.rows.map((f) => [f.id, f.vence]));
+
     const now = Date.now();
 
     return rows.map(({ suspendidoHasta, motivoSuspension, ...row }, index) => {
@@ -935,6 +1223,7 @@ export class FleetService {
         suspendidoHasta: suspendido,
         motivoSuspension: suspendido ? (motivoSuspension ?? undefined) : undefined,
         moviles: movilesDe.get(row.id) ?? [],
+        papelesVence: venceDe.get(row.id) ?? null,
         deviceRegistered: registrados.has(row.id),
         position:
           position && position[0] && position[1]

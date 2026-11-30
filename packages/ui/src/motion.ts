@@ -54,13 +54,6 @@ export const transition = {
 
 /* -------------------------------------------------------------- variantes --- */
 
-/** Aparición neutra: para texto y contenido que no tiene origen espacial. */
-export const fade: Variants = {
-  hidden: { opacity: 0 },
-  visible: { opacity: 1, transition: transition.enter },
-  exit: { opacity: 0, transition: transition.exit },
-};
-
 /** Entrada estándar: sube 6 px. Tarjetas, filas, bloques de una página. */
 export const rise: Variants = {
   hidden: { opacity: 0, y: 6 },
@@ -68,25 +61,11 @@ export const rise: Variants = {
   exit: { opacity: 0, y: -4, transition: transition.exit },
 };
 
-/** Entrada de diálogos y menús: nacen desde su propio centro. */
-export const scaleIn: Variants = {
-  hidden: { opacity: 0, scale: 0.97 },
-  visible: { opacity: 1, scale: 1, transition: transition.enter },
-  exit: { opacity: 0, scale: 0.98, transition: transition.exit },
-};
-
 /** Hoja lateral: entra desde el borde derecho. */
 export const sheetRight: Variants = {
   hidden: { x: '100%' },
   visible: { x: 0, transition: transition.panel },
   exit: { x: '100%', transition: { duration: duration.base, ease: ease.exit } },
-};
-
-/** Hoja inferior: para la PWA del conductor. */
-export const sheetBottom: Variants = {
-  hidden: { y: '100%' },
-  visible: { y: 0, transition: transition.panel },
-  exit: { y: '100%', transition: { duration: duration.base, ease: ease.exit } },
 };
 
 /** Velo que acompaña a cualquier capa modal. */
@@ -158,15 +137,3 @@ const SCREEN_BACK = buildScreenTransition(-1);
 export const screenTransition = (direction: 1 | -1): Variants =>
   direction === 1 ? SCREEN_FORWARD : SCREEN_BACK;
 
-/** Realimentación de pulsación para controles grandes. */
-export const pressable = {
-  whileHover: { y: -1 },
-  whileTap: { scale: 0.985 },
-  transition: spring.snappy,
-} as const;
-
-/** Lo mismo, sin desplazamiento, para botones de ancho completo. */
-export const pressableFlat = {
-  whileTap: { scale: 0.99 },
-  transition: spring.snappy,
-} as const;

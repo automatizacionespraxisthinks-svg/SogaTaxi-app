@@ -4,7 +4,8 @@ import { FleetController } from './fleet.controller';
 import { AdminCamposExtraController, AdminFleetController, AdminVehiclesController } from './admin-fleet.controller';
 import { FleetAdminService } from './fleet-admin.service';
 import { PricingModule } from '../pricing/pricing.module';
-import { AvisosDeFlotaController, AvisosDeFlotaService } from './avisos-flota';
+import { DocumentosController, DocumentosService } from './documentos';
+import { PanelDeDocumentosController, PanelDeDocumentosService } from './documentos-panel';
 
 /**
  * Flota.
@@ -14,8 +15,8 @@ import { AvisosDeFlotaController, AvisosDeFlotaService } from './avisos-flota';
  */
 @Module({
   imports: [PricingModule],
-  providers: [FleetService, FleetAdminService, AvisosDeFlotaService],
-  controllers: [FleetController, AdminFleetController, AdminVehiclesController, AdminCamposExtraController, AvisosDeFlotaController],
+  providers: [FleetService, FleetAdminService, DocumentosService, PanelDeDocumentosService],
+  controllers: [FleetController, AdminFleetController, AdminVehiclesController, AdminCamposExtraController, DocumentosController, PanelDeDocumentosController],
   exports: [FleetService, FleetAdminService],
 })
 export class FleetModule {}

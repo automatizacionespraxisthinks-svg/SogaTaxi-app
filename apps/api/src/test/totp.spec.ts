@@ -154,9 +154,9 @@ describe('altas', () => {
     expect(uri).toMatch(/^otpauth:\/\/totp\//);
 
     const parsed = new URL(uri);
-    expect(decodeURIComponent(parsed.pathname)).toBe('/SogaTaxi:ana@sogataxi.local');
+    expect(decodeURIComponent(parsed.pathname)).toBe('/SOGATAXI:ana@sogataxi.local');
     expect(parsed.searchParams.get('secret')).toBe('JBSWY3DPEHPK3PXP');
-    expect(parsed.searchParams.get('issuer')).toBe('SogaTaxi');
+    expect(parsed.searchParams.get('issuer')).toBe('SOGATAXI');
     expect(parsed.searchParams.get('algorithm')).toBe('SHA1');
     expect(parsed.searchParams.get('digits')).toBe('6');
     expect(parsed.searchParams.get('period')).toBe('30');

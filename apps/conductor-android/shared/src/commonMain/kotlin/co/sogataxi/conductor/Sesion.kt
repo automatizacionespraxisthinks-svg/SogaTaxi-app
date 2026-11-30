@@ -109,7 +109,20 @@ object Sesion {
         val activa = yo.objeto("activeRide")
         val pendiente = yo.objeto("pendingOffer")
         val documentos = (yo["avisos"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { d ->
-            d.texto("texto")?.let { AvisoDeDocumento(it, d.booleano("vencido"), d.booleano("bloquea")) }
+            d.texto("texto")?.let {
+                AvisoDeDocumento(
+                    texto = it,
+                    vencido = d.booleano("vencido"),
+                    bloquea = d.booleano("bloquea"),
+                    id = d.texto("id").orEmpty(),
+                    visto = d.booleano("visto"),
+                    dias = d.entero("dias") ?: 0,
+                    placa = d.texto("placa"),
+                )
+            }
+        }
+        val excepciones = (yo["excepciones"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { e ->
+            e.texto("hasta")?.let { ExcepcionDeDocumentos(e.texto("de") == "vehiculo", e.texto("placa"), it) }
         }
         val turnoDesde = instanteMs(turno?.texto("startedAt"))
         turno?.texto("plate")?.let { Prefs.placa = it }
@@ -133,6 +146,7 @@ object Sesion {
                 radioLlegada = reglas?.entero("arrivalRadiusMeters") ?: antes.radioLlegada,
                 enLinea = true,
                 documentos = documentos,
+                excepciones = excepciones,
                 // Un aviso de "sin sesión" ya no aplica si la API contestó.
                 aviso = antes.aviso?.takeUnless { antes.fase == Fase.ACCESO },
             )
@@ -196,19 +210,40 @@ object Sesion {
 
     /* ------------------------------------------------------------ acciones */
 
+    /**
+     * El conductor cerró un recordatorio con la X (29/11/2026): se quita de
+     * la pantalla y se le avisa a la oficina que lo leyó. Sin señal vuelve a
+     * salir la próxima vez; no se pierde nada.
+     */
+    fun avisoLeido(id: String) {
+        if (id.isEmpty()) return
+        cambiar { it.copy(documentos = it.documentos.map { d -> if (d.id == id) d.copy(visto = true) else d }) }
+        // En la escena de la sesión y no en la de la pantalla: si llega una
+        // oferta y la pantalla cambia, el aviso a la oficina no se corta.
+        escena.launch { runCatching { Api.post("/v1/driver/rides/avisos/$id/visto") } }
+    }
+
     suspend fun entrar(codigo: String, pin: String, dispositivo: String): String? = try {
         val cuerpo = buildJsonObject {
             put("code", codigo)
             put("pin", pin)
             put("device", dispositivo.take(120))
             put("install", Prefs.installId)
+            // Con esto la oficina sabe cuántos tienen la versión nueva.
+            plataforma.versionDeLaApp?.let { put("appVersion", it) }
         }
         val respuesta = Api.post("/v1/auth/driver", cuerpo) as JsonObject
         Prefs.token = respuesta.texto("token") ?: error("La oficina no devolvió la sesión")
         Prefs.codigo = codigo
         Prefs.conductor = respuesta.objeto("driver")?.texto("name").orEmpty()
         cambiar { EstadoSesion(fase = Fase.FUERA_DE_TURNO, placa = Prefs.placa) }
-        refrescar()
+        /*
+         * En la escena de la sesión, no en la de la pantalla (29/11/2026): el
+         * cambio de arriba saca de pantalla el formulario de acceso, y eso
+         * cancelaba esta consulta a medias. Recién entrado no se veían el
+         * turno abierto, los documentos ni las carreras del día.
+         */
+        escena.launch { refrescar() }
         null
     } catch (e: Exception) {
         e.message ?: "No se pudo entrar"
@@ -223,7 +258,8 @@ object Sesion {
         // vieja no detenga el servicio recién iniciado. `turnoIniciado` lo
         // marca el propio motor cuando el servicio arranca de verdad.
         cambiar { it.copy(fase = Fase.DISPONIBLE, placa = placa) }
-        refrescar()
+        // Aparte de la pantalla: el cambio de fase la desmonta y cancelaba la consulta.
+        escena.launch { refrescar() }
         null
     } catch (e: Exception) {
         e.message

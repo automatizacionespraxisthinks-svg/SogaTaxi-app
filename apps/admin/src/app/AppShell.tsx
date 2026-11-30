@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { NavLink, useLocation } from 'react-router';
+import { NavLink, useLocation, useNavigate } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  CirclePlus,
   Ban,
   BarChart3,
   BellRing,
@@ -26,9 +27,10 @@ import { WAHA_STATUS_LABEL, WAHA_STATUS_TONE, formatTime, type Permiso, type Sta
 import { Banner, LiveDot, StatusPill, cn, spring, transition } from '@tax/ui';
 import { actions, useLive, type AlertaRecibida } from '../live/store';
 import { api } from '../api/client';
-import { useAvisosDeFlota, usePuede, useSesion } from '../api/queries';
+import { usePuede, useSesion } from '../api/queries';
+import { useAgenda } from '../api/documentos';
 import { CambiarClave } from '../components/CambiarClave';
-import { NuevaCarrera } from '../components/NuevaCarrera';
+import { EVENTO_DE_FOCO } from '../pages/NuevaCarrera';
 import { GeocodificadorCaido, IndicadorDeDirecciones } from '../components/Geocodificador';
 import logo from '../assets/logo-sogataxi.png';
 
@@ -44,9 +46,10 @@ interface NavItem {
 const NAV: NavItem[] = [
   { to: '/', label: 'Operación', icon: LayoutGrid, end: true },
   { to: '/carreras', label: 'Carreras', icon: RouteIcon },
+  { to: '/nueva', label: 'Nueva carrera', icon: CirclePlus, permisos: ['carreras.crear'] },
   { to: '/flota', label: 'Flota', icon: Users },
-  { to: '/zonas', label: 'Zonas', icon: Map },
-  { to: '/avisos', label: 'Avisos', icon: BellRing },
+  { to: '/zonas', label: 'Despacho y zonas', icon: Map },
+  { to: '/documentos', label: 'Documentos', icon: BellRing },
   { to: '/reportes', label: 'Reportes', icon: BarChart3, permisos: ['reportes.ver'] },
   { to: '/operadoras', label: 'Operadoras', icon: Headset, permisos: ['operadoras.ver'] },
   {
@@ -60,9 +63,10 @@ const NAV: NavItem[] = [
 const TITLES: Record<string, string> = {
   '/': 'Operación',
   '/carreras': 'Carreras',
+  '/nueva': 'Nueva carrera',
   '/flota': 'Flota',
-  '/zonas': 'Zonas',
-  '/avisos': 'Avisos de la flota',
+  '/zonas': 'Despacho y zonas',
+  '/documentos': 'Documentos',
   '/reportes': 'Reportes',
   '/operadoras': 'Operadoras',
   '/sistema': 'Sistema',
@@ -71,6 +75,17 @@ const TITLES: Record<string, string> = {
 export function AppShell({ children, userName }: { children: ReactNode; userName: string }) {
   const [collapsed, setCollapsed] = useState(false);
   const location = useLocation();
+  /*
+   * En «Nueva carrera» el menú se recoge a íconos (29/11/2026): ahí el ancho
+   * es del formulario y del mapa. Al salir vuelve a como estaba; si la
+   * operadora lo abre a mano estando ahí, se respeta.
+   */
+  const enNueva = location.pathname === '/nueva';
+  const [abiertoEnNueva, setAbiertoEnNueva] = useState(false);
+  useEffect(() => {
+    if (!enNueva) setAbiertoEnNueva(false);
+  }, [enNueva]);
+  const recogido = enNueva ? !abiertoEnNueva : collapsed;
   const connected = useLive((s) => s.connected);
   const unassigned = useLive((s) => s.rides.filter((r) => r.status === 'UNASSIGNED').length);
   const pending = useLive((s) => s.rides.filter((r) => r.status === 'PENDING' || r.status === 'NOTIFIED').length);
@@ -98,8 +113,8 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
   return (
     <div className="flex h-dvh overflow-hidden bg-canvas">
       <Sidebar
-        collapsed={collapsed}
-        onToggle={() => setCollapsed((c) => !c)}
+        collapsed={recogido}
+        onToggle={() => (enNueva ? setAbiertoEnNueva((a) => !a) : setCollapsed((c) => !c))}
         pending={pending}
         userName={userName}
       />
@@ -309,7 +324,10 @@ function Sidebar({
   const puede = usePuede();
   const rol = useSesion().data?.user.roleName;
   // El número del menú: solo lo vencido, que es lo que no puede esperar.
-  const avisosUrgentes = useAvisosDeFlota().data?.urgentes ?? 0;
+  // El número rojo cuenta solo lo ya vencido, que es lo que pide acción; lo que
+  // está por vencer se ve al entrar. Si la oficina apagó su aviso, no sale.
+  const agenda = useAgenda().data;
+  const avisosUrgentes = agenda?.reglas.avisarALaOficina === false ? 0 : (agenda?.resumen.vencidos ?? 0);
   const initials = userName
     .split(' ')
     .slice(0, 2)
@@ -340,7 +358,7 @@ function Sidebar({
               className="min-w-0"
             >
               <p className="truncate text-base font-semibold tracking-[-0.01em] text-on-ink">
-                SogaTaxi
+                SOGATAXI
               </p>
               <p className="truncate text-micro text-on-ink-muted">Panel de oficina</p>
             </motion.div>
@@ -357,7 +375,7 @@ function Sidebar({
             badge={
               item.to === '/carreras' && pending > 0
                 ? pending
-                : item.to === '/avisos' && avisosUrgentes > 0
+                : item.to === '/documentos' && avisosUrgentes > 0
                   ? avisosUrgentes
                   : undefined
             }
@@ -412,8 +430,8 @@ function Sidebar({
           aria-label="Cerrar sesión"
           title={collapsed ? 'Cerrar sesión' : undefined}
           className={cn(
-            'mt-2 flex h-9 w-full items-center justify-center gap-2 rounded-md bg-danger-fill text-caption font-semibold text-on-accent',
-            'transition-[filter] duration-150 ease-[var(--ease-standard)] hover:brightness-110 active:brightness-95',
+            'mt-2 flex h-9 w-full items-center justify-center gap-2 rounded-md border border-on-ink-muted/60 text-caption font-semibold text-on-ink',
+            'transition-colors duration-150 ease-[var(--ease-standard)] hover:bg-on-ink/10',
             collapsed && 'w-8 px-0',
           )}
         >
@@ -486,7 +504,7 @@ function Logo() {
   return (
     <img
       src={logo}
-      alt="Logo SogaTaxi S.A."
+      alt="Logo SOGATAXI S.A."
       width={38}
       height={38}
       className="size-[38px] shrink-0 rounded-full bg-surface"
@@ -502,24 +520,31 @@ function TopBar({ title }: { title: string }) {
   const wahaSessions = useLive((s) => s.wahaSessions);
 
   /*
-   * «Nueva carrera» vive en la barra de arriba, no en una página (26/11/2026):
-   * es lo que más usa la oficina —cada llamada es una carrera— y antes solo
-   * estaba en Operación. Con F2 se abre desde cualquier parte sin soltar el
-   * teclado, que es como se atiende el teléfono.
+   * «Nueva carrera» es una sección propia (29/11/2026): es lo que más usa la
+   * oficina —cada llamada es una carrera—. Con F2 se llega desde cualquier
+   * parte sin soltar el teclado, que es como se atiende el teléfono; estando
+   * ya ahí, F2 devuelve el cursor al celular para la siguiente llamada.
    */
   const puede = usePuede();
   const puedeCrear = puede('carreras.crear');
-  const [creando, setCreando] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const enNueva = location.pathname === '/nueva';
+  const irANueva = () => {
+    if (enNueva) window.dispatchEvent(new Event(EVENTO_DE_FOCO));
+    else navigate('/nueva');
+  };
   useEffect(() => {
     if (!puedeCrear) return;
     const alPulsar = (e: KeyboardEvent) => {
       if (e.key !== 'F2' || e.ctrlKey || e.altKey || e.metaKey) return;
       e.preventDefault();
-      setCreando(true);
+      irANueva();
     };
     window.addEventListener('keydown', alPulsar);
     return () => window.removeEventListener('keydown', alPulsar);
-  }, [puedeCrear]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [puedeCrear, enNueva]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 15_000);
@@ -536,11 +561,11 @@ function TopBar({ title }: { title: string }) {
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        {puedeCrear ? (
+        {puedeCrear && !enNueva ? (
           <>
             <button
               type="button"
-              onClick={() => setCreando(true)}
+              onClick={irANueva}
               title="Registrar la carrera de un cliente que llamó (F2)"
               className="flex items-center gap-1.5 rounded-md bg-on-brand px-3 py-1.5 text-base font-semibold text-brand shadow-sm transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-on-brand"
             >
@@ -548,7 +573,6 @@ function TopBar({ title }: { title: string }) {
               Nueva carrera
               <kbd className="ml-1 rounded border border-current px-1 text-micro font-medium opacity-70">F2</kbd>
             </button>
-            <NuevaCarrera open={creando} onClose={() => setCreando(false)} />
           </>
         ) : null}
         <div className="hidden items-center gap-1.5 lg:flex">
@@ -569,7 +593,7 @@ function TopBar({ title }: { title: string }) {
             de la franja. Si se cae, píldora blanca con rojo. */}
         {connected ? (
           <span className="flex items-center gap-1.5 rounded-md border border-on-brand px-2 py-1 text-micro font-semibold text-on-brand">
-            <LiveDot live className="[--tone-solid:var(--success-fill)]" />
+            <LiveDot live className="[--tone-solid:var(--ink)]" />
             En vivo
           </span>
         ) : (

@@ -115,7 +115,7 @@ async function main(): Promise<void> {
     center: { lng: -72.9279, lat: 5.7148, zoom: 13 },
     metadata: {
       name: 'Sogamoso',
-      description: 'Sogamoso y veredas · despacho de SogaTaxi',
+      description: 'Sogamoso y veredas · despacho de SOGATAXI',
       // Obligatoria por la licencia ODbL de OpenStreetMap (§9.4).
       attribution: '© OpenStreetMap',
       type: 'baselayer',

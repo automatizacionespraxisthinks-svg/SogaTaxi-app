@@ -38,6 +38,8 @@ function carrera(cambios: Partial<FilaCarrera> = {}): FilaCarrera {
     destino: null,
     pasajeros: 1,
     pagoElectronico: false,
+    medioPago: 'efectivo',
+    servicio: null,
     vehiculo: 'sedan',
     cliente: 'Cliente',
     telefono: '+573001112233',

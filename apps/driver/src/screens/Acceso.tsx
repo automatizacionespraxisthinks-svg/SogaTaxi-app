@@ -64,14 +64,14 @@ export function Acceso({
               que le dice que esta es la aplicación de la empresa. */}
           <img
             src={logo}
-            alt="Logo SogaTaxi S.A."
+            alt="Logo SOGATAXI S.A."
             width={64}
             height={64}
             className="mb-5 size-16 rounded-full bg-surface shadow-sm"
           />
           <h1 className="text-display font-semibold tracking-[-0.02em] text-ink">Entrar</h1>
           <p className="mt-1.5 text-lg text-ink-secondary">
-            SogaTaxi S.A. · aplicación de conductores
+            SOGATAXI S.A. · aplicación de conductores
           </p>
         </div>
 

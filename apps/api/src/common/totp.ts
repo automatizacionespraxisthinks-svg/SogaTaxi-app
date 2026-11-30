@@ -161,7 +161,7 @@ export function generateTotpSecret(): string {
  * la aplicación del teléfono muestra en la lista. Con varias cuentas de
  * varios sitios, «ana@…» a secas no le dice nada a nadie.
  */
-export function otpauthUri(account: string, secretBase32: string, issuer = 'SogaTaxi'): string {
+export function otpauthUri(account: string, secretBase32: string, issuer = 'SOGATAXI'): string {
   const label = encodeURIComponent(`${issuer}:${account}`);
   const params = new URLSearchParams({
     secret: secretBase32,

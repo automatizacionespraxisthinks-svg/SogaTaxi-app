@@ -67,7 +67,7 @@ fun PantallaAcceso(sesion: EstadoSesion) {
 
     Columna {
         Text("Entrar", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Marca.tinta)
-        Text("SogaTaxi S.A. · aplicación de conductores", color = Marca.apagado)
+        Text("SOGATAXI S.A. · aplicación de conductores", color = Marca.apagado)
         if (plataforma.apiEditable) {
             OutlinedTextField(
                 value = api, onValueChange = { api = it }, label = { Text("Dirección de la API (pruebas)") },
@@ -134,7 +134,9 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
         if (hayQueActualizar) {
             Text("Esta versión de la app ya no sirve. Toca «Actualizar» arriba, instala la nueva y vuelve a entrar.", color = Marca.rojo)
         }
-        BotonGrande("Iniciar turno", habilitado = !enviando && placa.length >= 5 && !hayQueActualizar) {
+        // Fuera de turno llegan los papeles de todos sus carros; el servidor solo mira el elegido.
+        val bloqueado = sesion.documentos.any { it.bloquea && (it.placa == null || it.placa.equals(placa, ignoreCase = true)) }
+        BotonGrande("Iniciar turno", habilitado = !enviando && placa.length >= 5 && !hayQueActualizar && !bloqueado, verde = true) {
             if (!plataforma.tienePermisoDeUbicacion()) {
                 error = "Primero permite la ubicación (arriba)."
                 return@BotonGrande
@@ -235,7 +237,7 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
         // Con el turno abierto y esperando, el estado va sobre el amarillo de marca.
         Column(
-            Modifier.fillMaxWidth().background(if (enPausa) Color(0xFFFDEFDC) else Marca.amarillo).padding(20.dp),
+            Modifier.fillMaxWidth().background(if (enPausa) Marca.pausaClaro else Marca.amarillo).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
@@ -260,7 +262,7 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
             error?.let { Text(it, color = Marca.rojo) }
 
             if (enPausa) {
-                BotonGrande("Volver a estar disponible", habilitado = !enviando) { hacer { Sesion.reanudar() } }
+                BotonGrande("Volver a estar disponible", habilitado = !enviando, verde = true) { hacer { Sesion.reanudar() } }
             } else {
                 BotonSecundario("Tomar una pausa", habilitado = !enviando) { hacer { Sesion.pausar() } }
             }
@@ -337,7 +339,7 @@ private fun DuracionDelTurno(desde: Long?) {
 fun PantallaResumen(sesion: EstadoSesion) {
     Columna {
         Spacer(Modifier.height(24.dp))
-        Text("✓", fontSize = 56.sp, color = Marca.verdeRelleno, fontWeight = FontWeight.Bold)
+        Text("✓", fontSize = 56.sp, color = Marca.tinta, fontWeight = FontWeight.Bold)
         Text("Carrera finalizada", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Marca.tinta)
         Text(
             if (sesion.encoladas > 0) "Se enviará a la oficina en cuanto haya señal."
@@ -345,7 +347,7 @@ fun PantallaResumen(sesion: EstadoSesion) {
             color = Marca.apagado, fontSize = 17.sp,
         )
         Tarjeta { Dato("Carreras de hoy", "${sesion.carrerasHoy}") }
-        BotonGrande("Volver a estar disponible") { Sesion.volverADisponible() }
+        BotonGrande("Volver a estar disponible", verde = true) { Sesion.volverADisponible() }
     }
 }
 
@@ -424,13 +426,18 @@ fun Dato(nombre: String, valor: String) {
 
 /** El botón principal: amarillo, 64 dp, como los de la PWA. */
 @Composable
-fun BotonGrande(texto: String, habilitado: Boolean = true, alPulsar: () -> Unit) {
+fun BotonGrande(texto: String, habilitado: Boolean = true, verde: Boolean = false, alPulsar: () -> Unit) {
+    // Verde solo para ponerse disponible: el verde es «taxi disponible».
     Button(
         onClick = alPulsar,
         enabled = habilitado,
-        modifier = Modifier.fillMaxWidth().height(64.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Marca.amarillo, contentColor = Marca.tinta),
-    ) { Text(texto, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        modifier = Modifier.fillMaxWidth().height(if (verde) 76.dp else 64.dp),
+        colors = if (verde) {
+            ButtonDefaults.buttonColors(containerColor = Marca.disponible, contentColor = Color.White)
+        } else {
+            ButtonDefaults.buttonColors(containerColor = Marca.amarillo, contentColor = Marca.tinta)
+        },
+    ) { Text(texto, fontSize = if (verde) 24.sp else 20.sp, fontWeight = FontWeight.Bold) }
 }
 
 @Composable

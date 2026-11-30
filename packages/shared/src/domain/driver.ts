@@ -62,6 +62,12 @@ export interface Driver {
   licenciaRestriccion?: string;
   /** Si tiene la cédula registrada. La cédula en sí no viaja al panel. */
   tieneCedula?: boolean;
+  /**
+   * Lo primero que se le vence (`AAAA-MM-DD`): su licencia, los papeles de
+   * sus carros o lo que la oficina haya agregado. Nulo si no tiene ninguna
+   * fecha registrada.
+   */
+  papelesVence?: string | null;
   /** Los campos adicionales de la oficina, por id del campo. */
   extra?: Record<string, string>;
   /** Los móviles a los que está vinculado, como conductor o relevador. */

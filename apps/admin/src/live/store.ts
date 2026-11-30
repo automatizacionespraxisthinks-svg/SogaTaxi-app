@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Driver, Place, Ride, WahaSession, Zone } from '@tax/shared';
-import { OPEN_RIDE_STATUSES, estimateEtaMinutes, haversineKm, pointInPolygon, type Point } from '@tax/shared';
+import { OPEN_RIDE_STATUSES, pointInPolygon, type Point } from '@tax/shared';
 import { ApiError, api } from '../api/client';
 import { connectOfficeSocket, type OfficeAlert } from '../api/socket';
 import { sonarAlarma } from './alarma';
@@ -93,10 +93,6 @@ export function useLive<T>(selector: (snapshot: LiveState) => T): T {
     () => selector(state),
     () => selector(state),
   );
-}
-
-export function getLive(): LiveState {
-  return state;
 }
 
 /* ------------------------------------------------------------- cargas --- */
@@ -452,36 +448,3 @@ export function zoneOf(point: Point): Zone | undefined {
   return state.zones.find((zone) => pointInPolygon(point, zone.polygon));
 }
 
-/**
- * Recuadro que encierra todas las zonas, con un margen.
- * Se calcula de los datos en vez de fijarlo: si mañana se añade una vereda
- * más lejos, el mapa la incluye sin tocar código.
- */
-export function zonesBoundingBox(zones: Zone[]): {
-  minLat: number;
-  maxLat: number;
-  minLng: number;
-  maxLng: number;
-} {
-  if (zones.length === 0) {
-    return { minLat: 5.696, maxLat: 5.844, minLng: -73.214, maxLng: -73.038 };
-  }
-
-  const points = zones.flatMap((zone) => zone.polygon);
-  const lats = points.map((p) => p.lat);
-  const lngs = points.map((p) => p.lng);
-  const margin = 0.012;
-
-  return {
-    minLat: Math.min(...lats) - margin,
-    maxLat: Math.max(...lats) + margin,
-    minLng: Math.min(...lngs) - margin,
-    maxLng: Math.max(...lngs) + margin,
-  };
-}
-
-export function etaForRide(ride: Ride, driver?: Driver): number | undefined {
-  if (!driver?.position || !ride.pickup.point) return ride.etaMinutes;
-  const zone = state.zones.find((z) => z.id === ride.zoneId) ?? zoneOf(ride.pickup.point);
-  return estimateEtaMinutes(haversineKm(driver.position, ride.pickup.point), zone?.tortuosity ?? 1.5);
-}

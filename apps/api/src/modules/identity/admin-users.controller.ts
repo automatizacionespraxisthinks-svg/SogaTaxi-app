@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { TEMP_PASSWORD_HOURS, isValidLogin, normalizeLogin } from '@tax/shared';
 import { zodBody } from '../../common/zod.pipe';
 import { RequierePermiso, SessionGuard } from './guards';
+import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { UsersAdminService } from './users-admin.service';
 import type { ActorConPermisos } from './roles.service';
 
@@ -38,11 +39,20 @@ export function actorConPermisos(request: FastifyRequest): ActorConPermisos {
 @UseGuards(SessionGuard)
 @RequierePermiso('usuarios.gestionar')
 export class AdminUsersController {
-  constructor(private readonly usuarios: UsersAdminService) {}
+  constructor(
+    private readonly usuarios: UsersAdminService,
+    private readonly realtime: RealtimeGateway,
+  ) {}
 
   @Get()
-  list(@Req() request: FastifyRequest) {
-    return this.usuarios.list(actorConPermisos(request));
+  async list(@Req() request: FastifyRequest) {
+    const [lista, enLinea] = await Promise.all([
+      this.usuarios.list(actorConPermisos(request)),
+      this.realtime.oficinaEnLinea(),
+    ]);
+    // Quien pregunta está en línea aunque su socket todavía se esté conectando.
+    enLinea.add(request.user!.id);
+    return { ...lista, users: lista.users.map((u) => ({ ...u, enLinea: enLinea.has(u.id) })) };
   }
 
   /**

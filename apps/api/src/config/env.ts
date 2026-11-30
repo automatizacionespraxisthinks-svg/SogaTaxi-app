@@ -246,7 +246,7 @@ const envSchema = z.object({
     ctx.addIssue({
       code: 'custom',
       path: ['VAPID_SUBJECT'],
-      message: 'Con claves VAPID hace falta el contacto (mailto:...) de SogaTaxi',
+      message: 'Con claves VAPID hace falta el contacto (mailto:...) de SOGATAXI',
     });
   }
 

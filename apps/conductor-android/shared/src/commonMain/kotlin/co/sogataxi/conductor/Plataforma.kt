@@ -124,7 +124,7 @@ object Avisos {
     fun turnoInterrumpido() = plataforma.avisar(
         INTERRUMPIDO,
         "Tu turno se interrumpió",
-        "El teléfono cerró la app y dejó de enviar tu ubicación. No estás recibiendo carreras: abre SogaTaxi para seguir en turno.",
+        "El teléfono cerró la app y dejó de enviar tu ubicación. No estás recibiendo carreras: abre SOGATAXI para seguir en turno.",
     )
 
     /** Al volver a la app, los avisos de «abre SogaTaxi» ya cumplieron. */

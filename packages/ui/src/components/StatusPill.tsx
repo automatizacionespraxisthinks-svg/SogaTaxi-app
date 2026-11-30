@@ -10,23 +10,29 @@ export const TONE_CLASS: Record<StatusTone, string> = {
   positive: 'tone-positive',
   warning: 'tone-warning',
   critical: 'tone-critical',
+  available: 'tone-available',
+  paused: 'tone-paused',
+  searching: 'tone-searching',
+  enroute: 'tone-enroute',
+  onsite: 'tone-onsite',
+  riding: 'tone-riding',
 };
 
 /**
- * El color sólido de cada estado vivo de una carrera: ámbar buscando taxi,
- * negro en camino, rojo en el lugar y verde en curso. «En camino» va en
- * tinta y no en el amarillo de marca porque el amarillo no deja leer texto
- * blanco.
+ * El color sólido de cada estado vivo de una carrera (29/11/2026): naranja
+ * buscando taxi, azul en camino, morado en el lugar y azul petróleo en curso.
+ * Ninguno se usa para otra cosa: el verde es solo de taxi disponible y el
+ * rojo solo de alertas.
  *
  * Es uno solo para las bandas del tablero del panel y los botones de la PWA,
  * para que el conductor y la oficina vean la misma carrera del mismo color.
  * Todos dejan leer texto blanco encima.
  */
 export const BANDA_DE_ESTADO = {
-  NOTIFIED: 'bg-warning-band',
-  ASSIGNED: 'bg-ink',
-  DRIVER_ARRIVED: 'bg-danger-fill',
-  IN_PROGRESS: 'bg-success',
+  NOTIFIED: 'bg-estado-buscando',
+  ASSIGNED: 'bg-estado-en-camino',
+  DRIVER_ARRIVED: 'bg-estado-en-lugar',
+  IN_PROGRESS: 'bg-estado-en-curso',
 } as const satisfies Partial<Record<RideStatus, string>>;
 
 export interface StatusPillProps {

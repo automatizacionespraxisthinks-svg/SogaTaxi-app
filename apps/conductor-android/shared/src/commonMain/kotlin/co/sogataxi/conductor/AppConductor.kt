@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -133,14 +133,16 @@ private fun alinearTurno(fase: Fase, corriendo: Boolean) {
 
 @Composable
 private fun Cabecera(sesion: EstadoSesion, servicio: Boolean) {
-    Column(Modifier.background(Marca.tinta).statusBarsPadding()) {
+    // En carrera, la franja de arriba lleva el color del estado (29/11/2026).
+    val fondo = if (sesion.fase == Fase.CARRERA) colorDelEstado(sesion.estadoCarrera) else Marca.tinta
+    Column(Modifier.background(fondo).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column {
-                Text("SogaTaxi · Conductor", color = Marca.sobreTinta, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("SOGATAXI · Conductor", color = Marca.sobreTinta, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 if (sesion.fase != Fase.ACCESO && Prefs.conductor != null) {
                     Text(
                         listOfNotNull(Prefs.conductor, sesion.placa?.takeIf { servicio }).joinToString(" · "),
@@ -151,7 +153,7 @@ private fun Cabecera(sesion: EstadoSesion, servicio: Boolean) {
             if (servicio) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Spacer(
-                        Modifier.size(8.dp).background(if (sesion.enLinea) Color(0xFF7CE0A4) else Marca.rojoRelleno, CircleShape),
+                        Modifier.size(8.dp).background(if (sesion.enLinea) Marca.amarillo else Marca.rojoRelleno, CircleShape),
                     )
                     Spacer(Modifier.size(6.dp))
                     Text(if (sesion.enLinea) "En vivo" else "Sin señal", color = Marca.sobreTinta, fontSize = 13.sp)
@@ -180,7 +182,8 @@ private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?) {
     val enCarrera = sesion.fase == Fase.CARRERA
     val version = versionNueva?.takeIf { !enCarrera }
     val documentos = sesion.documentos.takeIf { !enCarrera && sesion.fase != Fase.ACCESO }.orEmpty()
-    if (sesion.encoladas == 0 && sesion.aviso == null && version == null && documentos.isEmpty()) return
+    val conDocumentos = documentos.any { it.bloquea || !it.visto } || (sesion.excepciones.isNotEmpty() && !enCarrera && sesion.fase != Fase.ACCESO)
+    if (sesion.encoladas == 0 && sesion.aviso == null && version == null && !conDocumentos) return
 
     // Con tope y desplazamiento propio: en un teléfono pequeño, tres letreros
     // no pueden dejar sin sitio el botón de iniciar turno.
@@ -222,7 +225,9 @@ private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?) {
                 alPulsar = { plataforma.abrirEnlace(it.enlace) },
             )
         }
-        LetreroDeDocumentos(documentos)
+        LetreroDeDocumentos(documentos, sesion.excepciones.takeIf { !enCarrera }.orEmpty()) { aviso ->
+            Sesion.avisoLeido(aviso.id)
+        }
     }
 }
 
@@ -249,17 +254,21 @@ fun PantallaOferta(oferta: OfertaDeCarrera, alAceptar: () -> Unit, alRechazar: (
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Column {
-            Text("Nueva carrera", color = Marca.amarillo, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Nueva carrera",
+                color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.background(Marca.buscando, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 6.dp),
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 "${oferta.etaMin} min · ${unDecimal(oferta.distanciaKm)} km",
                 color = Marca.sobreTinta, fontSize = 40.sp, fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.height(20.dp))
-            Text(oferta.recogida, color = Marca.sobreTinta, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(oferta.recogida, color = Marca.sobreTinta, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
             oferta.referencia?.let {
                 Spacer(Modifier.height(8.dp))
-                Text(it, color = Marca.sobreTinta.copy(alpha = 0.75f), fontSize = 18.sp)
+                Text(it, color = Marca.sobreTinta.copy(alpha = 0.8f), fontSize = 20.sp)
             }
             Spacer(Modifier.height(16.dp))
             Text(
@@ -282,18 +291,19 @@ fun PantallaOferta(oferta: OfertaDeCarrera, alAceptar: () -> Unit, alRechazar: (
             Button(
                 onClick = alAceptar,
                 enabled = !ocupada,
-                modifier = Modifier.fillMaxWidth().height(88.dp),
+                modifier = Modifier.fillMaxWidth().height(96.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Marca.amarillo, contentColor = Marca.tinta,
-                    disabledContainerColor = Marca.amarillo.copy(alpha = 0.6f), disabledContentColor = Marca.tinta,
+                    containerColor = Marca.buscando, contentColor = Color.White,
+                    disabledContainerColor = Marca.buscando.copy(alpha = 0.6f), disabledContentColor = Color.White,
                 ),
-            ) { Text(if (ocupada) "Aceptando…" else "ACEPTAR", fontSize = 28.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(
+            ) { Text(if (ocupada) "Aceptando…" else "ACEPTAR", fontSize = 30.sp, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(4.dp))
+            // Rechazar va pequeño: el botón grande es para aceptar.
+            TextButton(
                 onClick = alRechazar,
                 enabled = !ocupada,
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-            ) { Text("Rechazar", color = Marca.sobreTinta, fontSize = 18.sp) }
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) { Text("Rechazar", color = Marca.sobreTinta.copy(alpha = 0.75f), fontSize = 16.sp) }
         }
     }
 }

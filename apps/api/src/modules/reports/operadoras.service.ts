@@ -159,6 +159,7 @@ export class OperadorasService {
           usuario: u.usuario,
           rol: u.rol,
           activo: u.activo,
+          enLinea: false,
           ...destinoDe(destino),
           asignacionesManuales: manual?.manuales ?? 0,
           relanzamientos: accion?.relanzamientos ?? 0,

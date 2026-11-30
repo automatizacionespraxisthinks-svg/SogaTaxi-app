@@ -23,19 +23,6 @@ export type OutboxEventType = (typeof OUTBOX_EVENT_TYPES)[number];
 
 export type OutboxStatus = 'pending' | 'delivering' | 'delivered' | 'dead';
 
-export interface OutboxEvent {
-  eventId: string;
-  type: OutboxEventType;
-  rideId: string;
-  rideCode: string;
-  rideVersion: number;
-  createdAt: string;
-  attempts: number;
-  status: OutboxStatus;
-  nextAttemptAt?: string;
-  lastError?: string;
-}
-
 /** Backoff exponencial 1 s → 15 min, 10 intentos (§7.1). */
 export function nextBackoffSeconds(attempt: number): number {
   return Math.min(900, 2 ** Math.max(0, attempt - 1));
@@ -55,8 +42,6 @@ export const API_ERROR_CODES = {
    */
   MAX_ACTIVE_RIDES: 'El cliente llegó al tope de carreras activas',
 } as const;
-
-export type ApiErrorCode = keyof typeof API_ERROR_CODES;
 
 /**
  * Estado de cada línea de WhatsApp servida por WAHA (§9.1, §10.4).

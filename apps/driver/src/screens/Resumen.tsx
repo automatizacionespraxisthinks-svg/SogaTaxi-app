@@ -54,7 +54,7 @@ export function Resumen({
       </Screen>
 
       <ActionBar>
-        <Button variant="primary" size="touch" onClick={onContinue}>
+        <Button variant="success-solid" size="touch" className="h-[4.5rem] text-xl font-bold" onClick={onContinue}>
           Volver a estar disponible
         </Button>
       </ActionBar>

@@ -38,7 +38,6 @@ export const cancelacionConductorSchema = z
     message: 'Cuenta en pocas palabras por qué cancelas',
     path: ['detalle'],
   });
-export type CancelacionConductor = z.infer<typeof cancelacionConductorSchema>;
 
 /** «Falla mecánica o pinchazo», o lo que escribió el conductor con «Otro». */
 export function textoDelMotivo(motivo: string | null | undefined, detalle?: string | null): string {

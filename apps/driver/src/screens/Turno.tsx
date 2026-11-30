@@ -1,4 +1,4 @@
-import { AvisosDeDocumentos, type AvisoDeDocumentos } from '../components/AvisosDeDocumentos';
+import { AvisosDeDocumentos, type AvisoDeDocumentos, type ExcepcionDeDocumentos } from '../components/AvisosDeDocumentos';
 import { motion } from 'motion/react';
 import { BellOff, BellRing, Coffee, LogOut, Play, Radar } from 'lucide-react';
 import { formatDuration } from '@tax/shared';
@@ -18,6 +18,7 @@ import { PlacasPermitidas } from '../components/PlacasPermitidas';
  */
 export function Turno({
   documentos = [],
+  excepciones = [],
   session,
   push,
   onEnablePush,
@@ -32,6 +33,8 @@ export function Turno({
 }: {
   /** Licencia, SOAT o técnico-mecánica vencidos o por vencer. */
   documentos?: AvisoDeDocumentos[];
+  /** La oficina lo dejó trabajar con algo vencido. */
+  excepciones?: ExcepcionDeDocumentos[];
   session: SessionState;
   /** Quién tiene la sesión en este celular: con un celular compartido, importa. */
   conductor?: { code: string; name: string };
@@ -73,6 +76,13 @@ export function Turno({
   const onShift = available || paused;
   // Con turno abierto manda la placa del turno; sin él, la que se va a usar.
   const placaVisible = onShift ? (placaDelTurno ?? plate) : plate;
+  /*
+   * Con un documento vencido que bloquea, el servidor no deja abrir turno.
+   * Fuera de turno llegan los avisos de todos sus carros, pero el servidor
+   * solo mira el que elige: lo bloquean su licencia o un papel de ESE carro.
+   */
+  const placaElegida = plate.trim().toUpperCase();
+  const bloqueado = documentos.some((d) => d.bloquea && (!d.placa || d.placa.toUpperCase() === placaElegida));
 
   // El reloj del turno avanza solo (17/11/2026): antes se calculaba al
   // pintar y se quedaba congelado en lo que marcaba al abrir la pantalla.
@@ -88,7 +98,7 @@ export function Turno({
     <>
       <Screen>
         <div className="flex flex-col items-center justify-center gap-5 py-10 text-center">
-          <AvisosDeDocumentos avisos={documentos} />
+          <AvisosDeDocumentos avisos={documentos} excepciones={excepciones} placa={onShift ? placaVisible || undefined : undefined} />
           {/* Mientras está disponible, el halo late: la app está escuchando.
               Es blanco al 20 %, que con el desvanecido del latido queda en
               torno al 10 % sobre el amarillo. */}
@@ -133,7 +143,7 @@ export function Turno({
           </div>
 
           {onShift ? (
-            <StatusPill tone={available ? 'positive' : 'warning'} size="md" live={available} inverse>
+            <StatusPill tone={available ? 'available' : 'paused'} size="md" live={available} inverse>
               Turno abierto · {formatDuration(shiftSeconds)}
             </StatusPill>
           ) : null}
@@ -191,10 +201,11 @@ export function Turno({
       <ActionBar>
         {!onShift ? (
           <Button
-            variant="primary"
+            variant="success-solid"
             size="touch"
-            icon={<Play className="size-5" />}
-            disabled={plate.trim().length < 5}
+            className="h-[4.5rem] text-2xl font-bold"
+            icon={<Play className="size-6" />}
+            disabled={plate.trim().length < 5 || bloqueado}
             onClick={start}
           >
             Iniciar turno
@@ -205,7 +216,7 @@ export function Turno({
           <Button
             variant="outline"
             size="touch"
-            icon={<Coffee className="size-5 text-warning" />}
+            icon={<Coffee className="size-5 text-estado-pausa" />}
             onClick={onPause}
           >
             Tomar una pausa
@@ -213,7 +224,7 @@ export function Turno({
         ) : null}
 
         {paused ? (
-          <Button variant="primary" size="touch" icon={<Play className="size-5" />} onClick={onResume}>
+          <Button variant="success-solid" size="touch" className="h-[4.5rem] text-xl font-bold" icon={<Play className="size-6" />} onClick={onResume}>
             Volver a estar disponible
           </Button>
         ) : null}
@@ -244,13 +255,13 @@ export function Turno({
 
 /**
  * El círculo del radar. Disponible: verde lleno con borde blanco de 5 px e
- * ícono blanco. En pausa: ámbar con el ícono en tinta, que es el que se lee
- * sobre ese ámbar. Fuera de turno, sobre el fondo claro, el gris de siempre.
+ * ícono blanco. En pausa: gris con el ícono blanco. Fuera de turno, sobre el
+ * fondo claro, el gris suave de siempre.
  */
 function radar(estado: 'available' | 'paused' | 'off') {
   const base = 'relative flex size-16 items-center justify-center rounded-full';
-  if (estado === 'available') return `${base} border-[5px] border-on-accent bg-success-fill text-on-accent`;
-  if (estado === 'paused') return `${base} border-[5px] border-on-accent bg-warning text-ink`;
+  if (estado === 'available') return `${base} border-[5px] border-on-accent bg-estado-disponible text-on-accent`;
+  if (estado === 'paused') return `${base} border-[5px] border-on-accent bg-estado-pausa text-on-accent`;
   return `tone-neutral ${base} border border-[var(--tone-line)] bg-[var(--tone-bg)] text-[var(--tone-ink)]`;
 }
 

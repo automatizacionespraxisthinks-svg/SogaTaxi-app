@@ -36,7 +36,7 @@ const VARIANT: Record<ButtonVariant, string> = {
     'bg-transparent text-[var(--t-critical-ink)] border border-transparent hover:bg-[var(--t-critical-bg)]',
   danger:
     'bg-transparent text-[var(--t-critical-ink)] border border-[var(--t-critical-line)] hover:bg-[var(--t-critical-bg)]',
-  'success-solid': `bg-success text-on-accent border border-transparent shadow-sm ${VEIL}`,
+  'success-solid': `bg-estado-disponible text-on-accent border border-transparent shadow-sm ${VEIL}`,
   'danger-solid': `bg-danger-fill text-on-accent border border-transparent shadow-sm ${VEIL}`,
 };
 

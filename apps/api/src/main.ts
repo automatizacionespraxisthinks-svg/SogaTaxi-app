@@ -98,7 +98,7 @@ async function bootstrap(): Promise<void> {
     // panel y la PWA viven en otro dominio. Sin esto, activar o desactivar un
     // conductor (PATCH) o quitar una línea (DELETE) fallaban en el navegador
     // con «Failed to fetch» antes de llegar a la API.
-    methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'],
+    methods: ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE'],
     allowedHeaders: ['content-type', 'authorization', 'x-api-key', 'idempotency-key'],
   });
 

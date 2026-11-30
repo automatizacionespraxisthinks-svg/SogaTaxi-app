@@ -70,12 +70,11 @@ export class DriverRidesController {
   async me(@Req() request: FastifyRequest) {
     const driver = requireDriver(request);
 
-    const [session, shift, totals, documentos, bloqueo] = await Promise.all([
+    const [session, shift, totals, documentos] = await Promise.all([
       this.rides.driverSession(driver.id),
       this.fleet.currentShift(driver.id),
       this.fleet.todayTotals(driver.id),
-      this.fleet.avisosDeDocumentos(driver.id),
-      this.fleet.bloqueoPorDocumentos(),
+      this.fleet.avisosParaElConductor(driver.id),
     ]);
 
     return {
@@ -88,13 +87,23 @@ export class DriverRidesController {
        * algo vencido no podrá abrir turno, que depende de si la empresa
        * activó esa regla.
        */
-      avisos: documentos.map((d) => ({
+      avisos: documentos.avisos.map((d) => ({
+        // `id` y `visto` son del 29/11/2026: con el id la aplicación avisa
+        // que el conductor lo cerró con la X. Las versiones de antes los
+        // ignoran y siguen mostrando el aviso como siempre.
+        id: d.id,
+        visto: d.visto,
         clase: d.clase,
+        nombre: d.nombre,
+        placa: d.placa ?? null,
+        fecha: d.fecha,
         vencido: d.vencido,
         dias: d.dias,
         texto: d.texto,
-        bloquea: bloqueo && d.vencido,
+        bloquea: d.bloquea,
       })),
+      /** Si la oficina lo habilitó, o habilitó un carro suyo, y hasta cuándo. */
+      excepciones: documentos.excepciones.map((e) => ({ de: e.de, placa: e.placa ?? null, hasta: e.hasta.toISOString() })),
       /*
        * Las reglas que la PWA necesita para comportarse igual que el
        * servidor. Vienen de aquí para que cambiarlas en el entorno de la API
@@ -124,6 +133,17 @@ export class DriverRidesController {
   accept(@Req() request: FastifyRequest, @Param('rideId', ParseUUIDPipe) rideId: string) {
     const driver = requireDriver(request);
     return this.dispatch.accept(rideId, driver.id, actorFrom(request));
+  }
+
+  /**
+   * El conductor cerró un recordatorio de documentos con la X (29/11/2026).
+   * Queda como visto: no le vuelve a salir hasta el plazo siguiente, y la
+   * oficina sabe que se enteró. Repetirlo no hace nada.
+   */
+  @Post('avisos/:avisoId/visto')
+  async avisoVisto(@Req() request: FastifyRequest, @Param('avisoId', ParseUUIDPipe) avisoId: string) {
+    await this.fleet.marcarRecordatorioVisto(requireDriver(request).id, avisoId);
+    return { ok: true };
   }
 
   @Post(':rideId/reject')

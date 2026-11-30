@@ -119,7 +119,7 @@ const MEDIUM = ['secondary', 'tertiary'];
 export function buildStyle(tilesUrl: string, palette: MapPalette): StyleSpecification {
   return {
     version: 8,
-    name: 'SogaTaxi · Sogamoso',
+    name: 'SOGATAXI · Sogamoso',
     /*
      * Las tipografias se sirven desde `public/fonts`, no desde un CDN.
      *

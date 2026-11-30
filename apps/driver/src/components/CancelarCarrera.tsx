@@ -61,14 +61,11 @@ export function CancelarCarrera({
       <button
         type="button"
         onClick={() => setAbierta(true)}
-        className={cn(
-          TONE_CLASS.critical,
-          'flex h-12 w-full items-center justify-center gap-2 rounded-lg text-lg font-semibold text-[var(--tone-ink)]',
-          'transition-colors duration-150 ease-[var(--ease-standard)] active:bg-[var(--tone-bg)]',
-        )}
+        // Pequeño y al final (29/11/2026): es para emergencias y tiene sanción.
+        className="flex h-10 w-full items-center justify-center gap-1.5 text-base font-medium text-ink-muted underline-offset-2 active:underline"
       >
-        <Ban className="size-5" />
-        Cancelar carrera
+        <Ban className="size-4" />
+        {yaLlego ? 'El cliente no aparece · tengo un problema' : 'No puedo ir · tengo un problema'}
       </button>
 
       <AnimatePresence>

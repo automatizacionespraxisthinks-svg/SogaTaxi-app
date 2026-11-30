@@ -1,4 +1,9 @@
-import { DIAS_DE_AVISO_DE_VENCIMIENTO } from './avisos-flota';
+/**
+ * Con cuántos días de anticipación se avisa un vencimiento cuando no se pasan
+ * los plazos de «Qué se exige». Eran 30; la empresa los pidió a 15
+ * (27/11/2026): con un mes el aviso llegaba tan temprano que se dejaba pasar.
+ */
+export const DIAS_DE_AVISO_DE_VENCIMIENTO = 15;
 
 /**
  * Los documentos que un conductor necesita al día para trabajar (27/11/2026):
@@ -15,12 +20,43 @@ import { DIAS_DE_AVISO_DE_VENCIMIENTO } from './avisos-flota';
  * se ven en «Avisos» y en la ficha, para completarlas.
  */
 
-export type ClaseDeDocumento = 'licencia' | 'soat' | 'tecnomecanica';
+/** Los plazos de fábrica: con cuántos días de anticipación se recuerda. */
+export const DIAS_DE_AVISO_POR_DEFECTO = [30, 15, 7, 1] as const;
+
+/**
+ * Un documento con su fecha, venga de donde venga: de su columna (los tres
+ * de siempre) o de la lista que administra la oficina en «Qué se exige».
+ */
+export interface DocumentoConFecha {
+  /** `licencia`, `soat`, `tarjeta_operacion`… */
+  clave: string;
+  nombre: string;
+  /** `AAAA-MM-DD`; vacía no avisa ni bloquea. */
+  fecha: string | null | undefined;
+  /** Si entra a los recordatorios. */
+  avisa: boolean;
+  /** Si, vencido, impide trabajar. */
+  bloquea: boolean;
+  /** El carro, cuando el documento es del vehículo. */
+  placa?: string;
+  vehicleId?: string;
+}
 
 export interface AvisoDeDocumento {
-  clase: ClaseDeDocumento;
-  /** La placa del carro, para el SOAT y la técnico-mecánica. */
+  /** La clave del documento. Para los tres de siempre, la de antes. */
+  clase: string;
+  nombre: string;
+  /** La placa del carro, para los documentos del vehículo. */
   placa?: string;
+  vehicleId?: string;
+  /** Si este documento, vencido, impide trabajar. */
+  bloqueaAlVencer: boolean;
+  /**
+   * El plazo que está corriendo: el más corto de los configurados que ya se
+   * alcanzó («faltando 7 días»); 0 si ya venció. Con él se sabe si ya se le
+   * mostró este recordatorio o toca uno nuevo.
+   */
+  plazo: number;
   /** `AAAA-MM-DD`. */
   fecha: string;
   /** Días que faltan; negativo si ya venció. */
@@ -36,7 +72,7 @@ export interface CarroConDocumentos {
   tecnomecanica: string | null;
 }
 
-const NOMBRE: Record<ClaseDeDocumento, string> = {
+const NOMBRE: Record<string, string> = {
   licencia: 'Su licencia de conducción',
   soat: 'El SOAT',
   tecnomecanica: 'La revisión técnico-mecánica',
@@ -48,17 +84,56 @@ const diasEntre = (hoy: string, fecha: string) =>
 const fechaEnPalabras = (fecha: string) =>
   new Date(`${fecha}T12:00:00Z`).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 
-function aviso(clase: ClaseDeDocumento, fecha: string, hoy: string, placa?: string): AvisoDeDocumento | null {
+/** Días que faltan para una fecha; negativo si ya pasó. */
+export const diasParaVencer = diasEntre;
+
+function aviso(documento: DocumentoConFecha, hoy: string, plazos: readonly number[]): AvisoDeDocumento | null {
+  const { clave, fecha, placa } = documento;
+  if (!fecha) return null;
   const dias = diasEntre(hoy, fecha);
-  if (dias > DIAS_DE_AVISO_DE_VENCIMIENTO) return null;
-  const que = `${NOMBRE[clase]}${placa ? ` del carro ${placa}` : ''}`;
+  const vencido = dias < 0;
+  // Vencido se dice siempre que bloquee, aunque no «avise»: es por lo que no
+  // puede trabajar. Por vencer, solo si el documento tiene el aviso prendido.
+  if (vencido ? !(documento.avisa || documento.bloquea) : !documento.avisa) return null;
+  const ventana = Math.max(0, ...plazos);
+  if (dias > ventana) return null;
+  const plazo = vencido ? 0 : Math.min(...plazos.filter((p) => p >= dias));
+  const que = `${NOMBRE[clave] ?? documento.nombre}${placa ? ` del carro ${placa}` : ''}`;
   const texto =
     dias < 0
       ? `${que} venció el ${fechaEnPalabras(fecha)}.`
       : dias === 0
         ? `${que} vence hoy.`
         : `${que} vence en ${dias} ${dias === 1 ? 'día' : 'días'} (${fechaEnPalabras(fecha)}).`;
-  return { clase, placa, fecha, dias, vencido: dias < 0, texto };
+  return {
+    clase: clave,
+    nombre: documento.nombre,
+    placa,
+    vehicleId: documento.vehicleId,
+    bloqueaAlVencer: documento.bloquea,
+    plazo,
+    fecha,
+    dias,
+    vencido,
+    texto,
+  };
+}
+
+/**
+ * Lo que está vencido o por vencer de una lista de documentos, lo vencido
+ * primero. `plazos` son los días de anticipación configurados; el mayor es
+ * la ventana desde la que se empieza a avisar.
+ */
+export function avisosDeLosDocumentos(
+  hoy: string,
+  documentos: DocumentoConFecha[],
+  plazos: readonly number[] = DIAS_DE_AVISO_POR_DEFECTO,
+): AvisoDeDocumento[] {
+  const validos = plazos.filter((p) => Number.isInteger(p) && p >= 0);
+  return documentos
+    .map((d) => aviso(d, hoy, validos.length ? validos : DIAS_DE_AVISO_POR_DEFECTO))
+    .filter((a): a is AvisoDeDocumento => a !== null)
+    .sort((a, b) => a.dias - b.dias);
 }
 
 /**
@@ -70,17 +145,22 @@ export function avisosDeDocumentos(
   licenciaVence: string | null | undefined,
   carros: CarroConDocumentos[],
 ): AvisoDeDocumento[] {
-  const lista: (AvisoDeDocumento | null)[] = [licenciaVence ? aviso('licencia', licenciaVence, hoy) : null];
+  const documentos: DocumentoConFecha[] = [
+    { clave: 'licencia', nombre: 'Licencia de conducción', fecha: licenciaVence, avisa: true, bloquea: true },
+  ];
   for (const carro of carros) {
-    if (carro.soat) lista.push(aviso('soat', carro.soat, hoy, carro.placa));
-    if (carro.tecnomecanica) lista.push(aviso('tecnomecanica', carro.tecnomecanica, hoy, carro.placa));
+    documentos.push(
+      { clave: 'soat', nombre: 'SOAT', fecha: carro.soat, avisa: true, bloquea: true, placa: carro.placa },
+      { clave: 'tecnomecanica', nombre: 'Técnico-mecánica', fecha: carro.tecnomecanica, avisa: true, bloquea: true, placa: carro.placa },
+    );
   }
-  return lista.filter((a): a is AvisoDeDocumento => a !== null).sort((a, b) => a.dias - b.dias);
+  // La forma de antes: los tres de siempre con un solo plazo.
+  return avisosDeLosDocumentos(hoy, documentos, [DIAS_DE_AVISO_DE_VENCIMIENTO]);
 }
 
 /** Lo que le impide trabajar, en una frase; `null` si nada está vencido. */
 export function documentosVencidos(avisos: AvisoDeDocumento[]): string | null {
-  const vencidos = avisos.filter((a) => a.vencido);
+  const vencidos = avisos.filter((a) => a.vencido && a.bloqueaAlVencer);
   if (vencidos.length === 0) return null;
   return vencidos.map((a) => a.texto).join(' ');
 }

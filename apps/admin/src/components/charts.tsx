@@ -508,7 +508,7 @@ export function HorizontalBars({
           <div
             className={cn(
               'mt-1 h-2 overflow-hidden rounded-full',
-              item.rural ? 'bg-success-tint' : 'bg-surface-sunk',
+              item.rural ? 'bg-accent-soft' : 'bg-surface-sunk',
             )}
           >
             <motion.div
@@ -535,7 +535,7 @@ export function HorizontalBars({
  * cero no se confunde con «poco». Las horas de la madrugada sin ninguna
  * carrera en todo el periodo se recortan, para que el resto respire.
  */
-export function MapaDeCalor({ dias, valores }: { dias: string[]; valores: number[][] }) {
+export function MapaDeCalor({ dias, valores, sinTaxi }: { dias: string[]; valores: number[][]; sinTaxi?: number[][] }) {
   const [hover, setHover] = useState<{ dia: number; hora: number } | null>(null);
   const max = Math.max(1, ...valores.flat());
   const conCarreras = Array.from({ length: 24 }, (_, h) => valores.some((fila) => (fila[h] ?? 0) > 0));
@@ -559,11 +559,17 @@ export function MapaDeCalor({ dias, valores }: { dias: string[]; valores: number
             {horas.map((h) => {
               const v = valores[d]?.[h] ?? 0;
               const activa = hover?.dia === d && hover.hora === h;
+              const perdidas = sinTaxi?.[d]?.[h] ?? 0;
               return (
                 <span
                   key={h}
                   onMouseEnter={() => setHover({ dia: d, hora: h })}
-                  className={cn('h-6 rounded-xs', activa && 'ring-2 ring-[var(--ink)] ring-offset-1')}
+                  className={cn(
+                    'h-6 rounded-xs',
+                    // Rojo: en esa franja hubo carreras que se quedaron sin taxi.
+                    perdidas > 0 && 'shadow-[inset_0_0_0_2px_var(--danger-fill)]',
+                    activa && 'ring-2 ring-[var(--ink)] ring-offset-1',
+                  )}
                   style={{ backgroundColor: fondo(v) }}
                 />
               );
@@ -579,6 +585,12 @@ export function MapaDeCalor({ dias, valores }: { dias: string[]; valores: number
       </div>
 
       <div className="mt-2 flex items-center justify-end gap-1.5 text-micro text-ink-muted">
+        {sinTaxi?.some((fila) => fila.some((n) => n > 0)) ? (
+          <span className="mr-3 flex items-center gap-1.5">
+            <span className="size-3 rounded-xs shadow-[inset_0_0_0_2px_var(--danger-fill)]" />
+            Hubo carreras sin taxi
+          </span>
+        ) : null}
         Menos
         {[0, 0.25, 0.5, 0.75, 1].map((p) => (
           <span key={p} className="size-3 rounded-xs" style={{ backgroundColor: fondo(p * max) }} />
@@ -594,6 +606,9 @@ export function MapaDeCalor({ dias, valores }: { dias: string[]; valores: number
             </p>
             <p className="text-micro text-ink-secondary">
               <span className="tnum font-medium text-ink">{valores[hover.dia]?.[hover.hora] ?? 0}</span> carreras
+              {(sinTaxi?.[hover.dia]?.[hover.hora] ?? 0) > 0 ? (
+                <span className="font-semibold text-danger"> · {sinTaxi![hover.dia]![hover.hora]} sin taxi</span>
+              ) : null}
             </p>
           </>
         ) : null}

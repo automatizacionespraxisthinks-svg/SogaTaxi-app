@@ -1,6 +1,6 @@
 import type { RideStatus, TransitionActor, VehicleType } from './ride';
 import type { DriverStatus } from './driver';
-import type { OutboxEventType, OutboxStatus, WahaSessionStatus } from './events';
+import type { WahaSessionStatus } from './events';
 
 export const RIDE_STATUS_LABEL: Record<RideStatus, string> = {
   PENDING: 'Pendiente',
@@ -25,7 +25,31 @@ export const VEHICLE_TYPE_LABEL: Record<VehicleType, string> = {
   van: 'Van',
 };
 
-export type StatusTone = 'neutral' | 'info' | 'accent' | 'progress' | 'positive' | 'warning' | 'critical';
+/**
+ * Los tonos de la interfaz. Los seis últimos son los de los estados
+ * (29/11/2026): cada uno tiene su color y ese color no significa nada más.
+ * «positive» es negro (hecho, bien) y «warning» dorado (para revisar).
+ */
+export type StatusTone =
+  | 'neutral'
+  | 'info'
+  | 'accent'
+  | 'progress'
+  | 'positive'
+  | 'warning'
+  | 'critical'
+  /** Verde: taxi disponible. */
+  | 'available'
+  /** Gris: taxi en pausa. */
+  | 'paused'
+  /** Naranja: buscando taxi. */
+  | 'searching'
+  /** Azul: taxi en camino. */
+  | 'enroute'
+  /** Morado: taxi en el lugar. */
+  | 'onsite'
+  /** Azul petróleo: carrera en curso. */
+  | 'riding';
 
 /**
  * Los mismos colores que las columnas del tablero (HU-UI-01): en oferta
@@ -35,10 +59,10 @@ export type StatusTone = 'neutral' | 'info' | 'accent' | 'progress' | 'positive'
  */
 export const RIDE_STATUS_TONE: Record<RideStatus, StatusTone> = {
   PENDING: 'neutral',
-  NOTIFIED: 'warning',
-  ASSIGNED: 'info',
-  DRIVER_ARRIVED: 'critical',
-  IN_PROGRESS: 'positive',
+  NOTIFIED: 'searching',
+  ASSIGNED: 'enroute',
+  DRIVER_ARRIVED: 'onsite',
+  IN_PROGRESS: 'riding',
   COMPLETED: 'positive',
   CANCELLED: 'neutral',
   UNASSIGNED: 'critical',
@@ -53,9 +77,9 @@ export const DRIVER_STATUS_LABEL: Record<DriverStatus, string> = {
 
 export const DRIVER_STATUS_TONE: Record<DriverStatus, StatusTone> = {
   OFF_SHIFT: 'neutral',
-  AVAILABLE: 'positive',
-  ON_RIDE: 'progress',
-  PAUSED: 'warning',
+  AVAILABLE: 'available',
+  ON_RIDE: 'enroute',
+  PAUSED: 'paused',
 };
 
 export const ACTOR_LABEL: Record<TransitionActor, string> = {
@@ -63,34 +87,6 @@ export const ACTOR_LABEL: Record<TransitionActor, string> = {
   driver: 'Conductor',
   operator: 'Operador',
   customer: 'Cliente',
-};
-
-export const OUTBOX_EVENT_LABEL: Record<OutboxEventType, string> = {
-  'ride.created': 'Carrera creada',
-  'ride.assigned': 'Carrera asignada',
-  'ride.reassigned': 'Carrera reasignada',
-  'ride.eta_updated': 'ETA actualizado',
-  'ride.driver_arrived': 'Conductor en el sitio',
-  'ride.started': 'Carrera iniciada',
-  'ride.completed': 'Carrera finalizada',
-  'ride.cancelled': 'Carrera cancelada',
-  'ride.no_driver': 'Sin conductor disponible',
-  'waha.line_down': 'Línea de WhatsApp caída',
-  'waha.line_up': 'Línea de WhatsApp recuperada',
-};
-
-export const OUTBOX_STATUS_LABEL: Record<OutboxStatus, string> = {
-  pending: 'En cola',
-  delivering: 'Entregando',
-  delivered: 'Entregado',
-  dead: 'Cola muerta',
-};
-
-export const OUTBOX_STATUS_TONE: Record<OutboxStatus, StatusTone> = {
-  pending: 'neutral',
-  delivering: 'info',
-  delivered: 'positive',
-  dead: 'critical',
 };
 
 export const WAHA_STATUS_LABEL: Record<WahaSessionStatus, string> = {

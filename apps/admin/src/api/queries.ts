@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { AvisosDeFlota, Permiso, Place } from '@tax/shared';
+import type { Permiso, Place } from '@tax/shared';
 import { api } from './client';
 
 /**
@@ -63,17 +63,6 @@ export function usePlazos() {
   });
 }
 
-export function useAuditLog(limit = 50) {
-  return useQuery({
-    queryKey: ['audit', limit],
-    queryFn: () => api.get<AuditEntry[]>(`/v1/audit?limit=${limit}`),
-    staleTime: 30_000,
-    // La bitácora pide «Ver la auditoría»: sin él llega un 403 y la pantalla
-    // lo trata como «sin permiso», no como un fallo.
-    retry: false,
-  });
-}
-
 export function useAuditVerification() {
   return useQuery({
     queryKey: ['audit-verify'],
@@ -122,16 +111,3 @@ export function usePuede(): (permiso: Permiso) => boolean {
   return (permiso) => permisos?.includes(permiso) ?? false;
 }
 
-/**
- * Los avisos de la flota: vencimientos y datos que faltan. Se refrescan solos
- * cada diez minutos y al volver a la pestaña; no hace falta más, cambian por
- * días, no por segundos.
- */
-export function useAvisosDeFlota() {
-  return useQuery({
-    queryKey: ['avisos-flota'],
-    queryFn: () => api.get<AvisosDeFlota>('/v1/admin/avisos-flota'),
-    staleTime: 60_000,
-    refetchInterval: 10 * 60_000,
-  });
-}

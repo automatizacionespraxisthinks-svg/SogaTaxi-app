@@ -1,18 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
-import {
-  Check,
-  Clock,
-  Copy,
-  KeyRound,
-  MessageSquareText,
-  ShieldCheck,
-  UserCog,
-  UserMinus,
-  UserPlus,
-  UserRoundCheck,
-} from 'lucide-react';
+import { Check, ChevronDown, Clock, Copy, KeyRound, Lock, MessageSquareText, UserMinus, UserPlus, UserRoundCheck } from 'lucide-react';
 import {
   LOGIN_HINT,
   ROL_ADMINISTRADOR,
@@ -23,18 +12,7 @@ import {
   isValidLogin,
   normalizeLogin,
 } from '@tax/shared';
-import {
-  Banner,
-  Button,
-  Card,
-  CardHeader,
-  Field,
-  Input,
-  Sheet,
-  StatusPill,
-  transition,
-  useToast,
-} from '@tax/ui';
+import { Banner, Button, Card, Field, Input, Sheet, Skeleton, cn, transition, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { useSesion } from '../api/queries';
 import { SelectorDeRol, type RolAsignable } from './Permisos';
@@ -64,6 +42,8 @@ interface Usuario {
   totpEnabled: boolean;
   lastLoginAt: string | null;
   locked: boolean;
+  /** Tiene el panel abierto en este momento. */
+  enLinea: boolean;
   temporaryPassword: { expiresAt: string; expired: boolean } | null;
   /** Si quien mira puede cambiarle el rol, desactivarlo o reiniciarle la clave. */
   gestionable: boolean;
@@ -94,8 +74,8 @@ function mensajeParaEnviar(clave: ClaveEntregable): string {
   const primerNombre = clave.nombre.split(' ')[0] ?? clave.nombre;
   return [
     clave.nueva
-      ? `Hola ${primerNombre}, ya tienes cuenta en el panel de SogaTaxi.`
-      : `Hola ${primerNombre}, esta es tu nueva contraseña del panel de SogaTaxi.`,
+      ? `Hola ${primerNombre}, ya tienes cuenta en el panel de SOGATAXI.`
+      : `Hola ${primerNombre}, esta es tu nueva contraseña del panel de SOGATAXI.`,
     '',
     `Entra en: ${window.location.origin}`,
     `Usuario: ${clave.login}`,
@@ -290,95 +270,50 @@ function NuevoUsuario({
   );
 }
 
-/** Cambia el rol de alguien. Siempre con el código del teléfono de quien lo cambia. */
-function CambiarRol({
-  usuario,
-  roles,
-  onListo,
-}: {
-  usuario: Usuario;
-  roles: RolAsignable[];
-  onListo: () => void;
-}) {
-  const [rol, setRol] = useState(usuario.role);
-  const [error, setError] = useState<string>();
-  const qc = useQueryClient();
-  const toast = useToast();
+/** Lo que hay que saber de la cuenta de un vistazo: una sola frase por persona. */
+function estadoDe(u: Usuario): { texto: string; clase: string; punto: string } {
+  if (!u.active) return { texto: 'Desactivada: no puede entrar', clase: 'text-ink-muted', punto: 'bg-line-strong' };
+  if (u.locked) return { texto: 'Bloqueada por intentos fallidos', clase: 'font-semibold text-danger', punto: 'bg-[var(--danger-fill)]' };
+  if (u.temporaryPassword?.expired) {
+    return { texto: 'La contraseña temporal caducó: genere otra', clase: 'font-semibold text-danger', punto: 'bg-[var(--danger-fill)]' };
+  }
+  if (u.temporaryPassword) {
+    return {
+      texto: `Contraseña temporal sin cambiar · caduca el ${formatDateTime(u.temporaryPassword.expiresAt)}`,
+      clase: 'font-medium text-ink',
+      punto: 'bg-[var(--brand-strong)]',
+    };
+  }
+  if (u.enLinea) return { texto: 'En línea ahora', clase: 'font-semibold text-ink', punto: 'bg-brand ring-2 ring-ink' };
+  if (!u.lastLoginAt) return { texto: 'Nunca ha entrado', clase: 'text-ink-muted', punto: 'bg-line-strong' };
+  return { texto: `Entró ${formatRelative(u.lastLoginAt)}`, clase: 'text-ink-secondary', punto: 'bg-line-strong' };
+}
 
-  const elegido = roles.find((r) => r.key === rol);
-  const puedeGuardar = rol !== usuario.role;
-
-  const guardar = useMutation({
-    mutationFn: () => api.patch(`/v1/admin/users/${usuario.id}/role`, { role: rol }),
-    onSuccess: async () => {
-      toast.push({
-        tone: 'positive',
-        title: `${usuario.name} ahora es ${elegido?.name ?? rol}`,
-        description: 'Vale desde su siguiente acción en el panel, sin volver a entrar.',
-      });
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ['usuarios'] }),
-        qc.invalidateQueries({ queryKey: ['roles'] }),
-      ]);
-      onListo();
-    },
-    onError: (causa: unknown) => {
-      setError(causa instanceof ApiError ? causa.message : 'No se pudo cambiar. Inténtalo de nuevo.');
-    },
-  });
-
+/** Los puestos de la oficina: uno lleno por cada cuenta activa que no es de administrador. */
+function Puestos({ ocupados, total }: { ocupados: number; total: number }) {
   return (
-    <div className="space-y-4">
-      <SelectorDeRol
-        roles={roles}
-        value={rol}
-        actual={usuario.role}
-        onChange={(key) => {
-          setRol(key);
-          setError(undefined);
-        }}
-      />
-
-      {error ? <Banner tone="critical">{error}</Banner> : null}
-
-      <Button
-        variant="primary"
-        size="lg"
-        className="w-full"
-        disabled={!puedeGuardar}
-        loading={guardar.isPending}
-        onClick={() => guardar.mutate()}
-      >
-        {rol === usuario.role ? 'Elige otro rol' : `Cambiar a ${elegido?.name ?? rol}`}
-      </Button>
+    <div className="flex items-center gap-3">
+      <div className="flex gap-1" aria-hidden>
+        {Array.from({ length: total }, (_, i) => (
+          <span key={i} className={cn('h-6 w-3.5 rounded-sm', i < ocupados ? 'bg-ink' : 'border border-line-strong bg-surface-sunk')} />
+        ))}
+      </div>
+      <p className="text-base text-ink">
+        <strong className="text-title font-bold tnum">
+          {ocupados} de {total}
+        </strong>{' '}
+        puestos ocupados
+      </p>
     </div>
   );
 }
 
-/** Estado de la contraseña temporal, para no esperar a alguien que no puede entrar. */
-function PildoraTemporal({ temporal }: { temporal: NonNullable<Usuario['temporaryPassword']> }) {
-  if (temporal.expired) {
-    return (
-      <StatusPill tone="critical" dot={false}>
-        <Clock className="size-3" /> clave temporal caducada
-      </StatusPill>
-    );
-  }
-  return (
-    <StatusPill tone="warning" dot={false}>
-      <Clock className="size-3" /> clave temporal sin cambiar
-    </StatusPill>
-  );
-}
-
 export function UsuariosAdmin() {
-  type Panel =
-    | { tipo: 'nuevo' }
-    | { tipo: 'reiniciar'; usuario: Usuario }
-    | { tipo: 'rol'; usuario: Usuario };
+  type Panel = { tipo: 'nuevo' } | { tipo: 'reiniciar'; usuario: Usuario };
   const [panel, setPanel] = useState<Panel | null>(null);
   const [clave, setClave] = useState<ClaveEntregable | null>(null);
   const [confirmando, setConfirmando] = useState<string | null>(null);
+  const [verDesactivados, setVerDesactivados] = useState(false);
   const toast = useToast();
   const qc = useQueryClient();
   const sesion = useSesion();
@@ -386,6 +321,8 @@ export function UsuariosAdmin() {
   const usuarios = useQuery({
     queryKey: ['usuarios'],
     queryFn: () => api.get<ListaUsuarios>('/v1/admin/users'),
+    // Quién está en línea cambia sin que nadie toque nada.
+    refetchInterval: 60_000,
   });
 
   // La confirmación de «Desactivar» se deshace sola si nadie la pulsa.
@@ -395,12 +332,15 @@ export function UsuariosAdmin() {
     return () => window.clearTimeout(t);
   }, [confirmando]);
 
+  const refrescar = () =>
+    Promise.all([qc.invalidateQueries({ queryKey: ['usuarios'] }), qc.invalidateQueries({ queryKey: ['roles'] })]);
+
   const reiniciar = useMutation({
     mutationFn: (u: Usuario) =>
       api.post<{ email: string; password: string; expiresAt: string }>(`/v1/admin/users/${u.id}/password`),
     onSuccess: async (r, u) => {
       setClave({ nombre: u.name, login: r.email, password: r.password, expiresAt: r.expiresAt, nueva: false });
-      await qc.invalidateQueries({ queryKey: ['usuarios'] });
+      await refrescar();
     },
     onError: () => toast.push({ tone: 'critical', title: 'No se pudo reiniciar la contraseña' }),
   });
@@ -417,7 +357,7 @@ export function UsuariosAdmin() {
           ? `${v.usuario.name} puede volver a entrar.`
           : `${v.usuario.name} ya no puede entrar y sus sesiones se cerraron.`,
       });
-      await qc.invalidateQueries({ queryKey: ['usuarios'] });
+      await refrescar();
     },
     onError: (causa: unknown) =>
       toast.push({
@@ -427,170 +367,205 @@ export function UsuariosAdmin() {
       }),
   });
 
+  // El rol se cambia en la misma fila: se guarda al elegirlo.
+  const cambiarRol = useMutation({
+    mutationFn: (v: { usuario: Usuario; rol: RolAsignable }) =>
+      api.patch(`/v1/admin/users/${v.usuario.id}/role`, { role: v.rol.key }),
+    onSuccess: async (_, v) => {
+      toast.push({
+        tone: 'positive',
+        title: `${v.usuario.name} ahora es ${v.rol.name}`,
+        description: 'Vale desde su siguiente acción en el panel, sin volver a entrar.',
+      });
+      await refrescar();
+    },
+    onError: (causa: unknown) =>
+      toast.push({
+        tone: 'critical',
+        title: 'No se pudo cambiar el rol',
+        description: causa instanceof ApiError ? causa.message : undefined,
+      }),
+  });
+
   const cupo = usuarios.data?.cupo;
   const cupoLleno = cupo ? cupo.active >= cupo.max : false;
   const roles = usuarios.data?.roles ?? [];
+  const todos = usuarios.data?.users ?? [];
+  const activos = todos.filter((u) => u.active);
+  const desactivados = todos.filter((u) => !u.active);
+  const enLinea = activos.filter((u) => u.enLinea).length;
 
   const cerrarPanel = () => {
     setPanel(null);
     setClave(null);
   };
 
+  const fila = (u: Usuario) => {
+    const esYo = u.id === sesion.data?.user.id;
+    const estado = estadoDe(u);
+    const cambiandoRol = cambiarRol.isPending && cambiarRol.variables?.usuario.id === u.id;
+    return (
+      <tr key={u.id} className={cn('border-b border-line last:border-b-0', !u.active && 'text-ink-muted')}>
+        <td className="py-3 pl-4 pr-3">
+          <div className="flex items-center gap-3">
+            <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-full text-base font-bold', u.active ? 'bg-ink text-on-ink' : 'bg-surface-sunk text-ink-muted')}>
+              {u.name.charAt(0).toUpperCase()}
+            </span>
+            <div className="min-w-0">
+              <p className={cn('truncate text-lg font-semibold', u.active ? 'text-ink' : 'text-ink-muted')}>
+                {u.name}
+                {esYo ? <span className="ml-2 text-caption font-normal text-ink-muted">(usted)</span> : null}
+              </p>
+              <p className="truncate font-mono text-caption text-ink-muted">{u.email}</p>
+            </div>
+          </div>
+        </td>
+        <td className="px-3 py-3">
+          {u.gestionable && u.active ? (
+            <div className="relative inline-block">
+              <select
+                aria-label={`Rol de ${u.name}`}
+                value={u.role}
+                disabled={cambiandoRol}
+                onChange={(e) => {
+                  const rol = roles.find((r) => r.key === e.target.value);
+                  if (rol && rol.key !== u.role) cambiarRol.mutate({ usuario: u, rol });
+                }}
+                className="h-9 cursor-pointer appearance-none rounded-md border border-line-strong bg-surface pl-3 pr-8 text-base font-medium text-ink transition-colors duration-150 hover:border-ink disabled:opacity-60"
+              >
+                {roles.map((r) => (
+                  <option key={r.key} value={r.key} disabled={!r.asignable && r.key !== u.role}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />
+            </div>
+          ) : (
+            <span
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-surface-sunk px-3 text-base font-medium text-ink"
+              title={esYo ? 'Nadie se cambia el rol a sí mismo' : u.active ? 'Tiene más permisos que su rol: no puede cambiárselo' : undefined}
+            >
+              {u.active ? <Lock className="size-3.5 text-ink-muted" /> : null}
+              {u.roleName}
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-3">
+          <span className={cn('flex items-center gap-2 text-base', estado.clase)}>
+            <span className={cn('size-2.5 shrink-0 rounded-full', estado.punto)} />
+            {estado.texto}
+          </span>
+        </td>
+        <td className="py-3 pl-3 pr-4">
+          <div className="flex flex-wrap justify-end gap-2">
+            {(u.gestionable || esYo) && u.active ? (
+              <Button size="sm" icon={<KeyRound className="size-4" />} onClick={() => setPanel({ tipo: 'reiniciar', usuario: u })}>
+                Nueva contraseña
+              </Button>
+            ) : null}
+            {u.gestionable && u.active ? (
+              <Button
+                size="sm"
+                variant={confirmando === u.id ? 'danger' : 'ghost'}
+                icon={<UserMinus className="size-4" />}
+                loading={cambiarEstado.isPending && cambiarEstado.variables?.usuario.id === u.id}
+                onClick={() => (confirmando === u.id ? cambiarEstado.mutate({ usuario: u, active: false }) : setConfirmando(u.id))}
+              >
+                {confirmando === u.id ? '¿Desactivar?' : 'Desactivar'}
+              </Button>
+            ) : null}
+            {u.gestionable && !u.active ? (
+              <Button
+                size="sm"
+                icon={<UserRoundCheck className="size-4" />}
+                disabled={cupoLleno && u.role !== ROL_ADMINISTRADOR}
+                title={cupoLleno && u.role !== ROL_ADMINISTRADOR ? 'No hay puestos libres' : undefined}
+                loading={cambiarEstado.isPending && cambiarEstado.variables?.usuario.id === u.id}
+                onClick={() => cambiarEstado.mutate({ usuario: u, active: true })}
+              >
+                Reactivar
+              </Button>
+            ) : null}
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <>
-      <Card className="space-y-3">
-        <CardHeader
-          title="Usuarios de la oficina"
-          subtitle={
-            cupo
-              ? `${cupo.active} de ${cupo.max} cupos en uso (los administradores no ocupan cupo). La contraseña no se puede consultar: si alguien la olvida, se genera otra.`
-              : 'La contraseña no se puede consultar: solo existe su hash. Si alguien la olvida, se genera otra.'
-          }
-          actions={
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<UserPlus className="size-4" />}
-              disabled={!cupo}
-              onClick={() => setPanel({ tipo: 'nuevo' })}
-            >
-              Nuevo usuario
-            </Button>
-          }
-        />
+      <div className="space-y-3">
+        <Card className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          {cupo ? <Puestos ocupados={cupo.active} total={cupo.max} /> : <Skeleton className="h-8 w-56" />}
+          <p className="flex items-center gap-2 text-base text-ink-secondary">
+            <span className={cn('size-2.5 rounded-full', enLinea > 0 ? 'bg-brand ring-2 ring-ink' : 'bg-line-strong')} />
+            {enLinea === 0 ? 'Nadie en línea' : enLinea === 1 ? '1 en línea ahora' : `${enLinea} en línea ahora`}
+          </p>
+          <Button variant="primary" icon={<UserPlus className="size-4" />} disabled={!cupo} onClick={() => setPanel({ tipo: 'nuevo' })}>
+            Nuevo usuario
+          </Button>
+        </Card>
 
         {cupoLleno && cupo ? (
           <Banner tone="info" icon={<UserMinus className="size-4" />}>
-            Ya hay {cupo.active} usuarios activos sin contar administradores, el máximo. Para dar de
-            alta a otro, desactiva a alguien que ya no esté en la oficina.
+            Los {cupo.max} puestos están ocupados. Para dar de alta a otra persona, desactive a quien ya no esté en la
+            oficina. Los administradores no ocupan puesto.
           </Banner>
         ) : null}
 
-        <div className="space-y-2">
+        <Card flush className="overflow-hidden">
           {usuarios.isLoading ? (
-            <p className="text-caption text-ink-muted">Cargando…</p>
+            <Skeleton className="m-4 h-48" />
           ) : (
-            (usuarios.data?.users ?? []).map((u) => {
-              const esYo = u.id === sesion.data?.user.id;
-              const gestionable = u.gestionable;
-              return (
-                <div
-                  key={u.id}
-                  className={`flex flex-wrap items-center justify-between gap-3 rounded-md border border-line p-3 ${u.active ? '' : 'opacity-60'}`}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-base font-medium text-ink">{u.name}</p>
-                    <p className="truncate font-mono text-micro text-ink-muted">{u.email}</p>
-                    <p className="mt-1 text-micro text-ink-muted">
-                      {u.lastLoginAt ? `Último acceso ${formatRelative(u.lastLoginAt)}` : 'Nunca ha entrado'}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusPill
-                      tone={u.role === ROL_ADMINISTRADOR ? 'info' : u.role === ROL_OPERADOR ? 'neutral' : 'accent'}
-                    >
-                      {u.roleName}
-                    </StatusPill>
-
-                    {!u.active ? (
-                      <StatusPill tone="neutral" dot={false}>
-                        desactivado
-                      </StatusPill>
-                    ) : u.temporaryPassword ? (
-                      <PildoraTemporal temporal={u.temporaryPassword} />
-                    ) : (
-                      <StatusPill tone="positive">
-                        <ShieldCheck className="size-3" /> activo
-                      </StatusPill>
-                    )}
-
-                    {u.locked ? <StatusPill tone="critical">bloqueado</StatusPill> : null}
-
-                    {gestionable && u.active ? (
-                      <Button
-                        size="sm"
-                        icon={<UserCog className="size-4" />}
-                        onClick={() => setPanel({ tipo: 'rol', usuario: u })}
-                      >
-                        Cambiar rol
-                      </Button>
-                    ) : null}
-
-                    {(gestionable || esYo) && u.active ? (
-                      <Button
-                        size="sm"
-                        icon={<KeyRound className="size-4" />}
-                        onClick={() => setPanel({ tipo: 'reiniciar', usuario: u })}
-                      >
-                        Reiniciar contraseña
-                      </Button>
-                    ) : null}
-
-                    {gestionable && u.active ? (
-                      <Button
-                        size="sm"
-                        variant={confirmando === u.id ? 'danger' : 'ghost'}
-                        icon={<UserMinus className="size-4" />}
-                        loading={cambiarEstado.isPending && cambiarEstado.variables?.usuario.id === u.id}
-                        onClick={() =>
-                          confirmando === u.id
-                            ? cambiarEstado.mutate({ usuario: u, active: false })
-                            : setConfirmando(u.id)
-                        }
-                      >
-                        {confirmando === u.id ? '¿Desactivar?' : 'Desactivar'}
-                      </Button>
-                    ) : null}
-
-                    {gestionable && !u.active ? (
-                      <Button
-                        size="sm"
-                        icon={<UserRoundCheck className="size-4" />}
-                        disabled={cupoLleno && u.role !== ROL_ADMINISTRADOR}
-                        title={cupoLleno && u.role !== ROL_ADMINISTRADOR ? 'El cupo está lleno' : undefined}
-                        loading={cambiarEstado.isPending && cambiarEstado.variables?.usuario.id === u.id}
-                        onClick={() => cambiarEstado.mutate({ usuario: u, active: true })}
-                      >
-                        Reactivar
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[52rem] text-left">
+                <thead>
+                  <tr className="border-b border-line bg-surface-sunk text-micro uppercase tracking-[0.06em] text-ink-muted">
+                    <th className="py-2.5 pl-4 pr-3 font-medium">Persona</th>
+                    <th className="px-3 py-2.5 font-medium">Rol</th>
+                    <th className="px-3 py-2.5 font-medium">Estado</th>
+                    <th className="py-2.5 pl-3 pr-4" />
+                  </tr>
+                </thead>
+                <tbody>{activos.map(fila)}</tbody>
+                {desactivados.length > 0 ? (
+                  <tbody>
+                    <tr className="border-y border-line bg-surface-sunk">
+                      <td colSpan={4} className="px-4 py-2">
+                        <button
+                          type="button"
+                          onClick={() => setVerDesactivados((v) => !v)}
+                          aria-expanded={verDesactivados}
+                          className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-[0.05em] text-ink-muted hover:text-ink"
+                        >
+                          <ChevronDown className={cn('size-4 transition-transform duration-150', !verDesactivados && '-rotate-90')} />
+                          {desactivados.length === 1 ? '1 cuenta desactivada' : `${desactivados.length} cuentas desactivadas`}
+                        </button>
+                      </td>
+                    </tr>
+                    {verDesactivados ? desactivados.map(fila) : null}
+                  </tbody>
+                ) : null}
+              </table>
+            </div>
           )}
-        </div>
+        </Card>
 
         <p className="text-micro text-ink-muted">
-          Solo puedes gestionar a quien no tenga más permisos que tú, y nadie se cambia el rol a sí
-          mismo.
+          El rol se cambia en la misma fila y vale desde la siguiente acción de la persona. Solo se gestiona a quien no
+          tenga más permisos que usted, y nadie se cambia el rol a sí mismo. La contraseña no se puede consultar: si
+          alguien la olvida, se genera otra.
         </p>
-      </Card>
+      </div>
 
       <Sheet
         open={panel !== null}
         // Con la contraseña a la vista no se cierra por accidente: no se
         // vuelve a mostrar.
         onClose={clave ? () => undefined : cerrarPanel}
-        title={
-          clave
-            ? clave.nueva
-              ? 'Usuario creado'
-              : 'Contraseña reiniciada'
-            : panel?.tipo === 'nuevo'
-              ? 'Nuevo usuario'
-              : panel?.tipo === 'rol'
-                ? `Rol de ${panel.usuario.name}`
-                : 'Reiniciar contraseña'
-        }
-        subtitle={
-          clave
-            ? clave.nombre
-            : panel?.tipo === 'reiniciar' || panel?.tipo === 'rol'
-              ? panel.usuario.email
-              : undefined
-        }
+        title={clave ? (clave.nueva ? 'Usuario creado' : 'Contraseña reiniciada') : panel?.tipo === 'nuevo' ? 'Nuevo usuario' : 'Nueva contraseña'}
+        subtitle={clave ? clave.nombre : panel?.tipo === 'reiniciar' ? panel.usuario.email : undefined}
       >
         {clave ? (
           <ClaveUnaVez
@@ -602,13 +577,11 @@ export function UsuariosAdmin() {
           />
         ) : panel?.tipo === 'nuevo' ? (
           <NuevoUsuario roles={roles} onCreado={setClave} cupoLleno={cupoLleno} />
-        ) : panel?.tipo === 'rol' ? (
-          <CambiarRol usuario={panel.usuario} roles={roles} onListo={cerrarPanel} />
         ) : panel?.tipo === 'reiniciar' ? (
           <div className="space-y-4">
             <p className="text-base text-ink-secondary">
-              Se generará una contraseña temporal para{' '}
-              <strong className="text-ink">{panel.usuario.name}</strong> y se mostrará una sola vez.
+              Se generará una contraseña temporal para <strong className="text-ink">{panel.usuario.name}</strong> y se
+              mostrará una sola vez.
             </p>
 
             <ul className="space-y-2 rounded-md border border-line p-3 text-base text-ink-secondary">
@@ -617,13 +590,7 @@ export function UsuariosAdmin() {
               <li>La contraseña anterior deja de servir de inmediato.</li>
             </ul>
 
-            <Button
-              variant="primary"
-              size="lg"
-              className="w-full"
-              loading={reiniciar.isPending}
-              onClick={() => reiniciar.mutate(panel.usuario)}
-            >
+            <Button variant="primary" size="lg" className="w-full" loading={reiniciar.isPending} onClick={() => reiniciar.mutate(panel.usuario)}>
               Generar contraseña temporal
             </Button>
           </div>

@@ -33,6 +33,8 @@ const driverLoginSchema = z.object({
    * Opcional: una versión antigua de la PWA no lo manda.
    */
   install: z.string().min(8).max(64).optional(),
+  /** El número de versión de la app Android. La PWA no lo manda. */
+  appVersion: z.coerce.number().int().min(1).max(1_000_000).optional(),
 });
 
 const userLoginSchema = z.object({
@@ -88,7 +90,7 @@ export class AuthController {
 
     let acceso: Awaited<ReturnType<IdentityService['loginDriver']>>;
     try {
-      acceso = await this.identity.loginDriver(body.code, body.pin, body.device, body.install);
+      acceso = await this.identity.loginDriver(body.code, body.pin, body.device, body.install, body.appVersion);
     } catch (error) {
       if (error instanceof AppError && error.code === 'UNAUTHORIZED') {
         await this.redis.multi().incr(clave).expire(clave, MINUTOS_DE_BLOQUEO * 60).exec();

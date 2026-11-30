@@ -123,7 +123,7 @@ function Logo() {
   return (
     <img
       src={logo}
-      alt="Logo SogaTaxi S.A."
+      alt="Logo SOGATAXI S.A."
       width={64}
       height={64}
       className="mb-5 size-16 rounded-full bg-surface shadow-sm"
@@ -176,7 +176,7 @@ function LoginScreen({ onSuccess }: { onSuccess: (user: User, password: string) 
       <div>
         <Logo />
         <h1 className="text-title font-semibold text-ink">Panel de oficina</h1>
-        <p className="mt-1 text-caption text-ink-muted">SogaTaxi S.A. · despacho de carreras</p>
+        <p className="mt-1 text-caption text-ink-muted">SOGATAXI S.A. · despacho de carreras</p>
       </div>
 
       <div className="space-y-4">

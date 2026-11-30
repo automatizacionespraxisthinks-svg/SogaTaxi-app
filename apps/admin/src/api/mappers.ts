@@ -66,6 +66,15 @@ export interface ApiRide {
   /** Ausentes si la API todavía no se ha actualizado. */
   cancelledBy?: RideStatusEntry['actor'] | null;
   cancelCode?: string | null;
+  createdByName?: string | null;
+  driverName?: string | null;
+  driverCode?: string | null;
+  vehiclePlate?: string | null;
+  vehicleInternalNumber?: string | null;
+  assignedAt?: string | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface ApiRideDetail extends ApiRide {
@@ -110,6 +119,7 @@ export interface ApiDriver {
   licenseExpiresOn?: string | null;
   licenseRestriction?: string | null;
   tieneCedula?: boolean;
+  papelesVence?: string | null;
   extra?: Record<string, string>;
   moviles?: {
     vehicleId?: string;
@@ -204,6 +214,15 @@ export function toRide(row: ApiRide): Ride {
     cancelReason: row.cancelReason ?? undefined,
     cancelledBy: row.cancelledBy ?? undefined,
     cancelCode: row.cancelCode ?? undefined,
+    createdByName: row.createdByName ?? undefined,
+    driverName: row.driverName ?? undefined,
+    driverCode: row.driverCode ?? undefined,
+    vehiclePlate: row.vehiclePlate ?? undefined,
+    vehicleMovil: row.vehicleInternalNumber ?? undefined,
+    assignedAt: row.assignedAt ?? undefined,
+    startedAt: row.startedAt ?? undefined,
+    finishedAt: row.finishedAt ?? undefined,
+    updatedAt: row.updatedAt ?? undefined,
     // El listado no trae historial ni ofertas: se piden al abrir el detalle.
     history: [],
     offers: [],
@@ -253,6 +272,7 @@ export function toDriver(row: ApiDriver): Driver {
     licenciaVence: row.licenseExpiresOn ?? undefined,
     licenciaRestriccion: row.licenseRestriction ?? undefined,
     tieneCedula: row.tieneCedula ?? false,
+    papelesVence: row.papelesVence ?? null,
     extra: row.extra ?? {},
     moviles: (row.moviles ?? []).map((m) => ({
       vehiculoId: m.vehicleId,

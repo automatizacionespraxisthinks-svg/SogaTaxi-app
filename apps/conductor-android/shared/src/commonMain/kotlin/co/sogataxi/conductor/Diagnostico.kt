@@ -80,7 +80,7 @@ object Diagnostico {
         val e = estado.value
         val minutos = e.turnoDesde?.let { (ahoraMs() - it) / 60_000 } ?: 0
         return buildString {
-            appendLine("SogaTaxi · ${plataforma.dispositivo} · ${plataforma.sistema}")
+            appendLine("SOGATAXI · ${plataforma.dispositivo} · ${plataforma.sistema}")
             appendLine("Turno: $minutos min · socket ${if (e.socket) "conectado" else "caído"}")
             appendLine("Lecturas GPS: ${e.lecturas} (con pantalla apagada: ${e.lecturasPantallaApagada})")
             appendLine("Mayor hueco sin GPS: ${e.mayorHuecoSeg} s")

@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import type { ReactNode } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { Ban, Car, CreditCard, Search, ShieldAlert, SignalLow, UserX } from 'lucide-react';
-import type { Capacidad as CapacidadDelConductor, Driver, FilaConductorInforme, MovilVinculado } from '@tax/shared';
+import { Ban, Car, Search, SignalLow, UserX } from 'lucide-react';
+import type { Driver, FilaConductorInforme, MovilVinculado } from '@tax/shared';
 import { CAPACIDAD_LABEL, esMedioElectronico } from '@tax/shared';
 import {
   DIAS_DE_AVISO_DE_VENCIMIENTO,
@@ -12,7 +12,6 @@ import {
   ZONA_HORARIA_LOCAL,
   finDeSuspension,
   formatDistance,
-  formatRelative,
   haversineKm,
   maskPhone,
 } from '@tax/shared';
@@ -23,52 +22,85 @@ import {
   Meta,
   SectionLabel,
   Segmented,
-  Sheet,
   Stat,
   StatusPill,
   Tabs,
   cn,
-  staggerList,
-  staggerItem,
-  transition,
 } from '@tax/ui';
 import { useLive } from '../live/store';
 import { zoneOf } from '../live/store';
 import { usePuede } from '../api/queries';
 import { useCifrasDeHoy } from '../api/informes';
-import { GestionConductor, NuevoConductorBoton } from '../components/ConductorAdmin';
+import { NuevoConductorBoton } from '../components/ConductorAdmin';
 import { VehiculosAdmin, useVehiculos } from '../components/VehiculosAdmin';
 import { GestionCamposExtra } from '../components/CamposExtra';
 import { CENTRO_DEL_MAPA } from '../map/style';
+import { movilDe } from '../map/taxis';
+import { PastillaDePapeles, estadoDeFecha } from '../components/Papeles';
 
-type Filter = 'turno' | 'disponibles' | 'carrera' | 'todos' | 'atencion';
+type Filter = 'turno' | 'disponibles' | 'carrera' | 'pausa' | 'problema' | 'sin-entrar' | 'todos';
+
+/**
+ * Lo que la oficina tiene que atender: suspendido, papeles vencidos, sin
+ * señal en pleno turno o en un carro inactivo. «Nunca ha entrado a la
+ * aplicación» NO es un problema (29/11/2026): antes iba en el mismo filtro
+ * y lo marcaba a más de la mitad de la flota, con lo que la alerta ya no
+ * decía nada. Ahora es un filtro aparte.
+ */
+function tieneProblema(d: Driver): boolean {
+  return (
+    Boolean(d.suspendidoHasta) ||
+    d.vehicle.active === false ||
+    estadoDeFecha(d.papelesVence).estado === 'vencido' ||
+    (d.status !== 'OFF_SHIFT' && (d.positionAgeSeconds ?? 0) > 60)
+  );
+}
 
 const FILTERS: { value: Filter; label: string; match: (d: Driver) => boolean }[] = [
   { value: 'turno', label: 'En turno', match: (d) => d.status !== 'OFF_SHIFT' },
   { value: 'disponibles', label: 'Disponibles', match: (d) => d.status === 'AVAILABLE' },
   { value: 'carrera', label: 'En carrera', match: (d) => d.status === 'ON_RIDE' },
-  {
-    value: 'atencion',
-    label: 'Con alerta',
-    match: (d) =>
-      Boolean(d.suspendidoHasta) ||
-      !d.deviceRegistered ||
-      d.vehicle.active === false ||
-      Boolean(estadoLicencia(d.licenciaVence).alerta) ||
-      (d.status !== 'OFF_SHIFT' && (d.positionAgeSeconds ?? 0) > 60),
-  },
-  { value: 'todos', label: 'Todos', match: () => true },
+  { value: 'pausa', label: 'En pausa', match: (d) => d.status === 'PAUSED' },
+  { value: 'problema', label: 'Con problema', match: (d) => d.active !== false && tieneProblema(d) },
+  { value: 'sin-entrar', label: 'Sin entrar', match: (d) => d.active !== false && !d.deviceRegistered },
+  // Los desactivados no cuentan: se ven con su propio buscador.
+  { value: 'todos', label: 'Todos', match: (d) => d.active !== false },
 ];
+
+type Orden = 'movil' | 'nombre' | 'carreras';
+
+/**
+ * El móvil por el que se conoce al conductor: el del carro en el que está en
+ * turno o, fuera de turno, el primero de los que tiene asignados.
+ */
+function movilFijo(d: Driver): string | null {
+  return movilDe(d) ?? d.moviles?.find((m) => m.interno)?.interno ?? null;
+}
 
 export function Flota() {
   const drivers = useLive((s) => s.drivers);
-  const rides = useLive((s) => s.rides);
-  const [filter, setFilter] = useState<Filter>('turno');
-  const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const navigate = useNavigate();
+  // En la dirección: al volver de una ficha, la lista queda como estaba.
+  const [params, setParams] = useSearchParams();
+  const filter: Filter = FILTERS.find((f) => f.value === params.get('ver'))?.value ?? 'turno';
+  const query = params.get('q') ?? '';
+  const orden: Orden = (['movil', 'nombre', 'carreras'] as const).find((o) => o === params.get('orden')) ?? 'movil';
+  const cambiar = (clave: string, valor: string) =>
+    setParams(
+      (previos) => {
+        const siguientes = new URLSearchParams(previos);
+        if (valor) siguientes.set(clave, valor);
+        else siguientes.delete(clave);
+        return siguientes;
+      },
+      { replace: true },
+    );
+  const setFilter = (f: Filter) => cambiar('ver', f === 'turno' ? '' : f);
+  const setQuery = (q: string) => cambiar('q', q);
   // Conductores o vehículos (18/11/2026): los vehículos se eligen como
   // permitidos de cada conductor, así que viven aquí al lado.
-  const [vista, setVista] = useState<'conductores' | 'vehiculos' | 'campos'>('conductores');
+  const vista = (['conductores', 'vehiculos', 'campos'] as const).find((v) => v === params.get('vista')) ?? 'conductores';
+  const setVista = (v: 'conductores' | 'vehiculos' | 'campos') => cambiar('vista', v === 'conductores' ? '' : v);
 
   // Solo cortesía: quien autoriza es el guardia de la API, que exige el
   // permiso. Enseñar un botón que siempre falla es peor que ocultarlo.
@@ -84,8 +116,6 @@ export function Flota() {
     [cifrasHoy.data],
   );
   const gestionar = puede('conductores.gestionar');
-  const suspender = puede('conductores.suspender');
-  const eliminar = puede('conductores.eliminar');
 
   const active = FILTERS.find((f) => f.value === filter) ?? FILTERS[0]!;
 
@@ -100,25 +130,28 @@ export function Flota() {
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return drivers
-      .filter((d) => active.match(d))
+    const digitos = needle.replace(/\D/g, '');
+    // Buscando, se mira toda la flota —también los desactivados—, no solo el filtro.
+    const base = needle ? drivers : drivers.filter((d) => active.match(d));
+    const numero = (d: Driver) => Number((movilFijo(d) ?? '').replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
+    return base
       .filter(
         (d) =>
           !needle ||
           d.name.toLowerCase().includes(needle) ||
           d.code.includes(needle) ||
           d.vehicle.plate.toLowerCase().includes(needle) ||
+          (digitos.length >= 4 && d.phone.replace(/\D/g, '').includes(digitos)) ||
           (d.moviles ?? []).some((m) => m.placa.toLowerCase().includes(needle) || m.interno?.includes(needle)),
       )
-      .sort((a, b) => Number(b.status !== 'OFF_SHIFT') - Number(a.status !== 'OFF_SHIFT'));
-  }, [drivers, active, query]);
-
-  const selected = drivers.find((d) => d.id === selectedId) ?? null;
-  // Su carrera en curso, de las que ya tiene el panel en vivo. El campo
-  // `currentRideId` no lo llenaba nadie, así que nunca se mostraba.
-  const selectedRide = selected
-    ? rides.find((r) => r.driverId === selected.id && ['ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS'].includes(r.status))
-    : undefined;
+      .sort((a, b) =>
+        orden === 'nombre'
+          ? a.name.localeCompare(b.name, 'es')
+          : orden === 'carreras'
+            ? (hoyDe.get(b.id)?.asignadas ?? 0) - (hoyDe.get(a.id)?.asignadas ?? 0)
+            : numero(a) - numero(b) || a.name.localeCompare(b.name, 'es'),
+      );
+  }, [drivers, active, query, orden, hoyDe]);
 
   const stale = drivers.filter(
     (d) => d.status !== 'OFF_SHIFT' && (d.positionAgeSeconds ?? 0) > 60,
@@ -166,7 +199,7 @@ export function Flota() {
               hint={vehiculosInactivos > 0 ? `Activos · ${vehiculosInactivos} desactivados` : 'Activos'}
             />
             <Stat label="En turno" value={counts.turno} tone="info" hint="GPS activo durante el turno" />
-            <Stat label="Disponibles" value={counts.disponibles} tone="positive" hint="Candidatos a oleada" />
+            <Stat label="Disponibles" value={counts.disponibles} tone="available" hint="Listos para recibir carreras" />
             <Stat
               label="Sin GPS reciente"
               value={stale}
@@ -187,11 +220,21 @@ export function Flota() {
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Nombre, código o placa…"
+                placeholder="Móvil, nombre, placa, código o celular…"
                 className="pl-8"
                 aria-label="Buscar conductores"
               />
             </div>
+            <select
+              value={orden}
+              onChange={(e) => cambiar('orden', e.target.value === 'movil' ? '' : e.target.value)}
+              aria-label="Ordenar"
+              className="h-9 cursor-pointer rounded-md border border-line bg-surface px-2.5 text-base text-ink hover:border-line-strong"
+            >
+              <option value="movil">Ordenar: móvil</option>
+              <option value="nombre">Ordenar: nombre</option>
+              <option value="carreras">Ordenar: carreras de hoy</option>
+            </select>
             {gestionar ? <NuevoConductorBoton /> : null}
           </div>
 
@@ -200,130 +243,140 @@ export function Flota() {
               <EmptyState
                 icon={<Car className="size-4" />}
                 title="Ningún conductor coincide"
-                description="Ajusta el filtro o limpia la búsqueda."
+                description="Ajuste el filtro o limpie la búsqueda."
               />
             </Card>
           ) : (
-            <motion.div
-              variants={staggerList(rows.length)}
-              initial="hidden"
-              animate="visible"
-              className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3"
-            >
-              <AnimatePresence initial={false}>
-                {rows.map((driver) => (
-                  <DriverCard
-                    key={driver.id}
-                    driver={driver}
-                    hoy={hoyDe.get(driver.id)}
-                    onClick={() => setSelectedId(driver.id)}
-                  />
-                ))}
-              </AnimatePresence>
-            </motion.div>
-          )}
-
-          <Sheet
-            open={selected !== null}
-            onClose={() => setSelectedId(null)}
-            title={selected?.name ?? ''}
-            subtitle={selected ? `Código ${selected.code} · ${vehiculoDe(selected)}` : undefined}
-          >
-            {selected ? (
-              <div className="space-y-5">
-                <DriverDetail driver={selected} rideCode={selectedRide?.code} hoy={hoyDe.get(selected.id)} />
-                {gestionar || suspender || eliminar ? (
-                  <GestionConductor
-                    driver={selected}
-                    gestionar={gestionar}
-                    suspender={suspender}
-                    eliminar={eliminar}
-                    rideCode={selectedRide?.code}
-                  />
-                ) : null}
+            <Card flush className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[52rem] text-left text-base">
+                  <thead className="border-b border-line bg-surface-sunk text-micro uppercase tracking-[0.06em] text-ink-muted">
+                    <tr>
+                      <th className="w-1.5 p-0" />
+                      <th className="px-3 py-2 font-medium">Móvil</th>
+                      <th className="px-3 py-2 font-medium">Conductor</th>
+                      <th className="px-3 py-2 font-medium">Estado</th>
+                      <th className="px-3 py-2 text-right font-medium">Hoy</th>
+                      <th className="px-3 py-2 font-medium">Papeles</th>
+                      <th className="px-3 py-2 pr-4 font-medium">Aplicación</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {/* La tabla pinta hasta 300: con el buscador se llega a cualquiera. */}
+                    {rows.slice(0, 300).map((driver) => (
+                      <FilaDeConductor
+                        key={driver.id}
+                        driver={driver}
+                        hoy={hoyDe.get(driver.id)}
+                        onAbrir={() => navigate(`/flota/conductor/${driver.id}`)}
+                      />
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            ) : null}
-          </Sheet>
+              <p className="border-t border-line px-4 py-2 text-micro text-ink-muted">
+                {rows.length} {rows.length === 1 ? 'conductor' : 'conductores'}
+                {rows.length > 300 ? ' · se muestran los primeros 300: use el buscador para llegar a los demás' : ''}
+              </p>
+            </Card>
+          )}
         </>
       )}
     </div>
   );
 }
 
-function DriverCard({
+/**
+ * Un conductor en la tabla (29/11/2026): el móvil primero, que es como lo
+ * conoce la oficina; su estado, lo de hoy y cómo van sus papeles. Un clic
+ * abre su ficha completa.
+ */
+function FilaDeConductor({
   driver,
   hoy,
-  onClick,
+  onAbrir,
 }: {
   driver: Driver;
-  /** Sus cifras de hoy; sin fila es que hoy no ha tenido ofertas ni carreras. */
   hoy?: FilaConductorInforme;
-  onClick: () => void;
+  onAbrir: () => void;
 }) {
-  const stale = driver.status !== 'OFF_SHIFT' && (driver.positionAgeSeconds ?? 0) > 60;
-  const licencia = estadoLicencia(driver.licenciaVence);
+  const suspendido = Boolean(driver.suspendidoHasta);
+  const inactivo = driver.active === false;
+  const sinSenal = driver.status !== 'OFF_SHIFT' && (driver.positionAgeSeconds ?? 0) > 60;
+  const problema = !inactivo && tieneProblema(driver);
+  const movil = movilFijo(driver);
+  const placa = driver.vehicle.plate && driver.vehicle.plate !== '—' ? driver.vehicle.plate : (driver.moviles?.[0]?.placa ?? null);
+
+  const franja = inactivo
+    ? 'bg-line'
+    : problema
+      ? 'bg-danger-fill'
+      : driver.status === 'AVAILABLE'
+        ? 'bg-estado-disponible'
+        : driver.status === 'ON_RIDE'
+          ? 'bg-estado-en-camino'
+          : driver.status === 'PAUSED'
+            ? 'bg-estado-pausa'
+            : 'bg-line-strong';
 
   return (
-    <motion.button
-      layout
-      variants={staggerItem}
-      exit={{ opacity: 0, scale: 0.98 }}
-      transition={transition.base}
-      whileHover={{ y: -1 }}
-      whileTap={{ scale: 0.99 }}
-      onClick={onClick}
+    <tr
+      onClick={onAbrir}
       className={cn(
-        'rounded-lg border border-line bg-surface p-3 text-left',
-        'transition-[border-color,box-shadow] duration-150 ease-[var(--ease-standard)] hover:border-line-strong hover:shadow-sm',
+        'cursor-pointer border-b border-line align-middle last:border-0',
+        'transition-colors duration-150 hover:bg-surface-sunk',
+        inactivo && 'text-ink-muted',
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-base font-medium text-ink">{driver.name}</p>
-          <p className="text-micro text-ink-muted">
-            Código {driver.code} · {vehiculoDe(driver)}
-          </p>
-        </div>
-        <StatusPill
-          tone={DRIVER_STATUS_TONE[driver.status]}
-          live={driver.status === 'ON_RIDE'}
-        >
-          {DRIVER_STATUS_LABEL[driver.status]}
-        </StatusPill>
-      </div>
-
-      <div className="mt-2.5 flex items-center gap-3 text-micro text-ink-muted">
-        <span className="tnum">{hoy ? `${hoy.asignadas} carreras hoy` : 'Sin carreras hoy'}</span>
-        {hoy?.tasaAceptacion != null ? (
-          <span className="tnum">{Math.round(hoy.tasaAceptacion * 100)} % aceptación</span>
-        ) : null}
-        {driver.shiftStartedAt ? (
-          <span className="ml-auto">turno {formatRelative(driver.shiftStartedAt)}</span>
-        ) : null}
-      </div>
-
-      {(!driver.active ||
-        driver.suspendidoHasta ||
-        (driver.capacidades?.length ?? 0) > 0 ||
-        stale ||
-        !driver.deviceRegistered ||
-        driver.vehicle.active === false ||
-        driver.fueraDeListado ||
-        licencia.alerta) && (
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {!driver.active ? <Desactivado /> : null}
-          {driver.suspendidoHasta ? <Suspendido hasta={driver.suspendidoHasta} /> : null}
-          {(driver.capacidades ?? []).map((c) => (
-            <Capacidad key={c} cual={c} />
-          ))}
-          {stale ? <Alert>Sin GPS reciente</Alert> : null}
-          {!driver.deviceRegistered ? <Alert>Dispositivo sin registrar</Alert> : null}
-          {driver.vehicle.active === false ? <Alert>Vehículo inactivo</Alert> : null}
-          {driver.fueraDeListado ? <Alert>Móvil fuera de su listado</Alert> : null}
-          {licencia.alerta ? <Alert>{licencia.alerta}</Alert> : null}
-        </div>
-      )}
-    </motion.button>
+      <td className={cn('w-1.5 p-0', franja)} />
+      <td className="px-3 py-2">
+        {movil ? (
+          <span className="tnum rounded bg-ink px-1.5 py-0.5 text-caption font-semibold text-on-ink">{movil}</span>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        )}
+      </td>
+      <td className="max-w-64 px-3 py-2">
+        <span className={cn('block truncate', inactivo ? 'text-ink-muted' : 'text-ink')}>{driver.name}</span>
+        <span className="flex items-center gap-1.5 text-micro text-ink-muted">
+          {placa ? (
+            <span className="tnum rounded-sm border border-ink bg-[var(--plate)] px-1 font-mono text-ink">{placa}</span>
+          ) : null}
+          <span>cód. {driver.code}</span>
+        </span>
+      </td>
+      <td className="whitespace-nowrap px-3 py-2">
+        {inactivo ? (
+          <Desactivado />
+        ) : suspendido ? (
+          <Suspendido hasta={driver.suspendidoHasta!} />
+        ) : (
+          <StatusPill tone={DRIVER_STATUS_TONE[driver.status]} live={driver.status === 'AVAILABLE'}>
+            {DRIVER_STATUS_LABEL[driver.status]}
+          </StatusPill>
+        )}
+        {sinSenal ? <span className="mt-0.5 block text-micro text-danger">Sin señal de GPS</span> : null}
+        {driver.vehicle.active === false ? <span className="mt-0.5 block text-micro text-danger">Vehículo inactivo</span> : null}
+      </td>
+      <td className="tnum px-3 py-2 text-right">
+        {hoy?.asignadas ? (
+          <>
+            <span className="text-ink">{hoy.asignadas}</span>
+            <span className="block text-micro text-ink-muted">
+              {hoy.tasaAceptacion != null ? `${Math.round(hoy.tasaAceptacion * 100)} % acepta` : ''}
+            </span>
+          </>
+        ) : (
+          <span className="text-ink-muted">0</span>
+        )}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2">
+        {inactivo ? null : <PastillaDePapeles fecha={driver.papelesVence} />}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 pr-4 text-micro text-ink-muted">
+        {driver.deviceRegistered ? 'Registrada' : 'Sin entrar'}
+      </td>
+    </tr>
   );
 }
 
@@ -362,32 +415,7 @@ function Suspendido({ hasta }: { hasta: string }) {
   );
 }
 
-/**
- * Un medio de pago que recibe o un servicio que presta: un dato, no una
- * alerta. Los pagos en el tono de marca; los servicios en neutro.
- */
-function Capacidad({ cual }: { cual: CapacidadDelConductor }) {
-  const esPago = esMedioElectronico(cual);
-  return (
-    <span
-      className={`${esPago ? 'tone-info' : 'tone-neutral'} inline-flex items-center gap-1 rounded-full border border-[var(--tone-line)] bg-[var(--tone-bg)] px-2 py-0.5 text-micro text-[var(--tone-ink)]`}
-    >
-      {esPago ? <CreditCard className="size-3" /> : null}
-      {CAPACIDAD_LABEL[cual]}
-    </span>
-  );
-}
-
-function Alert({ children }: { children: string }) {
-  return (
-    <span className="tone-warning inline-flex items-center gap-1 rounded-full border border-[var(--tone-line)] bg-[var(--tone-bg)] px-2 py-0.5 text-micro text-[var(--tone-ink)]">
-      <ShieldAlert className="size-3" />
-      {children}
-    </span>
-  );
-}
-
-function DriverDetail({
+export function DriverDetail({
   driver,
   rideCode,
   hoy,
@@ -483,15 +511,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /* ------------------------------------------------------- listado maestro --- */
-
-/** En turno, el taxi con que salió; si no, su móvil del listado maestro. */
-function vehiculoDe(driver: Driver): string {
-  if (driver.status !== 'OFF_SHIFT' && driver.vehicle.plate !== '—') {
-    return driver.vehicle.type ? `${driver.vehicle.plate} · ${VEHICLE_TYPE_LABEL[driver.vehicle.type]}` : driver.vehicle.plate;
-  }
-  const movil = driver.moviles?.find((m) => m.rol === 'conductor') ?? driver.moviles?.[0];
-  return movil ? `${movil.interno ? `Móvil ${movil.interno} · ` : ''}${movil.placa}` : 'Sin móvil vinculado';
-}
 
 const fechaCorta = (dia: string) =>
   new Date(`${dia}T12:00:00Z`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });

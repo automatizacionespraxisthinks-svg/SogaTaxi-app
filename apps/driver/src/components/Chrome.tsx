@@ -21,7 +21,10 @@ export function TopStatus({
   notice,
   onDismissNotice,
   offlineHint,
+  franja,
 }: {
+  /** Clase de fondo de la franja: el color del estado de la carrera. Sin ella, tinta. */
+  franja?: string;
   online: boolean;
   queued: number;
   right?: ReactNode;
@@ -45,7 +48,12 @@ export function TopStatus({
   }, [notice, onDismissNotice]);
 
   return (
-    <header className="franja-marca flex h-12 shrink-0 items-center justify-between gap-3 border-b border-transparent bg-ink px-4">
+    <header
+      className={cn(
+        'flex h-12 shrink-0 items-center justify-between gap-3 border-b border-transparent px-4 transition-colors duration-300',
+        franja ?? 'franja-marca bg-ink',
+      )}
+    >
       <div className="flex items-center gap-3">
         {/* La marca en pequeño, en todas las pantallas. Es decorativa para el
             lector de pantalla: no dice nada que haga falta oír en cada una. */}
@@ -62,7 +70,7 @@ export function TopStatus({
           className={cn(
             'flex items-center gap-2 text-caption',
             online
-              ? 'text-success-on-ink [--tone-solid:var(--success-on-ink)]'
+              ? 'text-on-ink [--tone-solid:var(--brand)]'
               : 'text-legend-danger [--tone-solid:var(--legend-danger)]',
           )}
         >
@@ -168,13 +176,13 @@ export function AddressBlock({
       <p className="text-micro font-semibold uppercase tracking-[0.07em] text-ink-muted">{label}</p>
       <p
         className={cn(
-          'mt-1 text-[1.75rem] font-semibold leading-tight tracking-[-0.015em]',
+          'mt-1 text-[2rem] font-bold leading-tight tracking-[-0.015em]',
           tone === 'accent' ? 'text-ink' : 'text-ink-secondary',
         )}
       >
         {text}
       </p>
-      {reference ? <p className="mt-1.5 text-lg leading-snug text-ink-secondary">{reference}</p> : null}
+      {reference ? <p className="mt-1.5 text-xl leading-snug text-ink-secondary">{reference}</p> : null}
     </div>
   );
 }

@@ -13,11 +13,24 @@ object Marca {
     val fondo = Color(0xFFF1F0EB)
     val superficie = Color.White
     val apagado = Color(0xFF545A60)
-    val verde = Color(0xFF0B7A30)
     val verdeRelleno = Color(0xFF028E33)
     val rojo = Color(0xFFB52D0B)
     val rojoRelleno = Color(0xFFDB3810)
     val naranja = Color(0xFFA35400)
+    val dorado = Color(0xFFB38900)
+    val doradoClaro = Color(0xFFFFF7D1)
+
+    /*
+     * Un color, un significado (29/11/2026), los mismos del panel:
+     * verde disponible, gris pausa, naranja buscando taxi, azul en camino,
+     * morado en el lugar, azul petróleo en curso. El rojo, solo alertas.
+     */
+    val disponible = Color(0xFF028E33)
+    val pausaClaro = Color(0xFFEEEFF0)
+    val buscando = Color(0xFFA35400)
+    val enCamino = Color(0xFF1F5FD1)
+    val enElLugar = Color(0xFF7B2FB5)
+    val enCurso = Color(0xFF0A6C8C)
 }
 
 @Composable

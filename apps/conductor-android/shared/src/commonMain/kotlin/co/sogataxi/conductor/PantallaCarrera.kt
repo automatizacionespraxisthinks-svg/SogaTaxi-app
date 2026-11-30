@@ -48,13 +48,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * El color de cada estado vivo, el mismo de las columnas del panel
- * (`BANDA_DE_ESTADO`): negro en camino, rojo en el lugar, verde en curso.
+ * El color de cada estado vivo, el mismo del panel (`BANDA_DE_ESTADO`):
+ * azul en camino, morado en el lugar, azul petróleo en curso. La franja de
+ * arriba y el botón principal llevan el mismo.
  */
-private fun colorDe(estado: EstadoCarrera): Color = when (estado) {
-    EstadoCarrera.ASSIGNED -> Marca.tinta
-    EstadoCarrera.DRIVER_ARRIVED -> Marca.rojoRelleno
-    EstadoCarrera.IN_PROGRESS -> Marca.verde
+fun colorDelEstado(estado: EstadoCarrera): Color = when (estado) {
+    EstadoCarrera.ASSIGNED -> Marca.enCamino
+    EstadoCarrera.DRIVER_ARRIVED -> Marca.enElLugar
+    EstadoCarrera.IN_PROGRESS -> Marca.enCurso
 }
 
 private fun tituloDe(estado: EstadoCarrera): String = when (estado) {
@@ -81,11 +82,11 @@ fun PantallaCarrera(sesion: EstadoSesion) {
     Column(Modifier.fillMaxSize()) {
         // La banda: el estado se reconoce por el color antes de leerlo.
         Row(
-            Modifier.fillMaxWidth().background(colorDe(estado)).padding(horizontal = 20.dp, vertical = 14.dp),
+            Modifier.fillMaxWidth().background(colorDelEstado(estado)).padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(tituloDe(estado), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(tituloDe(estado), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Text(carrera.codigo, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
         }
 
@@ -99,8 +100,8 @@ fun PantallaCarrera(sesion: EstadoSesion) {
                     if (estado == EstadoCarrera.IN_PROGRESS) "Recogido en" else "Recoger en",
                     color = Marca.apagado, fontSize = 14.sp,
                 )
-                Text(carrera.recogida, color = Marca.tinta, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
-                carrera.referencia?.let { Text(it, color = Marca.tinta.copy(alpha = 0.8f), fontSize = 18.sp) }
+                Text(carrera.recogida, color = Marca.tinta, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+                carrera.referencia?.let { Text(it, color = Marca.tinta.copy(alpha = 0.8f), fontSize = 20.sp) }
                 if (!carrera.tienePunto && estado != EstadoCarrera.IN_PROGRESS) {
                     Text(
                         "Sin ubicación exacta: el mapa busca la dirección escrita. Llama al cliente si no la encuentras.",
@@ -135,7 +136,7 @@ fun PantallaCarrera(sesion: EstadoSesion) {
                     carrera.telefono?.let { tel ->
                         Button(
                             onClick = { plataforma.llamar(tel) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Marca.verdeRelleno, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(containerColor = Marca.tinta, contentColor = Color.White),
                             modifier = Modifier.height(52.dp),
                         ) { Text("Llamar", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
                     }
@@ -173,16 +174,21 @@ fun PantallaCarrera(sesion: EstadoSesion) {
 
             carrera.fotoEn?.let { FotoDelLugar(carrera.rideId, it) }
 
-            if (estado != EstadoCarrera.IN_PROGRESS) {
-                TextButton(onClick = { cancelando = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("No puedo hacer esta carrera", color = Marca.rojo, fontSize = 16.sp)
-                }
-            }
         }
 
         // El botón de la etapa, abajo y grande: es lo único que se toca con prisa.
         Column(Modifier.background(Marca.superficie).navigationBarsPadding().padding(16.dp)) {
             BotonDeEtapa(sesion, carrera)
+            // Pequeño y al final (29/11/2026): es para emergencias y tiene sanción.
+            if (estado != EstadoCarrera.IN_PROGRESS) {
+                TextButton(onClick = { cancelando = true }, modifier = Modifier.fillMaxWidth().height(44.dp)) {
+                    Text(
+                        if (estado == EstadoCarrera.DRIVER_ARRIVED) "El cliente no aparece · tengo un problema"
+                        else "No puedo ir · tengo un problema",
+                        color = Marca.apagado, fontSize = 15.sp,
+                    )
+                }
+            }
         }
     }
 
@@ -213,11 +219,8 @@ private fun BotonDeEtapa(sesion: EstadoSesion, carrera: Carrera) {
         EstadoCarrera.DRIVER_ARRIVED -> Etapa.A_BORDO
         EstadoCarrera.IN_PROGRESS -> Etapa.FINALIZAR
     }
-    val color = when (siguiente) {
-        Etapa.LLEGUE -> Marca.tinta
-        Etapa.A_BORDO -> Marca.rojoRelleno
-        Etapa.FINALIZAR -> Marca.verde
-    }
+    // El botón lleva el color de la franja: el del estado en que está.
+    val color = colorDelEstado(estado)
 
     var ahora by remember { mutableLongStateOf(ahoraMs()) }
     LaunchedEffect(estado) {
@@ -241,8 +244,8 @@ private fun BotonDeEtapa(sesion: EstadoSesion, carrera: Carrera) {
         Button(
             onClick = {},
             enabled = false,
-            modifier = Modifier.fillMaxWidth().height(72.dp),
-        ) { Text("Finalizar en ${s / 60}:${dosDigitos(s % 60)}", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+            modifier = Modifier.fillMaxWidth().height(88.dp),
+        ) { Text("Finalizar en ${s / 60}:${dosDigitos(s % 60)}", fontSize = 26.sp, fontWeight = FontWeight.Bold) }
     } else {
         // El botón cambia de etapa en el mismo sitio: un doble toque en un
         // bache marcaba «Llegué» y «Pasajero a bordo» a la vez.
@@ -254,9 +257,9 @@ private fun BotonDeEtapa(sesion: EstadoSesion, carrera: Carrera) {
         Button(
             onClick = { if (listo) Sesion.etapa(siguiente) },
             enabled = listo,
-            modifier = Modifier.fillMaxWidth().height(72.dp),
+            modifier = Modifier.fillMaxWidth().height(88.dp),
             colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
-        ) { Text(siguiente.nombre, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+        ) { Text(siguiente.nombre, fontSize = 28.sp, fontWeight = FontWeight.Bold) }
     }
 }
 

@@ -109,6 +109,7 @@ data class EstadoSesion(
      * Los dice la API al entrar; no se guardan: sin señal no se inventan.
      */
     val documentos: List<AvisoDeDocumento> = emptyList(),
+    val excepciones: List<ExcepcionDeDocumentos> = emptyList(),
 ) {
     /** Lo que se guarda para abrir sin señal donde estaba. Una oferta no: sin señal no se acepta. */
     fun aJson(): JsonObject = buildJsonObject {
@@ -171,4 +172,18 @@ fun textoDelServicio(servicio: String?): String? = when (servicio) {
 }
 
 /** Un documento vencido o por vencer, como lo manda `/v1/driver/rides/me` en `avisos`. */
-data class AvisoDeDocumento(val texto: String, val vencido: Boolean, val bloquea: Boolean)
+data class AvisoDeDocumento(
+    val texto: String,
+    val vencido: Boolean,
+    val bloquea: Boolean,
+    /** El recordatorio, para decirle a la oficina que lo leyó. Vacío si no se anotó. */
+    val id: String = "",
+    /** Ya lo cerró con la X en este plazo. */
+    val visto: Boolean = false,
+    val dias: Int = 0,
+    /** La placa si es un papel del carro; nula si es del conductor (la licencia). */
+    val placa: String? = null,
+)
+
+/** La oficina lo dejó trabajar con algo vencido, hasta una fecha (`excepciones` de `/me`). */
+data class ExcepcionDeDocumentos(val deVehiculo: Boolean, val placa: String?, val hasta: String)

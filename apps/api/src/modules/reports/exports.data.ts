@@ -29,6 +29,10 @@ export interface FilaCarrera {
   destino: string | null;
   pasajeros: number;
   pagoElectronico: boolean;
+  /** `efectivo`, `nequi`, `daviplata`, `llave` o el `electronico` de antes. */
+  medioPago: string;
+  /** `mascotas`, `licorera`, `cables`, o nulo si es una carrera corriente. */
+  servicio: string | null;
   vehiculo: string;
   cliente: string | null;
   telefono: string;
@@ -164,6 +168,8 @@ export async function leerPeriodo(db: Database, params: ExportParams): Promise<P
     destino: string | null;
     pasajeros: number;
     pago_electronico: boolean;
+    medio_pago: string;
+    servicio: string | null;
     vehiculo: string;
     cliente: string | null;
     telefono: string;
@@ -193,6 +199,8 @@ export async function leerPeriodo(db: Database, params: ExportParams): Promise<P
            r.dropoff_text as destino,
            r.passengers as pasajeros,
            r.pago_electronico,
+           r.medio_pago,
+           r.servicio,
            r.vehicle_type::text as vehiculo,
            c.name as cliente,
            c.phone as telefono,
@@ -263,6 +271,8 @@ export async function leerPeriodo(db: Database, params: ExportParams): Promise<P
       destino: f.destino,
       pasajeros: f.pasajeros,
       pagoElectronico: f.pago_electronico,
+      medioPago: f.medio_pago,
+      servicio: f.servicio,
       vehiculo: f.vehiculo,
       cliente: f.cliente,
       telefono: f.telefono,
@@ -346,7 +356,7 @@ export interface Resumen {
   sinIntervencion: number | null;
   /** La hora con más carreras: el pico del periodo. */
   horaPico: { hora: string; carreras: number } | null;
-  porZona: { zona: string; tipo: string; carreras: number; finalizadas: number; canceladas: number }[];
+  porZona: { zona: string; tipo: string; carreras: number; finalizadas: number; sinTaxi: number; canceladas: number }[];
   porConductor: ResumenConductor[];
   porHora: { hora: string; carreras: number; urbano: number; rural: number }[];
   porDia: {
@@ -363,7 +373,14 @@ export interface Resumen {
   }[];
   /** Siete filas, de lunes a domingo, de 24 horas cada una. */
   calor: number[][];
+  /** Lo mismo, pero solo las que se quedaron sin taxi: el borde rojo del mapa de calor. */
+  calorSinTaxi: number[][];
   porLinea: { linea: string; carreras: number; finalizadas: number; sinIntervencion: number | null }[];
+  /** Cómo se pagaron y qué servicios se pidieron (29/11/2026): de más a menos. */
+  porMedioDePago: { medio: string; carreras: number; finalizadas: number; sinTaxi: number }[];
+  porServicio: { servicio: string; carreras: number; finalizadas: number; sinTaxi: number }[];
+  /** A qué horas se quedaron carreras sin taxi: 24 cuentas, de las 0 a las 23. */
+  sinTaxiPorHora: number[];
   /** Agrupadas por quién canceló y por motivo. */
   cancelaciones: { quien: string; motivo: string; carreras: number }[];
 }
@@ -409,6 +426,7 @@ export function resumir(filas: FilaCarrera[], dias?: string[], abandonos: Abando
   const porLinea = new Map<string, { carreras: number; finalizadas: number; intervenidas: number }>();
   const cancelaciones = new Map<string, number>();
   const calor = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
+  const calorSinTaxi = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
 
   const nuevoDia = () => ({
     carreras: 0,
@@ -422,12 +440,29 @@ export function resumir(filas: FilaCarrera[], dias?: string[], abandonos: Abando
   });
   for (const dia of dias ?? []) porDia.set(dia, nuevoDia());
 
+  /** Cuenta las carreras por una clave —el medio de pago, el servicio—, de más a menos. */
+  const agrupar = (clave: (f: FilaCarrera) => string) => {
+    const grupos = new Map<string, { clave: string; carreras: number; finalizadas: number; sinTaxi: number }>();
+    for (const f of filas) {
+      const k = clave(f);
+      const g = grupos.get(k) ?? { clave: k, carreras: 0, finalizadas: 0, sinTaxi: 0 };
+      g.carreras += 1;
+      if (f.estado === 'COMPLETED') g.finalizadas += 1;
+      if (SIN_TAXI(f)) g.sinTaxi += 1;
+      grupos.set(k, g);
+    }
+    return [...grupos.values()].sort((a, b) => b.carreras - a.carreras);
+  };
+  const sinTaxiPorHora = Array.from({ length: 24 }, () => 0);
+
   for (const f of filas) {
     const zona = f.zona ?? 'Sin zona';
-    const z = porZona.get(zona) ?? { zona, tipo: f.zonaTipo ?? '—', carreras: 0, finalizadas: 0, canceladas: 0 };
+    const z = porZona.get(zona) ?? { zona, tipo: f.zonaTipo ?? '—', carreras: 0, finalizadas: 0, sinTaxi: 0, canceladas: 0 };
     z.carreras += 1;
     if (f.estado === 'COMPLETED') z.finalizadas += 1;
     if (f.estado === 'CANCELLED') z.canceladas += 1;
+    // Las que se quedaron sin conductor: dice dónde falta flota (29/11/2026).
+    if (SIN_TAXI(f)) z.sinTaxi += 1;
     porZona.set(zona, z);
 
     if (f.conductorId) {
@@ -466,6 +501,8 @@ export function resumir(filas: FilaCarrera[], dias?: string[], abandonos: Abando
 
     const semana = LUNES_PRIMERO.indexOf(diaDeSemana.format(f.creada));
     if (semana >= 0) calor[semana]![Number(hora)]! += 1;
+    if (semana >= 0 && SIN_TAXI(f)) calorSinTaxi[semana]![Number(hora)]! += 1;
+    if (SIN_TAXI(f)) sinTaxiPorHora[Number(hora)]! += 1;
 
     const dia = diaLocal.format(f.creada);
     const d = porDia.get(dia) ?? nuevoDia();
@@ -576,6 +613,10 @@ export function resumir(filas: FilaCarrera[], dias?: string[], abandonos: Abando
         sinIntervencion: d.carreras ? (d.carreras - d.intervenidas) / d.carreras : null,
       })),
     calor,
+    calorSinTaxi,
+    porMedioDePago: agrupar((f) => f.medioPago || 'efectivo').map(({ clave, ...r }) => ({ medio: clave, ...r })),
+    porServicio: agrupar((f) => f.servicio ?? 'normal').map(({ clave, ...r }) => ({ servicio: clave, ...r })),
+    sinTaxiPorHora,
     porLinea: [...porLinea.entries()]
       .map(([linea, l]) => ({
         linea,

@@ -152,6 +152,27 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.logger.debug({ id: client.id }, 'Socket desconectado');
   }
 
+  /**
+   * Quién de la oficina tiene el panel abierto en este momento (29/11/2026).
+   *
+   * Sale de los sockets vivos, no de la base: una sesión dura doce horas y
+   * no dice si la persona sigue ahí. Con el panel cerrado, o sin red, el
+   * socket se cae en menos de un minuto y deja de contar.
+   */
+  async oficinaEnLinea(): Promise<Set<string>> {
+    const enLinea = new Set<string>();
+    if (!this.server) return enLinea;
+    try {
+      for (const socket of await this.server.in('office').fetchSockets()) {
+        const id = (socket.data.principal as { id?: string } | undefined)?.id;
+        if (id) enLinea.add(id);
+      }
+    } catch (error) {
+      this.logger.warn({ err: error }, 'No se pudo saber quién está en línea');
+    }
+    return enLinea;
+  }
+
   /* --------------------------------------------------------------- envíos */
 
   /** Oferta de carrera a un conductor concreto. */

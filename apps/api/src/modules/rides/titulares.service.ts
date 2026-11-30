@@ -140,7 +140,7 @@ export class TitularesService {
 
     return {
       generado: new Date().toISOString(),
-      responsable: 'SogaTaxi S.A.',
+      responsable: 'SOGATAXI S.A.',
       titular: {
         telefono: cliente.suprimidoAt ? null : cliente.phone,
         nombre: cliente.name,

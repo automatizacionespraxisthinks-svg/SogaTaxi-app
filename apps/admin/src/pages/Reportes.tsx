@@ -52,7 +52,9 @@ import {
   staggerItem,
   staggerList,
   useToast,
+  Tabs,
 } from '@tax/ui';
+import { CifrasPrincipales, PagosYServicios, ParaRevisar } from '../components/reportes/Resumen';
 import {
   descargarExportacion,
   useExportaciones,
@@ -107,10 +109,33 @@ function etiquetaDeFiltros(f: FiltrosDeInforme, opciones?: OpcionesDeInforme): s
  * Con un conductor elegido, el tablero pasa a ser el suyo y lo compara con el
  * resto; la tabla de conductores sigue mostrando a todos para ver dónde queda.
  */
+type Pestana = 'resumen' | 'tiempos' | 'demanda' | 'conductores' | 'cancelaciones' | 'pagos' | 'descargas';
+const PESTANAS: { value: Pestana; label: string }[] = [
+  { value: 'resumen', label: 'Resumen' },
+  { value: 'tiempos', label: 'Tiempos' },
+  { value: 'demanda', label: 'Demanda' },
+  { value: 'conductores', label: 'Conductores' },
+  { value: 'cancelaciones', label: 'Cancelaciones' },
+  { value: 'pagos', label: 'Pagos y servicios' },
+  { value: 'descargas', label: 'Descargas' },
+];
+
+/** El periodo del mismo largo justo antes del elegido: con él se compara. */
+function periodoAnterior(desde: string, hasta: string): { desde: string; hasta: string } {
+  const dia = 86_400_000;
+  const inicio = Date.parse(`${desde}T00:00:00Z`);
+  const largo = Math.round((Date.parse(`${hasta}T00:00:00Z`) - inicio) / dia) + 1;
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  return { desde: iso(inicio - largo * dia), hasta: iso(inicio - dia) };
+}
+
 export function Reportes() {
   const { filtros, cambiar, hayFiltros, hoy } = useFiltrosDeInforme();
   const opciones = useOpcionesDeInforme();
   const tablero = useTablero(filtros);
+  // El mismo tablero del periodo anterior, solo para decir cuánto cambió cada cifra.
+  const anterior = useTablero({ ...filtros, ...periodoAnterior(filtros.desde, filtros.hasta) });
+  const [ver, setVer] = useState<Pestana>('resumen');
   const { exportar, generando } = useExportar();
   const puedeExportar = usePuede()('reportes.exportar');
 
@@ -140,30 +165,6 @@ export function Reportes() {
             {textoDelRango(filtros.desde, filtros.hasta)} · días completos en hora de Colombia
           </p>
         </div>
-        {/* Del tablero tal como está filtrado. Cada formato con su color de
-            siempre: Excel verde, PDF rojo. */}
-        {puedeExportar ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="success-solid"
-              icon={<FileSpreadsheet className="size-3.5" />}
-              loading={generando('resumen-xlsx')}
-              title="Las cifras, todas las carreras del periodo y las tablas por conductor, zona, día y hora"
-              onClick={() => descargar('xlsx')}
-            >
-              Descargar Excel
-            </Button>
-            <Button
-              variant="danger-solid"
-              icon={<FileText className="size-3.5" />}
-              loading={generando('resumen-pdf')}
-              title="El resumen del periodo para imprimir o enviar"
-              onClick={() => descargar('pdf')}
-            >
-              Descargar informe PDF
-            </Button>
-          </div>
-        ) : null}
       </div>
 
       <BarraDeFiltros
@@ -173,6 +174,8 @@ export function Reportes() {
         hayFiltros={hayFiltros}
         cambiar={cambiar}
       />
+
+      <Tabs value={ver} onChange={setVer} options={PESTANAS} />
 
       {tablero.isError ? (
         <Card>
@@ -195,21 +198,67 @@ export function Reportes() {
           aria-busy={actualizando}
           className={cn('space-y-4 transition-opacity duration-150', actualizando && 'opacity-60')}
         >
-          <EnPocasPalabras tablero={t} />
+          {/* Con un conductor elegido, el tablero es el suyo: se dice arriba, en cualquier pestaña. */}
           {t.individual ? (
             <FichaConductor individual={t.individual} onVolver={() => cambiar({ conductor: undefined })} />
           ) : null}
-          {t.individual ? <CifrasIndividuales individual={t.individual} /> : <CifrasDelGrupo tablero={t} />}
-          <Graficas tablero={t} />
-          <TablaDeConductores
-            filas={t.conductores}
-            elegido={filtros.conductor}
-            onElegir={(id) => cambiar({ conductor: id === filtros.conductor ? undefined : id })}
-          />
+
+          {ver === 'resumen' ? (
+            <>
+              <CifrasPrincipales actual={t} anterior={anterior.data && !anterior.isPlaceholderData ? anterior.data : undefined} />
+              <ParaRevisar tablero={t} onIr={setVer} />
+              <EnPocasPalabras tablero={t} />
+            </>
+          ) : null}
+          {ver === 'tiempos' ? t.individual ? <CifrasIndividuales individual={t.individual} /> : <CifrasDelGrupo tablero={t} /> : null}
+          {ver === 'conductores' && t.individual ? <CifrasIndividuales individual={t.individual} /> : null}
+          {ver === 'resumen' || ver === 'tiempos' || ver === 'demanda' || ver === 'cancelaciones' ? <Graficas tablero={t} ver={ver} /> : null}
+          {ver === 'conductores' ? (
+            <TablaDeConductores
+              filas={t.conductores}
+              elegido={filtros.conductor}
+              onElegir={(id) => cambiar({ conductor: id === filtros.conductor ? undefined : id })}
+            />
+          ) : null}
+          {ver === 'pagos' ? <PagosYServicios tablero={t} /> : null}
         </div>
       )}
 
-      {puedeExportar ? <ExportQueue /> : null}
+      {ver === 'descargas' ? (
+        puedeExportar ? (
+          <>
+            <Card className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-base font-semibold text-ink">Descargar el periodo que está viendo</p>
+                <p className="text-caption text-ink-muted">Con los mismos filtros de arriba: lo que se descarga es lo que se ve.</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  icon={<FileSpreadsheet className="size-3.5" />}
+                  loading={generando('resumen-xlsx')}
+                  title="Las cifras, todas las carreras del periodo y las tablas por conductor, zona, día y hora"
+                  onClick={() => descargar('xlsx')}
+                >
+                  Descargar Excel
+                </Button>
+                <Button
+                  icon={<FileText className="size-3.5" />}
+                  loading={generando('resumen-pdf')}
+                  title="El resumen del periodo para imprimir o enviar"
+                  onClick={() => descargar('pdf')}
+                >
+                  Descargar informe PDF
+                </Button>
+              </div>
+            </Card>
+            <ExportQueue />
+          </>
+        ) : (
+          <Card>
+            <EmptyState title="Sin permiso para descargar" description="Hace falta el permiso «Exportar reportes»." />
+          </Card>
+        )
+      ) : null}
     </div>
   );
 }
@@ -605,7 +654,7 @@ function PocoDato({ texto = SIN_DATOS_POR_DIA }: { texto?: string }) {
   return <p className="flex h-40 items-center justify-center text-center text-caption text-ink-muted">{texto}</p>;
 }
 
-function Graficas({ tablero: t }: { tablero: TableroInforme }) {
+function Graficas({ tablero: t, ver }: { tablero: TableroInforme; ver: Pestana }) {
   const conAsignacion = t.porDia.filter((d) => d.asignacionP50 !== null);
   const conLlegada = t.porDia.filter((d) => d.llegadaP50 !== null);
   const conAutomatica = t.porDia.filter((d) => d.sinIntervencion !== null);
@@ -615,11 +664,12 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
 
   return (
     <div className="grid gap-3 xl:grid-cols-2">
+      {ver === 'resumen' ? (
       <ChartFrame
         title="Carreras por día"
         subtitle="Cómo terminó cada carrera, según el día en que se pidió"
         legend={[
-          { label: 'Terminadas', color: 'var(--success-fill)' },
+          { label: 'Terminadas', color: 'var(--ink)' },
           { label: 'Abiertas', color: 'var(--brand)' },
           { label: 'Canceladas', color: 'var(--muted)' },
           { label: 'Sin taxi', color: 'var(--danger-fill)' },
@@ -637,10 +687,12 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
             values: [d.finalizadas, d.abiertas, d.canceladas, d.sinAsignar],
           }))}
           series={['Terminadas', 'Abiertas', 'Canceladas', 'Sin taxi']}
-          colors={['var(--success-fill)', 'var(--brand)', 'var(--muted)', 'var(--danger-fill)']}
+          colors={['var(--ink)', 'var(--brand)', 'var(--muted)', 'var(--danger-fill)']}
         />
       </ChartFrame>
+      ) : null}
 
+      {ver === 'demanda' ? (
       <ChartFrame
         title="Carreras por hora"
         subtitle="A qué hora se piden, entre casco urbano y veredas"
@@ -660,11 +712,13 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
           series={['Urbano', 'Rural']}
         />
       </ChartFrame>
+      ) : null}
 
+      {ver === 'resumen' || ver === 'demanda' ? (
       <ChartFrame
         className="xl:col-span-2"
         title="Picos por día y hora"
-        subtitle="Carreras según el día de la semana y la hora en que se pidieron. Lo más oscuro es lo más lleno."
+        subtitle="Carreras según el día de la semana y la hora en que se pidieron. Lo más oscuro es lo más lleno; con borde rojo, donde hubo carreras sin taxi."
         table={
           <DataTable
             head={['Hora', ...t.calor.dias]}
@@ -672,9 +726,11 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
           />
         }
       >
-        <MapaDeCalor dias={t.calor.dias} valores={t.calor.valores} />
+        <MapaDeCalor dias={t.calor.dias} valores={t.calor.valores} sinTaxi={t.calor.sinTaxi} />
       </ChartFrame>
+      ) : null}
 
+      {ver === 'tiempos' ? (
       <ChartFrame
         title="Tiempo hasta la asignación"
         subtitle="De crear la carrera a que un conductor la acepte · meta 1 min"
@@ -707,7 +763,9 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
           />
         )}
       </ChartFrame>
+      ) : null}
 
+      {ver === 'tiempos' ? (
       <ChartFrame
         title="Llegada al cliente"
         subtitle={`Minutos de aceptar a «Llegué», mediana por día · objetivo ${METAS.llegadaMinutos} min`}
@@ -731,7 +789,9 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
           />
         )}
       </ChartFrame>
+      ) : null}
 
+      {ver === 'tiempos' ? (
       <ChartFrame
         title="Sin intervención humana"
         subtitle={`Porcentaje que el asistente resolvió de punta a punta · meta ${Math.round(METAS.sinIntervencion * 100)} %`}
@@ -748,15 +808,17 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
               {
                 name: 'Sin ayuda',
                 values: conAutomatica.map((d) => Math.round((d.sinIntervencion ?? 0) * 100)),
-                area: 'var(--success-tint)',
-                color: 'var(--success-fill)',
+                area: 'var(--surface-sunk)',
+                color: 'var(--ink)',
               },
             ]}
             unit=" %"
           />
         )}
       </ChartFrame>
+      ) : null}
 
+      {ver === 'demanda' ? (
       <ChartFrame
         title="Demanda por sector"
         subtitle="Carreras pedidas en cada sector; la pista verde es vereda"
@@ -780,7 +842,9 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
           />
         )}
       </ChartFrame>
+      ) : null}
 
+      {ver === 'demanda' ? (
       <ChartFrame
         title="Por línea de WhatsApp"
         subtitle="Qué línea recibió cada pedido y cuántos resolvió el asistente solo"
@@ -803,7 +867,9 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
           />
         )}
       </ChartFrame>
+      ) : null}
 
+      {ver === 'cancelaciones' ? (
       <ChartFrame
         title="Motivos de cancelación"
         subtitle="Quién canceló y por qué; las del conductor, por el motivo que eligió en la app"
@@ -823,6 +889,7 @@ function Graficas({ tablero: t }: { tablero: TableroInforme }) {
           />
         )}
       </ChartFrame>
+      ) : null}
     </div>
   );
 }

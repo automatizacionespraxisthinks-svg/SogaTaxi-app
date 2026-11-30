@@ -183,6 +183,7 @@ export class IdentityService {
     pin: string,
     deviceLabel: string,
     installId?: string,
+    appVersion?: number,
   ): Promise<{
     driver: DriverPrincipal;
     refreshToken: string;
@@ -280,6 +281,7 @@ export class IdentityService {
           .set({
             label: deviceLabel,
             refreshTokenHash: sha256Hex(refreshToken),
+            appVersion: appVersion ?? null,
             lastSeenAt: new Date(),
           })
           .where(eq(driverDevices.id, deviceId));
@@ -290,6 +292,7 @@ export class IdentityService {
           installId: installId ?? null,
           label: deviceLabel,
           refreshTokenHash: sha256Hex(refreshToken),
+          appVersion: appVersion ?? null,
           lastSeenAt: new Date(),
         });
       }

@@ -1,5 +1,6 @@
 export * from './enums';
 export * from './fleet';
+export * from './documentos';
 export * from './geo';
 export * from './rides';
 export * from './pricing';

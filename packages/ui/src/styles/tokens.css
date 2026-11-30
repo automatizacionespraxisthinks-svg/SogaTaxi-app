@@ -50,16 +50,49 @@
   --grid: #ECEBE5;            /* cuadrícula de gráficas */
   --shadow-card: 0 1px 2px rgba(20, 20, 20, 0.08); /* reemplaza el borde de las tarjetas */
 
-  --success: #0B7A30;         /* texto verde, botón Excel, banda En curso */
   --success-fill: #028E33;    /* verde de la franja: íconos, radar, marcador Disponible; no para texto */
   --success-tint: #E1F2E6;    /* área de sparkline, pista de veredas */
-  --success-on-ink: #7CE0A4;  /* Conectado y En vivo sobre tinta */
 
   --danger: #B52D0B;          /* texto rojo */
   --danger-fill: #DB3810;     /* rojo de la franja (oscurecido para texto blanco, 4,6:1): alerta, PDF, En el sitio */
 
-  --warning: #E8890C;         /* marcador e ícono En pausa */
-  --warning-band: #A35400;    /* banda En oferta; también texto naranja, 5,5:1 */
+  /* ------------------------------------------ Un color, un significado
+     (29/11/2026). Cada estado tiene su color y ese color no se usa para nada
+     más, ni en el panel ni en la app del conductor. Todos dejan leer texto
+     blanco encima (4,5:1 o más).
+       verde    taxi disponible
+       gris     taxi en pausa o fuera de turno
+       naranja  buscando taxi
+       azul     taxi en camino
+       morado   taxi en el lugar
+       petróleo carrera en curso
+       rojo     solo alertas
+       amarillo botones y marca · dorado: por revisar, por vencer
+       negro    estructura, y lo que ya quedó hecho */
+  --estado-disponible: #028E33;
+  --estado-disponible-ink: #0B7A30;
+  --estado-disponible-tint: #E1F2E6;
+  --estado-disponible-line: #A8D9B6;
+  --estado-pausa: #6B7075;
+  --estado-pausa-ink: #545A60;
+  --estado-pausa-tint: #EEEFF0;
+  --estado-pausa-line: #CFD2D5;
+  --estado-buscando: #A35400;
+  --estado-buscando-ink: #A35400;
+  --estado-buscando-tint: #FDEFDC;
+  --estado-buscando-line: #F2CB98;
+  --estado-en-camino: #1F5FD1;
+  --estado-en-camino-ink: #1A50B3;
+  --estado-en-camino-tint: #E4EDFC;
+  --estado-en-camino-line: #B3CBF3;
+  --estado-en-lugar: #7B2FB5;
+  --estado-en-lugar-ink: #6A27A0;
+  --estado-en-lugar-tint: #F1E6FA;
+  --estado-en-lugar-line: #D5B8EC;
+  --estado-en-curso: #0A6C8C;
+  --estado-en-curso-ink: #085C78;
+  --estado-en-curso-tint: #DEF0F5;
+  --estado-en-curso-line: #A6D3E0;
 
   --map-land: #E6EDE0;
   --map-water: #9CC8EA;
@@ -67,8 +100,7 @@
 
   /* Puntos de estado sobre tinta: leyenda del mapa */
   --legend-success: #3FC57A;
-  --legend-brand: #FBD31A;
-  --legend-warning: #FFA94D;
+  --legend-warning: #B9BDC2;  /* gris de «En pausa» sobre tinta */
   --legend-danger: #FF6A45;
   --legend-ride: #7FB0FF;     /* el azul de «En carrera», aclarado para leerse sobre tinta */
 
@@ -86,11 +118,8 @@
   --line-strong: #BDBAAE;
   --overlay: rgba(20, 20, 20, 0.42);
 
-  --success-line: #A8D9B6;
   --danger-tint: #FDE8E2;
   --danger-line: #F4BBA9;
-  --warning-tint: #FDEFDC;
-  --warning-line: #F2CB98;
 
   /* ------------------------------------------ 3. Capa semántica
      Lo que leen los componentes. Cada variable apunta a la paleta: para
@@ -111,7 +140,6 @@
   --c-ink: var(--ink);
   --c-ink-secondary: var(--muted);
   --c-ink-muted: var(--muted);
-  --c-ink-inverse: var(--surface);
 
   /* Foco: tinta, porque el amarillo no se ve sobre blanco */
   --c-focus: var(--ink);
@@ -122,7 +150,6 @@
   --c-accent-hover: var(--brand-hover);
   --c-accent-active: var(--brand-active);
   --c-accent-soft: var(--brand-tint);
-  --c-accent-line: var(--brand-line);
   --c-accent-ink: var(--brand-ink);
   --c-on-accent: var(--surface);   /* texto sobre rellenos de estado (rojo, verde, tinta) */
   --c-on-brand: var(--on-brand);   /* texto sobre el amarillo */
@@ -149,15 +176,42 @@
   --t-progress-line: var(--t-info-line);
   --t-progress-solid: var(--t-info-solid);
 
-  --t-positive-ink: var(--success);
-  --t-positive-bg: var(--success-tint);
-  --t-positive-line: var(--success-line);
-  --t-positive-solid: var(--success-fill);
+  /* «Bien» y «hecho» van en negro: el verde es solo de taxi disponible. */
+  --t-positive-ink: var(--ink);
+  --t-positive-bg: var(--surface-sunk);
+  --t-positive-line: var(--line-strong);
+  --t-positive-solid: var(--ink);
 
-  --t-warning-ink: var(--warning-band);
-  --t-warning-bg: var(--warning-tint);
-  --t-warning-line: var(--warning-line);
-  --t-warning-solid: var(--warning);
+  /* «Para revisar» va en dorado: el naranja es solo de buscando taxi. */
+  --t-warning-ink: var(--brand-ink);
+  --t-warning-bg: var(--brand-tint);
+  --t-warning-line: var(--brand-line);
+  --t-warning-solid: var(--brand-strong);
+
+  --t-available-ink: var(--estado-disponible-ink);
+  --t-available-bg: var(--estado-disponible-tint);
+  --t-available-line: var(--estado-disponible-line);
+  --t-available-solid: var(--estado-disponible);
+  --t-paused-ink: var(--estado-pausa-ink);
+  --t-paused-bg: var(--estado-pausa-tint);
+  --t-paused-line: var(--estado-pausa-line);
+  --t-paused-solid: var(--estado-pausa);
+  --t-searching-ink: var(--estado-buscando-ink);
+  --t-searching-bg: var(--estado-buscando-tint);
+  --t-searching-line: var(--estado-buscando-line);
+  --t-searching-solid: var(--estado-buscando);
+  --t-enroute-ink: var(--estado-en-camino-ink);
+  --t-enroute-bg: var(--estado-en-camino-tint);
+  --t-enroute-line: var(--estado-en-camino-line);
+  --t-enroute-solid: var(--estado-en-camino);
+  --t-onsite-ink: var(--estado-en-lugar-ink);
+  --t-onsite-bg: var(--estado-en-lugar-tint);
+  --t-onsite-line: var(--estado-en-lugar-line);
+  --t-onsite-solid: var(--estado-en-lugar);
+  --t-riding-ink: var(--estado-en-curso-ink);
+  --t-riding-bg: var(--estado-en-curso-tint);
+  --t-riding-line: var(--estado-en-curso-line);
+  --t-riding-solid: var(--estado-en-curso);
 
   --t-critical-ink: var(--danger);
   --t-critical-bg: var(--danger-tint);
@@ -168,8 +222,8 @@
      verde. El rojo no entra en el ciclo: solo lo lleva una serie que mide
      algo fuera de objetivo, como el p95. */
   --c-series-1: var(--brand-strong);
-  --c-series-2: var(--success-fill);
-  --c-series-3: var(--warning);
+  --c-series-2: var(--ink);
+  --c-series-3: var(--muted);
 
   /* Sombras: la tarjeta lleva la de la HU; las demás, la misma tinta */
   --sh-1: var(--shadow-card);
@@ -179,10 +233,7 @@
   /* ------------------------------------------------- 4. Movimiento
      Cinco duraciones y cuatro curvas. Ninguna animacion de la app usa
      valores fuera de esta tabla; asi el producto se mueve siempre igual. */
-  --mo-instant: 90ms;      /* realimentacion tactil: pulsar, marcar */
-  --mo-fast: 150ms;        /* hover, foco, cambio de color */
   --mo-base: 240ms;        /* entrada y salida de elementos pequenos */
-  --mo-slow: 380ms;        /* paneles, transicion de ruta */
   --mo-deliberate: 560ms;  /* cambios de estado que el usuario debe notar */
 
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -192,8 +243,6 @@
 
   /* Desplazamientos de entrada: siempre uno de estos tres */
   --mo-rise: 6px;
-  --mo-rise-lg: 12px;
-  --mo-slide: 24px;
 }
 
 /* ------------------------------------------------------- 5. Mapa a Tailwind v4 */
@@ -210,13 +259,11 @@
   --color-ink: var(--c-ink);
   --color-ink-secondary: var(--c-ink-secondary);
   --color-ink-muted: var(--c-ink-muted);
-  --color-ink-inverse: var(--c-ink-inverse);
 
   --color-accent: var(--c-accent);
   --color-accent-hover: var(--c-accent-hover);
   --color-accent-active: var(--c-accent-active);
   --color-accent-soft: var(--c-accent-soft);
-  --color-accent-line: var(--c-accent-line);
   --color-accent-ink: var(--c-accent-ink);
   --color-on-accent: var(--c-on-accent);
   --color-on-brand: var(--c-on-brand);
@@ -229,29 +276,19 @@
   --color-on-brand-muted: var(--on-brand-muted);
   --color-on-ink: var(--on-ink);
   --color-on-ink-muted: var(--on-ink-muted);
-  --color-success: var(--success);
-  --color-success-fill: var(--success-fill);
-  --color-success-tint: var(--success-tint);
-  --color-success-on-ink: var(--success-on-ink);
   --color-danger: var(--danger);
   --color-danger-fill: var(--danger-fill);
-  --color-warning: var(--warning);
-  --color-warning-band: var(--warning-band);
+  --color-estado-disponible: var(--estado-disponible);
+  --color-estado-pausa: var(--estado-pausa);
+  --color-estado-buscando: var(--estado-buscando);
+  --color-estado-en-camino: var(--estado-en-camino);
+  --color-estado-en-lugar: var(--estado-en-lugar);
+  --color-estado-en-curso: var(--estado-en-curso);
   --color-legend-success: var(--legend-success);
-  --color-legend-brand: var(--legend-brand);
   --color-legend-warning: var(--legend-warning);
   --color-legend-danger: var(--legend-danger);
   --color-legend-ride: var(--legend-ride);
   --color-plate: var(--plate);
-
-  --color-tone-ink: var(--tone-ink);
-  --color-tone-bg: var(--tone-bg);
-  --color-tone-line: var(--tone-line);
-  --color-tone-solid: var(--tone-solid);
-
-  --color-series-1: var(--c-series-1);
-  --color-series-2: var(--c-series-2);
-  --color-series-3: var(--c-series-3);
 
   --font-sans: 'Atkinson Hyperlegible', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
     Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
@@ -409,43 +446,45 @@
   --tone-line: var(--t-critical-line);
   --tone-solid: var(--t-critical-solid);
 }
+.tone-available {
+  --tone-ink: var(--t-available-ink);
+  --tone-bg: var(--t-available-bg);
+  --tone-line: var(--t-available-line);
+  --tone-solid: var(--t-available-solid);
+}
+.tone-paused {
+  --tone-ink: var(--t-paused-ink);
+  --tone-bg: var(--t-paused-bg);
+  --tone-line: var(--t-paused-line);
+  --tone-solid: var(--t-paused-solid);
+}
+.tone-searching {
+  --tone-ink: var(--t-searching-ink);
+  --tone-bg: var(--t-searching-bg);
+  --tone-line: var(--t-searching-line);
+  --tone-solid: var(--t-searching-solid);
+}
+.tone-enroute {
+  --tone-ink: var(--t-enroute-ink);
+  --tone-bg: var(--t-enroute-bg);
+  --tone-line: var(--t-enroute-line);
+  --tone-solid: var(--t-enroute-solid);
+}
+.tone-onsite {
+  --tone-ink: var(--t-onsite-ink);
+  --tone-bg: var(--t-onsite-bg);
+  --tone-line: var(--t-onsite-line);
+  --tone-solid: var(--t-onsite-solid);
+}
+.tone-riding {
+  --tone-ink: var(--t-riding-ink);
+  --tone-bg: var(--t-riding-bg);
+  --tone-line: var(--t-riding-line);
+  --tone-solid: var(--t-riding-solid);
+}
 
 /* ------------------------------------------------- 8. Animaciones con nombre
    Cada keyframe tiene un uso declarado; no se improvisan animaciones nuevas. */
-
-/* Aparicion simple */
-@keyframes tax-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-/* Entrada estandar de tarjetas, filas y paneles */
-@keyframes tax-rise-in {
-  from {
-    opacity: 0;
-    transform: translateY(var(--mo-rise));
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Entrada de dialogos y hojas */
-@keyframes tax-scale-in {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 
 /* Carga: barrido del esqueleto */
 @keyframes tax-shimmer {
@@ -483,25 +522,6 @@
   }
 }
 
-/* Barrido del radar sobre el mapa al lanzar una oleada */
-@keyframes tax-sweep {
-  0% {
-    transform: scale(0.15);
-    opacity: 0.45;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 0;
-  }
-}
-
-/* Avance de la ruta punteada entre conductor y punto de recogida */
-@keyframes tax-march {
-  to {
-    stroke-dashoffset: -16;
-  }
-}
-
 /* Respiracion lenta para un estado de espera prolongada */
 @keyframes tax-breathe {
   0%,
@@ -513,15 +533,6 @@
   }
 }
 
-@utility animate-rise-in {
-  animation: tax-rise-in var(--mo-base) var(--ease-entrance) both;
-}
-@utility animate-fade-in {
-  animation: tax-fade-in var(--mo-base) var(--ease-standard) both;
-}
-@utility animate-scale-in {
-  animation: tax-scale-in var(--mo-base) var(--ease-entrance) both;
-}
 @utility animate-flash {
   animation: tax-flash var(--mo-deliberate) var(--ease-exit) both;
 }

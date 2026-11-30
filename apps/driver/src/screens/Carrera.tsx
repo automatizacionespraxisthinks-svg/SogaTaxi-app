@@ -103,7 +103,8 @@ export function Carrera({
           <FotoDelLugar rideId={offer.rideId} version={offer.pickupPhotoAt} />
         ) : null}
 
-        {status !== 'IN_PROGRESS' && conPunto ? (
+        {/* La distancia solo sirve mientras va en camino: ya en el punto, sobra. */}
+        {status === 'ASSIGNED' && conPunto ? (
           <div
             className={cn(
               'flex items-center gap-3 rounded-lg border px-4 py-3.5',

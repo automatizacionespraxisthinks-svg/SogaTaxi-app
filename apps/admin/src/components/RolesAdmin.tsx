@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Lock, Minus, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   AREAS_DE_PERMISO,
   PERMISOS,
@@ -8,9 +8,11 @@ import {
   completarPermisos,
   type Permiso,
 } from '@tax/shared';
-import { Banner, Button, Card, CardHeader, Field, Input, Sheet, Skeleton, Switch, cn, useToast } from '@tax/ui';
+import { Banner, Button, Card, Field, Input, Sheet, Skeleton, Switch, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { useSesion } from '../api/queries';
+import { BarraDeCambios } from './FichaPiezas';
+import { Interruptor } from './Interruptor';
 import { resumenDePermisos } from './Permisos';
 
 /**
@@ -40,66 +42,145 @@ interface Rol {
 
 type Editor = { tipo: 'nuevo' } | { tipo: 'editar'; rol: Rol };
 
+/** Encender uno enciende lo que necesita; apagar uno apaga lo que dependía de él. */
+function alternarPermiso(actuales: Permiso[], clave: Permiso, encender: boolean): Permiso[] {
+  if (encender) return completarPermisos([...actuales, clave]);
+  const sinEste = actuales.filter((p) => p !== clave);
+  return sinEste.filter((p) => {
+    const def = PERMISOS.find((d) => d.clave === p);
+    return !(def && 'requiere' in def && def.requiere === clave);
+  });
+}
+
+const iguales = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
 export function RolesAdmin() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const mios = useSesion().data?.user.permissions ?? [];
   const [editor, setEditor] = useState<Editor | null>(null);
+  // Lo que se ha movido en la tabla y todavía no se ha guardado, por rol.
+  const [borrador, setBorrador] = useState<Record<string, Permiso[]>>({});
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   const roles = useQuery({
     queryKey: ['roles'],
     queryFn: () => api.get<Rol[]>('/v1/admin/roles'),
   });
+  const lista = useMemo(() => roles.data ?? [], [roles.data]);
 
-  const lista = roles.data ?? [];
+  const permisosDe = (rol: Rol) => borrador[rol.key] ?? rol.permissions;
+  const tocar = (rol: Rol, clave: Permiso) => {
+    setError(null);
+    setBorrador((b) => {
+      const actuales = b[rol.key] ?? rol.permissions;
+      const siguientes = alternarPermiso(actuales, clave, !actuales.includes(clave));
+      const { [rol.key]: _, ...resto } = b;
+      // Si volvió a quedar como estaba, deja de ser un cambio.
+      return iguales(siguientes, rol.permissions) ? resto : { ...resto, [rol.key]: siguientes };
+    });
+  };
+
+  /** «Operador: + Cancelar carreras», uno por interruptor movido. */
+  const cambios = lista.flatMap((rol) => {
+    const nuevos = borrador[rol.key];
+    if (!nuevos) return [];
+    return PERMISOS.filter((p) => nuevos.includes(p.clave) !== rol.permissions.includes(p.clave)).map(
+      (p) => `${rol.name}: ${nuevos.includes(p.clave) ? '+' : '−'} ${p.nombre}`,
+    );
+  });
+
+  const guardar = async () => {
+    setGuardando(true);
+    setError(null);
+    try {
+      for (const rol of lista) {
+        const nuevos = borrador[rol.key];
+        if (nuevos) await api.patch(`/v1/admin/roles/${rol.key}`, { permissions: nuevos });
+      }
+      setBorrador({});
+      toast.push({
+        tone: 'positive',
+        title: 'Permisos guardados',
+        description: 'Quien tenga esos roles ve el cambio desde su siguiente acción, sin volver a entrar.',
+      });
+    } catch (causa) {
+      setError(causa instanceof ApiError ? causa.message : 'No se pudo guardar. Inténtelo de nuevo.');
+    } finally {
+      await Promise.all([qc.invalidateQueries({ queryKey: ['roles'] }), qc.invalidateQueries({ queryKey: ['usuarios'] })]);
+      setGuardando(false);
+    }
+  };
 
   return (
     <>
-      <Card className="space-y-4">
-        <CardHeader
-          title="Roles y permisos"
-          subtitle="Qué puede cambiar cada rol. Ver la operación —tablero, carreras, flota y mapa— es de todos."
-          actions={
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<Plus className="size-4" />}
-              onClick={() => setEditor({ tipo: 'nuevo' })}
-            >
-              Nuevo rol
-            </Button>
-          }
-        />
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-base text-ink-secondary">
+            Qué puede cambiar cada rol. Ver la operación —tablero, carreras, flota y mapa— es de todos. Mueva los
+            interruptores y guarde al final.
+          </p>
+          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditor({ tipo: 'nuevo' })}>
+            Nuevo rol
+          </Button>
+        </div>
 
-        {roles.isLoading ? (
-          <Skeleton className="h-96" />
-        ) : (
-          <div className="-mx-4 overflow-x-auto sm:mx-0">
-            <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left">
-              <thead>
-                <tr>
-                  <th className="sm:sticky sm:left-0 sm:z-10 w-[42%] border-b border-line bg-surface px-4 pb-3 align-bottom text-micro font-medium uppercase tracking-[0.06em] text-ink-muted sm:pl-0">
-                    Permiso
-                  </th>
-                  {lista.map((rol) => (
-                    <th key={rol.key} className="border-b border-line px-2 pb-3 text-center align-bottom">
-                      <CabeceraDeRol rol={rol} onEditar={() => setEditor({ tipo: 'editar', rol })} />
+        <Card flush className="overflow-hidden">
+          {roles.isLoading ? (
+            <Skeleton className="m-4 h-96" />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] border-separate border-spacing-0 text-left">
+                <thead>
+                  <tr>
+                    <th className="w-[40%] border-b border-line bg-surface-sunk px-4 py-3 align-bottom text-micro font-medium uppercase tracking-[0.06em] text-ink-muted sm:sticky sm:left-0 sm:z-10">
+                      Permiso
                     </th>
+                    {lista.map((rol) => (
+                      <th key={rol.key} className="border-b border-line bg-surface-sunk px-2 py-3 text-center align-bottom">
+                        <CabeceraDeRol rol={rol} modificado={Boolean(borrador[rol.key])} onEditar={() => setEditor({ tipo: 'editar', rol })} />
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {AREAS_DE_PERMISO.map((area) => (
+                    <AreaDeTabla key={area} area={area} roles={lista} mios={mios} permisosDe={permisosDe} onTocar={tocar} ocupado={guardando} />
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {AREAS_DE_PERMISO.map((area) => (
-                  <AreaDeTabla key={area} area={area} roles={lista} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
 
-        <ul className="grid gap-x-6 gap-y-1.5 rounded-md border border-line p-3 text-caption text-ink-secondary sm:grid-cols-2">
-          <li>Nadie puede dar permisos que su propio rol no tiene.</li>
-          <li>El administrador tiene todos, también los que se agreguen después, y no se edita.</li>
-          <li>Nadie edita su propio rol: otra persona tiene que cambiarlo.</li>
-          <li>Cambiar permisos pide el código de tu aplicación de autenticación.</li>
+        <ul className="grid gap-x-6 gap-y-1.5 rounded-md border border-line bg-surface p-3 text-caption text-ink-secondary sm:grid-cols-3">
+          <li className="flex items-start gap-1.5">
+            <Lock className="mt-0.5 size-3 shrink-0" /> El administrador tiene todos y no se edita.
+          </li>
+          <li className="flex items-start gap-1.5">
+            <Lock className="mt-0.5 size-3 shrink-0" /> Nadie edita su propio rol: lo cambia otra persona.
+          </li>
+          <li className="flex items-start gap-1.5">
+            <Lock className="mt-0.5 size-3 shrink-0" /> Nadie da un permiso que su rol no tiene.
+          </li>
         </ul>
-      </Card>
+      </div>
+
+      {cambios.length > 0 || error ? (
+        <div className="sticky bottom-0 z-20 -mx-5 mt-4 shadow-[0_-6px_16px_rgba(0,0,0,0.12)]">
+          <BarraDeCambios
+            cambios={cambios}
+            error={error}
+            guardando={guardando}
+            onDescartar={() => {
+              setBorrador({});
+              setError(null);
+            }}
+            onGuardar={() => void guardar()}
+          />
+        </div>
+      ) : null}
 
       <Sheet
         open={editor !== null}
@@ -120,7 +201,11 @@ export function RolesAdmin() {
           <EditorDeRol
             key={editor.tipo === 'editar' ? editor.rol.key : 'nuevo'}
             rol={editor.tipo === 'editar' ? editor.rol : undefined}
-            onListo={() => setEditor(null)}
+            onListo={() => {
+              // Lo que se guarde en la ventana manda sobre lo movido en la tabla.
+              if (editor.tipo === 'editar') setBorrador(({ [editor.rol.key]: _, ...resto }) => resto);
+              setEditor(null);
+            }}
           />
         ) : null}
       </Sheet>
@@ -128,59 +213,84 @@ export function RolesAdmin() {
   );
 }
 
-function CabeceraDeRol({ rol, onEditar }: { rol: Rol; onEditar: () => void }) {
+function CabeceraDeRol({ rol, modificado, onEditar }: { rol: Rol; modificado: boolean; onEditar: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className="flex flex-col items-center gap-0.5">
       <span className="text-base font-semibold text-ink">{rol.name}</span>
       <span className="text-micro font-normal text-ink-muted">
         {rol.usuarios === 0 ? 'Nadie' : rol.usuarios === 1 ? '1 persona' : `${rol.usuarios} personas`}
       </span>
       {rol.editable ? (
-        <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={onEditar}>
-          Editar
-        </Button>
-      ) : (
-        <span
-          className="flex h-8 items-center gap-1 text-micro font-normal text-ink-muted"
-          title={rol.motivoNoEditable ?? undefined}
+        <button
+          type="button"
+          onClick={onEditar}
+          title="Cambiar el nombre, la descripción o borrar el rol"
+          className="mt-1 flex items-center gap-1 rounded px-1.5 py-0.5 text-micro font-medium text-ink-muted hover:bg-surface hover:text-ink"
         >
+          <Pencil className="size-3" />
+          {modificado ? 'Con cambios' : 'Nombre'}
+        </button>
+      ) : (
+        <span className="mt-1 flex items-center gap-1 px-1.5 py-0.5 text-micro font-normal text-ink-muted" title={rol.motivoNoEditable ?? undefined}>
           <Lock className="size-3" />
-          {rol.key === ROL_ADMINISTRADOR ? 'Todos' : 'Sin acceso'}
+          {rol.key === ROL_ADMINISTRADOR ? 'Fijo' : 'No editable'}
         </span>
       )}
     </div>
   );
 }
 
-function AreaDeTabla({ area, roles }: { area: string; roles: Rol[] }) {
+function AreaDeTabla({
+  area,
+  roles,
+  mios,
+  permisosDe,
+  onTocar,
+  ocupado,
+}: {
+  area: string;
+  roles: Rol[];
+  mios: readonly string[];
+  permisosDe: (rol: Rol) => Permiso[];
+  onTocar: (rol: Rol, clave: Permiso) => void;
+  ocupado: boolean;
+}) {
   const permisos = PERMISOS.filter((p) => p.area === area);
   return (
     <>
       <tr>
-        <th
-          colSpan={roles.length + 1}
-          className="bg-surface sm:sticky sm:left-0 px-4 pb-1.5 pt-4 text-micro font-semibold uppercase tracking-[0.06em] text-ink-muted sm:pl-0"
-        >
+        <th colSpan={roles.length + 1} className="bg-surface px-4 pb-1.5 pt-5 text-micro font-bold uppercase tracking-[0.08em] text-ink sm:sticky sm:left-0">
           {area}
         </th>
       </tr>
       {permisos.map((permiso) => (
         <tr key={permiso.clave} className="group">
-          <td className="sm:sticky sm:left-0 sm:z-10 border-b border-line bg-surface px-4 py-2 group-hover:bg-surface-sunk sm:pl-0">
-            <p className="text-base text-ink">{permiso.nombre}</p>
-            <p className="text-micro text-ink-muted">{permiso.descripcion}</p>
+          <td className="border-b border-line bg-surface px-4 py-2.5 group-hover:bg-surface-sunk sm:sticky sm:left-0 sm:z-10">
+            <p className="text-base font-medium text-ink">{permiso.nombre}</p>
+            <p className="text-micro text-ink-muted">
+              {permiso.descripcion}
+              {'requiere' in permiso ? ' Incluye ver reportes.' : ''}
+            </p>
           </td>
           {roles.map((rol) => {
-            const tiene = rol.permissions.includes(permiso.clave);
+            const tiene = permisosDe(rol).includes(permiso.clave);
+            const cambiado = tiene !== rol.permissions.includes(permiso.clave);
+            const loTengo = mios.includes(permiso.clave);
+            const motivo = !rol.editable
+              ? (rol.motivoNoEditable ?? 'Este rol no se puede editar')
+              : !loTengo
+                ? 'Su rol no tiene este permiso: no lo puede dar ni quitar'
+                : undefined;
             return (
-              <td key={rol.key} className="border-b border-line px-2 py-2 text-center group-hover:bg-surface-sunk">
-                {tiene ? (
-                  <span className="tone-positive inline-flex size-6 items-center justify-center rounded-full bg-[var(--tone-bg)] text-[var(--tone-ink)]">
-                    <Check className="size-3.5" aria-label="Sí" />
-                  </span>
-                ) : (
-                  <Minus className="mx-auto size-3.5 text-ink-muted/50" aria-label="No" />
-                )}
+              <td key={rol.key} className={cn('border-b border-line px-2 py-2.5 text-center group-hover:bg-surface-sunk', cambiado && 'bg-[var(--brand-tint)] group-hover:bg-[var(--brand-tint)]')}>
+                <Interruptor
+                  checked={tiene}
+                  cambiado={cambiado}
+                  disabled={Boolean(motivo) || ocupado}
+                  title={motivo}
+                  onChange={() => onTocar(rol, permiso.clave)}
+                  aria-label={`${permiso.nombre} para ${rol.name}`}
+                />
               </td>
             );
           })}

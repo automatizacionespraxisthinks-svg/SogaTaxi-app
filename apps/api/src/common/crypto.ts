@@ -56,24 +56,6 @@ export function safeEqual(a: string, b: string): boolean {
 }
 
 /**
- * Verifica una firma entrante. Rechaza también las de más de cinco minutos,
- * para que una petición capturada no se pueda reenviar más tarde (§7.1).
- */
-export function verifyWebhook(
-  secret: string,
-  timestamp: string,
-  body: string,
-  signature: string,
-  maxAgeSeconds = 300,
-): boolean {
-  const sentAt = Number(timestamp);
-  if (!Number.isFinite(sentAt)) return false;
-  const ageSeconds = Math.abs(Date.now() / 1000 - sentAt);
-  if (ageSeconds > maxAgeSeconds) return false;
-  return safeEqual(signWebhook(secret, timestamp, body), signature);
-}
-
-/**
  * Huella de un documento de identidad: HMAC-SHA256 con la clave de cifrado.
  *
  * El cifrado AES-GCM da otro texto cada vez, así que no sirve para buscar a

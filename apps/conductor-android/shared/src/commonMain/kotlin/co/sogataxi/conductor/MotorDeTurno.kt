@@ -146,7 +146,7 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         plataforma.avisar(
             Avisos.SIN_GPS,
             "No llega tu ubicación",
-            "La oficina no ve dónde estás. Abre SogaTaxi y revisa que el GPS esté encendido.",
+            "La oficina no ve dónde estás. Abre SOGATAXI y revisa que el GPS esté encendido.",
         )
     }
 

@@ -7,17 +7,17 @@ type EstadoConBanda = keyof typeof BANDA_DE_ESTADO;
 
 /** El tono de cada estado, para el relleno claro del botón bloqueado. */
 const TONO: Record<EstadoConBanda, StatusTone> = {
-  NOTIFIED: 'warning',
-  ASSIGNED: 'info',
-  DRIVER_ARRIVED: 'critical',
-  IN_PROGRESS: 'positive',
+  NOTIFIED: 'searching',
+  ASSIGNED: 'enroute',
+  DRIVER_ARRIVED: 'onsite',
+  IN_PROGRESS: 'riding',
 };
 
 /**
- * El botón de cada etapa: grande, con letra de 24 px y el color del estado
- * en el tablero del panel. Ámbar para aceptar, negro para «Llegué», rojo para
- * «Pasajero a bordo» y verde para «Finalizar»: el conductor sabe en qué paso
- * está sin leer, y la oficina ve la carrera del mismo color.
+ * El botón de cada etapa (29/11/2026): a todo el ancho, alto y con letra
+ * grande, del mismo color que la franja de arriba y que la carrera en el
+ * panel. Naranja «Aceptar», azul «Llegué», morado «Pasajero a bordo» y azul
+ * petróleo «Finalizar»: el conductor sabe en qué paso está sin leer.
  *
  * Bloqueado se queda gris, y por dentro se va llenando del color de la etapa
  * a medida que pasa el tiempo: se ve de lejos cuánto falta sin leer el número.
@@ -47,8 +47,8 @@ export function BotonDeEtapa({
       transition={spring.snappy}
       className={cn(
         TONE_CLASS[TONO[estado]],
-        'relative flex h-[4.5rem] w-full items-center justify-center overflow-hidden rounded-lg px-6',
-        'text-2xl font-bold tracking-[-0.01em]',
+        'relative flex h-[5.5rem] w-full items-center justify-center overflow-hidden rounded-xl px-6',
+        'text-[1.75rem] font-bold leading-tight tracking-[-0.01em]',
         disabled
           ? 'cursor-not-allowed border border-line bg-surface-sunk text-ink-secondary'
           : cn('border border-transparent text-on-accent shadow-sm', BANDA_DE_ESTADO[estado]),

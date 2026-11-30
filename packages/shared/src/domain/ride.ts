@@ -49,9 +49,6 @@ export const OPEN_RIDE_STATUSES: RideStatus[] = [
  */
 export const MAX_CARRERAS_ACTIVAS = 5;
 
-/** Estados terminales: ya no admiten transiciones. */
-export const TERMINAL_RIDE_STATUSES: RideStatus[] = ['COMPLETED', 'CANCELLED'];
-
 export type TransitionActor = 'system' | 'driver' | 'operator' | 'customer';
 
 export interface RideTransition {
@@ -203,11 +200,6 @@ export const RIDE_PROGRESS_ORDER: RideStatus[] = [
   'IN_PROGRESS',
   'COMPLETED',
 ];
-
-export function rideProgressIndex(status: RideStatus): number {
-  const i = RIDE_PROGRESS_ORDER.indexOf(status);
-  return i === -1 ? RIDE_PROGRESS_ORDER.length : i;
-}
 
 export const VEHICLE_TYPES = ['sedan', 'hatchback', 'camioneta', 'van'] as const;
 export type VehicleType = (typeof VEHICLE_TYPES)[number];
@@ -367,8 +359,13 @@ export const crearCarreraOficinaSchema = z.object({
   medioPago: z.enum(MEDIOS_DE_PAGO_ACEPTADOS).optional(),
   servicio: z.enum(SERVICIOS).optional(),
   notes: z.string().trim().max(280).optional(),
+  /**
+   * Cuántas carreras activas tiene ya el cliente, cuando la operadora le pide
+   * un taxi más a propósito (29/11/2026). Sin esto, un teléfono con una
+   * carrera en curso no puede tener otra.
+   */
+  otroTaxi: z.coerce.number().int().min(1).max(MAX_CARRERAS_ACTIVAS - 1).optional(),
 });
-export type CrearCarreraOficinaInput = z.input<typeof crearCarreraOficinaSchema>;
 
 export interface RideStatusEntry {
   from: RideStatus | null;
@@ -532,6 +529,19 @@ export interface Ride {
   cancelledBy?: TransitionActor;
   /** Si la canceló el conductor, la clave del motivo que eligió. */
   cancelCode?: string;
+  /* Para el listado (29/11/2026); ausentes si la API no se ha actualizado. */
+  /** La operadora que la registró; ausente si llegó por WhatsApp. */
+  createdByName?: string;
+  /** El taxi que la llevó, guardado con la carrera: sirve para las de otros días. */
+  driverName?: string;
+  driverCode?: string;
+  vehiclePlate?: string;
+  /** El número del móvil. */
+  vehicleMovil?: string;
+  assignedAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  updatedAt?: string;
 }
 
 /** Código legible de carrera: R-AAAA-NNNNNN. */

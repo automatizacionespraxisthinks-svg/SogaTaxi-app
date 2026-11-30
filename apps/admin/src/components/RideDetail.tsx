@@ -322,6 +322,14 @@ function RideActions({ ride }: { ride: Ride }) {
   const [assigning, setAssigning] = useState(false);
   const [choice, setChoice] = useState('');
   const [cambiandoPago, setCambiandoPago] = useState(false);
+  // Cancelar pide un segundo clic (29/11/2026): uno solo, sin querer, le
+  // quitaba el taxi al cliente. La confirmación se deshace sola a los 4 s.
+  const [confirmandoCancelar, setConfirmandoCancelar] = useState(false);
+  useEffect(() => {
+    if (!confirmandoCancelar) return;
+    const t = window.setTimeout(() => setConfirmandoCancelar(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmandoCancelar]);
   const puede = usePuede();
 
   // Las mismas reglas que el despacho: ni suspendidos, ni quien no recibe
@@ -342,7 +350,7 @@ function RideActions({ ride }: { ride: Ride }) {
       .then(() =>
         push({
           tone: 'info',
-          title: `Ahora paga con ${MEDIO_DE_PAGO_LABEL[medioPago].toLowerCase()}`,
+          title: `Ahora paga con ${medioPago === 'efectivo' ? 'efectivo' : MEDIO_DE_PAGO_LABEL[medioPago]}`,
           description: 'Relanza el despacho para volver a buscar taxi.',
         }),
       )
@@ -427,6 +435,11 @@ function RideActions({ ride }: { ride: Ride }) {
             variant="danger"
             icon={<Ban className="size-3.5" />}
             onClick={() => {
+              if (!confirmandoCancelar) {
+                setConfirmandoCancelar(true);
+                return;
+              }
+              setConfirmandoCancelar(false);
               void actions
                 .cancel(ride.id, 'Cancelada por la oficina')
                 .then(() =>
@@ -445,7 +458,7 @@ function RideActions({ ride }: { ride: Ride }) {
                 );
             }}
           >
-            Cancelar
+            {confirmandoCancelar ? '¿Cancelar la carrera? Toque otra vez' : 'Cancelar'}
           </Button>
         ) : null}
       </div>

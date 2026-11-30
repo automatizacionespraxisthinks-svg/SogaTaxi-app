@@ -24,9 +24,9 @@ export default defineConfig({
       filename: 'sw.ts',
       registerType: 'autoUpdate',
       manifest: {
-        name: 'SogaTaxi · Conductor',
+        name: 'SOGATAXI · Conductor',
         short_name: 'Conductor',
-        description: 'Aplicación de carreras para conductores de SogaTaxi S.A.',
+        description: 'Aplicación de carreras para conductores de SOGATAXI S.A.',
         lang: 'es-CO',
         start_url: '/',
         display: 'standalone',

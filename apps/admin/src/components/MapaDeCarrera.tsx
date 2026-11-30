@@ -35,6 +35,9 @@ export function MapaDeCarrera({
   zonas,
   drivers,
   resaltado,
+  abarcarKm,
+  relleno,
+  elegida,
   className,
 }: {
   /** Dónde irá el taxi: el punto marcado, o el que se dedujo de la dirección. */
@@ -47,6 +50,15 @@ export function MapaDeCarrera({
   drivers: Driver[];
   /** El conductor que aceptó. */
   resaltado?: string | null;
+  /**
+   * Hasta cuántos kilómetros alrededor del punto tiene que verse (29/11/2026):
+   * en «Despacho», el anillo de la última ronda.
+   */
+  abarcarKm?: number;
+  /** Cuánto se rellena cada zona, de 0 a 1, por id: en «Zonas», su movimiento. */
+  relleno?: Record<string, number>;
+  /** La zona elegida: se dibuja con borde oscuro. */
+  elegida?: string | null;
   className?: string;
 }) {
   const contenedor = useRef<HTMLDivElement>(null);
@@ -81,11 +93,18 @@ export function MapaDeCarrera({
       for (const id of ['zonas', 'linea', 'taxis', 'punto'] as const) {
         instancia.addSource(id, { type: 'geojson', data: ultimo.current[id] });
       }
+      // El relleno va debajo del borde; sin `opacidad` no se ve.
+      instancia.addLayer({
+        id: 'zonas-relleno',
+        type: 'fill',
+        source: 'zonas',
+        paint: { 'fill-color': token('--brand-strong'), 'fill-opacity': ['coalesce', ['get', 'opacidad'], 0] },
+      });
       instancia.addLayer({
         id: 'zonas-borde',
         type: 'line',
         source: 'zonas',
-        paint: { 'line-color': ['get', 'color'], 'line-width': 1.5, 'line-opacity': 0.7 },
+        paint: { 'line-color': ['get', 'color'], 'line-width': ['coalesce', ['get', 'ancho'], 1.5], 'line-opacity': 0.7 },
       });
       instancia.addLayer({
         id: 'linea',
@@ -146,12 +165,12 @@ export function MapaDeCarrera({
         },
         paint: { 'text-color': colores.ink, 'text-halo-color': colores.surface, 'text-halo-width': 1.8 },
       });
-      // El cliente: rojo, como en Operación. Suave mientras es provisional.
+      // El cliente de la carrera que se está creando: negro (el rojo es solo de alertas).
       instancia.addLayer({
         id: 'punto-halo',
         type: 'circle',
         source: 'punto',
-        paint: { 'circle-radius': 26, 'circle-color': token('--danger-fill'), 'circle-opacity': 0.14 },
+        paint: { 'circle-radius': 26, 'circle-color': token('--ink'), 'circle-opacity': 0.12 },
       });
       instancia.addLayer({
         id: 'punto',
@@ -159,7 +178,7 @@ export function MapaDeCarrera({
         source: 'punto',
         paint: {
           'circle-radius': 11,
-          'circle-color': token('--danger-fill'),
+          'circle-color': token('--ink'),
           'circle-opacity': ['case', ['get', 'provisional'], 0.75, 1],
           'circle-stroke-color': colores.surface,
           'circle-stroke-width': 3.5,
@@ -191,10 +210,14 @@ export function MapaDeCarrera({
         .map((z) => ({
           type: 'Feature' as const,
           geometry: { type: 'Polygon' as const, coordinates: [anillo(z.polygon)] },
-          properties: { color: token(z.kind === 'rural' ? '--success-fill' : '--brand-strong') },
+          properties: {
+            color: z.id === elegida ? token('--ink') : token('--brand-strong'),
+            ancho: z.id === elegida ? 2.5 : 1.5,
+            opacidad: relleno ? (relleno[z.id] ?? 0) : 0,
+          },
         })),
     });
-  }, [zonas]);
+  }, [zonas, relleno, elegida]);
 
   useEffect(() => {
     publicar('taxis', {
@@ -280,9 +303,16 @@ export function MapaDeCarrera({
         .slice(0, TAXIS_EN_EL_ENCUADRE)
         .forEach((x) => marco.extend([x.d.position!.lng, x.d.position!.lat]));
     }
-    instancia.fitBounds(marco, { padding: 70, maxZoom: 16, duration: 500 });
+    if (abarcarKm) {
+      // Un grado de latitud son unos 111 km; el de longitud se achica con el coseno.
+      const dLat = abarcarKm / 111;
+      const dLng = abarcarKm / (111 * Math.cos((punto.lat * Math.PI) / 180));
+      marco.extend([punto.lng - dLng, punto.lat - dLat]);
+      marco.extend([punto.lng + dLng, punto.lat + dLat]);
+    }
+    instancia.fitBounds(marco, { padding: abarcarKm ? 30 : 70, maxZoom: 16, duration: 500 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [punto?.lat, punto?.lng, resaltado, hayElegido]);
+  }, [punto?.lat, punto?.lng, resaltado, hayElegido, abarcarKm]);
 
   return <div ref={contenedor} className={cn('overflow-hidden rounded-lg border border-line', className)} />;
 }

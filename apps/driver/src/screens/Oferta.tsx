@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, MapPin, Users, X } from 'lucide-react';
 import { formatDistance } from '@tax/shared';
-import { Button, ProgressRing, StatusPill, cn, transition } from '@tax/ui';
+import { ProgressRing, StatusPill, cn, transition } from '@tax/ui';
 import { BotonDeEtapa } from '../components/BotonDeEtapa';
 import { ActionBar, AddressBlock, Screen } from '../components/Chrome';
 import { MedioDePago } from '../components/MedioDePago';
@@ -73,7 +73,7 @@ export function Oferta({
       <Screen className="gap-4">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <StatusPill tone={offer.urgente ? 'critical' : 'warning'} size="md" live>
+            <StatusPill tone={offer.urgente ? 'critical' : 'searching'} size="md" live>
               {offer.urgente
                 ? '🚨 Urgente · el cliente lleva rato esperando'
                 : `${offer.wave === 4 ? 'Ronda final' : `Ronda ${offer.wave}`} · nueva carrera`}
@@ -85,7 +85,7 @@ export function Oferta({
             progress={remaining / total}
             size={64}
             stroke={5}
-            tone={urgent ? 'critical' : 'warning'}
+            tone={urgent ? 'critical' : 'searching'}
           >
             <motion.span
               key={remaining}
@@ -136,9 +136,14 @@ export function Oferta({
         <BotonDeEtapa estado="NOTIFIED" icon={<Check className="size-6" />} onClick={onAccept}>
           Aceptar carrera
         </BotonDeEtapa>
-        <Button variant="ghost" size="lg" className="w-full" icon={<X className="size-4" />} onClick={onReject}>
+        <button
+          type="button"
+          onClick={onReject}
+          className="flex h-10 w-full items-center justify-center gap-1.5 text-base font-medium text-ink-muted underline-offset-2 active:underline"
+        >
+          <X className="size-4" />
           Rechazar
-        </Button>
+        </button>
       </ActionBar>
     </>
   );

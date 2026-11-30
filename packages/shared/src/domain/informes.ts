@@ -248,9 +248,15 @@ export interface TableroInforme {
   }[];
   porHora: { hora: string; urbano: number; rural: number; total: number }[];
   /** Carreras por día de la semana (lunes primero) y hora: dónde están los picos. */
-  calor: { dias: string[]; valores: number[][] };
-  porZona: { zona: string; tipo: string; carreras: number; finalizadas: number; canceladas: number }[];
+  /** `sinTaxi` (29/11/2026): las que se quedaron sin taxi en cada casilla; ausente con una API vieja. */
+  calor: { dias: string[]; valores: number[][]; sinTaxi?: number[][] };
+  porZona: { zona: string; tipo: string; carreras: number; finalizadas: number; canceladas: number; sinTaxi?: number }[];
   porLinea: { linea: string; carreras: number; finalizadas: number; sinIntervencion: number | null }[];
+  /* Del 29/11/2026; ausentes si la API no se ha actualizado. */
+  porMedioDePago?: { medio: string; carreras: number; finalizadas: number; sinTaxi: number }[];
+  porServicio?: { servicio: string; carreras: number; finalizadas: number; sinTaxi: number }[];
+  /** A qué horas se quedaron carreras sin taxi: 24 cuentas, de las 0 a las 23. */
+  sinTaxiPorHora?: number[];
   /** Por quién canceló (cliente, oficina, conductor) y por motivo. */
   cancelaciones: { quien: string; motivo: string; carreras: number }[];
   /** Todos los conductores, con los mismos filtros salvo el de conductor. */
@@ -312,6 +318,8 @@ export interface FilaOperadora extends DestinoDeCarreras {
   usuario: string;
   rol: string;
   activo: boolean;
+  /** Tiene el panel abierto en este momento. */
+  enLinea: boolean;
   /** Carreras que le puso a un conductor a mano, las haya creado quien las haya creado. */
   asignacionesManuales: number;
   /** Veces que pulsó «Relanzar» en una carrera sin asignar. */

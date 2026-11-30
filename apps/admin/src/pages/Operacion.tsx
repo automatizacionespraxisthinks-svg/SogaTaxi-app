@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bot, CarFront, Check, Inbox, Timer, TriangleAlert } from 'lucide-react';
+import { Bot, CarFront, Check, Inbox, Maximize2, Minimize2, Timer, TriangleAlert } from 'lucide-react';
 import type { Ride, RideStatus } from '@tax/shared';
 import { METAS, RIDE_STATUS_LABEL, RIDE_STATUS_TONE, diaLocal, formatRelative } from '@tax/shared';
 import {
   BANDA_DE_ESTADO,
   Button,
   Card,
-  EmptyState,
   ProgressRing,
   Sheet,
   Stat,
@@ -50,6 +49,8 @@ export function Operacion() {
   const drivers = useLive((s) => s.drivers);
   const pulseRideId = useLive((s) => s.pulseRideId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** El mapa a todo el ancho, para ver la flota entera; las carreras se ocultan. */
+  const [mapaAmpliado, setMapaAmpliado] = useState(false);
 
   const live = useMemo(
     () => rides.filter((r) => r.status !== 'COMPLETED' && r.status !== 'CANCELLED'),
@@ -91,7 +92,8 @@ export function Operacion() {
           value={live.length}
           icon={<Inbox className="size-3.5" />}
           iconTone="info"
-          hint={`${rides.filter((r) => esDeHoy(r.createdAt)).length} pedidas hoy`}
+          // Las de prueba no cuentan: son del equipo, no de clientes.
+          hint={`${rides.filter((r) => esDeHoy(r.createdAt) && !r.customerEsPrueba).length} pedidas hoy`}
         />
         <Stat
           label="Sin asignar"
@@ -104,9 +106,9 @@ export function Operacion() {
         <Stat
           label="Conductores libres"
           value={available}
-          tone="positive"
+          tone="available"
           icon={<CarFront className="size-3.5" />}
-          iconTone="positive"
+          iconTone="available"
           hint={`${onShift} de ${flota} en turno`}
         />
         <Stat
@@ -148,62 +150,72 @@ export function Operacion() {
         />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <MapCanvas
-          rides={live}
-          selectedRideId={selectedId}
-          onSelectRide={setSelectedId}
-          className="h-[clamp(320px,44vh,540px)]"
-        />
-        <AttentionPanel rides={unassigned} onSelect={setSelectedId} selectedId={selectedId} />
-      </div>
+      {/*
+        Todo en una pantalla (29/11/2026): el mapa a la izquierda y las
+        carreras a la derecha, agrupadas por estado. Antes el tablero iba
+        debajo del mapa y había que bajar para verlo.
+      */}
+      <div className={cn('grid gap-4', !mapaAmpliado && 'xl:grid-cols-[minmax(0,1fr)_23rem]')}>
+        <div className="relative">
+          <MapCanvas
+            rides={live}
+            selectedRideId={selectedId}
+            onSelectRide={setSelectedId}
+            className="h-[clamp(26rem,calc(100dvh-17rem),60rem)]"
+          />
+          <button
+            type="button"
+            onClick={() => setMapaAmpliado((v) => !v)}
+            title={mapaAmpliado ? 'Volver a mostrar las carreras' : 'Ampliar el mapa'}
+            aria-label={mapaAmpliado ? 'Volver a mostrar las carreras' : 'Ampliar el mapa'}
+            className="absolute bottom-10 right-3 flex size-8 items-center justify-center rounded-md bg-brand text-on-brand shadow-md transition-transform duration-150 hover:scale-105"
+          >
+            {mapaAmpliado ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+          </button>
+        </div>
 
-      <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-4">
-        {COLUMNS.map((column) => {
-          const items = live.filter((r) => r.status === column.status);
-          return (
-            <Card key={column.status} flush className="flex min-h-40 flex-col overflow-hidden">
-              {/* La banda cede 4 px de su relleno al hueco de debajo: así las
-                  tarjetas no quedan pegadas al color y empiezan donde antes. */}
-              <div
-                className={cn('flex items-center justify-between gap-2 px-3 pb-1.5 pt-2', column.band)}
-              >
-                <p className="text-micro font-semibold uppercase tracking-[0.07em] text-on-accent">
-                  {column.title}
-                </p>
-                <span className="tnum rounded-full bg-ink/25 px-1.5 text-micro font-semibold text-on-accent">
-                  {items.length}
-                </span>
-              </div>
+        {mapaAmpliado ? null : (
+          <div className="flex flex-col gap-2 xl:h-[clamp(26rem,calc(100dvh-17rem),60rem)] xl:overflow-y-auto xl:pr-1">
+            <AttentionPanel rides={unassigned} onSelect={setSelectedId} selectedId={selectedId} />
 
-              <motion.div
-                variants={staggerList(items.length)}
-                initial="hidden"
-                animate="visible"
-                className="flex-1 space-y-2 px-2 pb-2 pt-1"
-              >
-                <AnimatePresence mode="popLayout" initial={false}>
-                  {items.map((ride) => (
-                    <RideCard
-                      key={ride.id}
-                      ride={ride}
-                      driver={drivers.find((d) => d.id === ride.driverId)}
-                      selected={ride.id === selectedId}
-                      pulse={ride.id === pulseRideId}
-                      onClick={() => setSelectedId(ride.id)}
-                    />
-                  ))}
-                </AnimatePresence>
+            {COLUMNS.map((column) => {
+              const items = live.filter((r) => r.status === column.status);
+              return (
+                <Card key={column.status} flush className="shrink-0 overflow-hidden">
+                  <div className={cn('flex items-center justify-between gap-2 px-3 py-1.5', column.band)}>
+                    <p className="text-micro font-semibold uppercase tracking-[0.07em] text-on-accent">{column.title}</p>
+                    <span className="tnum rounded-full bg-ink/25 px-1.5 text-micro font-semibold text-on-accent">
+                      {items.length}
+                    </span>
+                  </div>
 
-                {items.length === 0 ? (
-                  <p className="px-1 py-6 text-center text-caption text-ink-muted">
-                    Sin carreras en este estado
-                  </p>
-                ) : null}
-              </motion.div>
-            </Card>
-          );
-        })}
+                  {/* Un grupo vacío es solo su encabezado: no gasta sitio. */}
+                  {items.length > 0 ? (
+                    <motion.div
+                      variants={staggerList(items.length)}
+                      initial="hidden"
+                      animate="visible"
+                      className="space-y-2 p-2"
+                    >
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        {items.map((ride) => (
+                          <RideCard
+                            key={ride.id}
+                            ride={ride}
+                            driver={drivers.find((d) => d.id === ride.driverId)}
+                            selected={ride.id === selectedId}
+                            pulse={ride.id === pulseRideId}
+                            onClick={() => setSelectedId(ride.id)}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </motion.div>
+                  ) : null}
+                </Card>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <Sheet
@@ -236,18 +248,25 @@ function AttentionPanel({
   const puedeRelanzar = usePuede()('carreras.despachar');
 
   return (
-    <Card flush className="flex flex-col overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-transparent bg-ink px-3.5 py-2.5">
-        <div>
-          <h2 className="text-base font-semibold text-on-ink">Requieren atención</h2>
-          <p className="text-micro text-on-ink-muted">Sin conductor o esperando la primera oleada</p>
-        </div>
-        <span className="tnum rounded-full bg-on-ink/15 px-2 py-0.5 text-micro font-semibold text-on-ink">
-          {rides.length}
-        </span>
+    <Card flush className={cn('shrink-0 overflow-hidden', rides.length > 0 && 'border-2 border-danger-fill')}>
+      <div
+        className={cn(
+          'flex items-center justify-between gap-2 px-3 py-1.5',
+          rides.length > 0 ? 'bg-danger-fill' : 'bg-ink',
+        )}
+      >
+        <h2 className="text-micro font-semibold uppercase tracking-[0.07em] text-on-ink">Requieren atención</h2>
+        {rides.length > 0 ? (
+          <span className="tnum rounded-full bg-ink/25 px-1.5 text-micro font-semibold text-on-ink">{rides.length}</span>
+        ) : (
+          <span className="flex items-center gap-1 text-micro text-on-ink-muted">
+            <Check className="size-3" strokeWidth={3} />
+            Nada pendiente
+          </span>
+        )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div>
         <AnimatePresence initial={false} mode="popLayout">
           {rides.map((ride) => {
             const elapsed = (Date.now() - new Date(ride.createdAt).getTime()) / 1000;
@@ -311,14 +330,6 @@ function AttentionPanel({
           })}
         </AnimatePresence>
 
-        {rides.length === 0 ? (
-          <EmptyState
-            icon={<Check className="size-4" strokeWidth={3} />}
-            tone="positive"
-            title="Nada pendiente"
-            description="Todas las carreras tienen conductor o están en curso."
-          />
-        ) : null}
       </div>
     </Card>
   );

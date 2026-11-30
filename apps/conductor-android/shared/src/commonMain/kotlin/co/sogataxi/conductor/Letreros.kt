@@ -2,6 +2,7 @@ package co.sogataxi.conductor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 
 /**
  * Los letreros de la app (28/11/2026): avisos de la oficina, de la conexión,
@@ -41,13 +45,13 @@ enum class Tono(val fondo: Color, val borde: Color, val solido: Color, val signo
     CRITICO(Color(0xFFFDECE7), Color(0xFFF1B5A3), Color(0xFFDB3810), "!"),
 
     /** Conviene atenderlo pronto: documento por vencer, etapas sin enviar. */
-    ALERTA(Color(0xFFFFF3E0), Color(0xFFEFCB97), Color(0xFFB85F00), "!"),
+    ALERTA(Color(0xFFFFF7D1), Color(0xFFEED67A), Color(0xFFB38900), "!"),
 
     /** Un mensaje para leer: lo que dice la oficina. */
     INFO(Color(0xFFFFF8D6), Color(0xFFE6D36B), Color(0xFF141414), "i"),
 
     /** Una buena noticia o algo ya resuelto: versión nueva, permiso listo. */
-    EXITO(Color(0xFFE7F5EC), Color(0xFFA6D6B6), Color(0xFF028E33), "✓"),
+    EXITO(Color(0xFFF7F6F2), Color(0xFFBDBAAE), Color(0xFF141414), "✓"),
 }
 
 /** El círculo con el signo del tono. */
@@ -122,52 +126,76 @@ fun Letrero(
 }
 
 /**
- * Los documentos que se le vencen, todos en un solo letrero: tres letreros
- * apilados dejaban la pantalla sin sitio para abrir turno.
+ * Los documentos (29/11/2026):
+ *  - lo que lo bloquea, en una franja roja «No puede iniciar turno», sin X;
+ *  - la excepción de la oficina, en negro: «Habilitado hasta…»;
+ *  - cada recordatorio en dorado, más fuerte a una semana o menos, con una X
+ *    para cerrarlo cuando lo lea: la oficina ve que se enteró.
  */
 @Composable
-fun LetreroDeDocumentos(documentos: List<AvisoDeDocumento>) {
-    if (documentos.isEmpty()) return
-    val vencidos = documentos.count { it.vencido }
-    val bloquea = documentos.any { it.bloquea }
-    Letrero(
-        tono = if (vencidos > 0) Tono.CRITICO else Tono.ALERTA,
-        titulo = when {
-            vencidos > 1 -> "Tienes $vencidos documentos vencidos"
-            vencidos == 1 -> "Tienes un documento vencido"
-            documentos.size > 1 -> "Documentos por vencer"
-            else -> "Documento por vencer"
-        },
-    ) {
-        Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            documentos.forEach { documento ->
-                Row(verticalAlignment = Alignment.Top) {
-                    Box(
-                        Modifier
-                            .padding(top = 7.dp)
-                            .size(7.dp)
-                            .background(if (documento.vencido) Tono.CRITICO.solido else Tono.ALERTA.solido, CircleShape),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        documento.texto,
-                        color = Marca.tinta,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = if (documento.vencido) FontWeight.Bold else FontWeight.Normal,
-                    )
-                }
-            }
+fun LetreroDeDocumentos(
+    documentos: List<AvisoDeDocumento>,
+    excepciones: List<ExcepcionDeDocumentos> = emptyList(),
+    alLeer: (AvisoDeDocumento) -> Unit = {},
+) {
+    val bloqueos = documentos.filter { it.bloquea }
+    val recordatorios = documentos.filter { !it.bloquea && !it.visto }
+    if (bloqueos.isNotEmpty()) {
+        Column(
+            Modifier.fillMaxWidth().background(Marca.rojoRelleno, RoundedCornerShape(14.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
-                if (bloquea) "No puedes abrir turno hasta que la oficina registre el documento nuevo."
-                else "Lleva el documento renovado a la oficina para que actualicen la fecha.",
-                color = Marca.tinta.copy(alpha = 0.78f),
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                modifier = Modifier.padding(top = 2.dp),
+                // Si solo son papeles de un carro, con otro carro sí puede trabajar.
+                if (bloqueos.any { it.placa == null }) "No puede iniciar turno" else "Con este vehículo no puede iniciar turno",
+                color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold,
+            )
+            bloqueos.forEach { Text(it.texto, color = Color.White, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold) }
+            Text(
+                "Lleve el documento renovado a la oficina para que actualicen la fecha.",
+                color = Color.White.copy(alpha = 0.9f), fontSize = 15.sp, lineHeight = 20.sp,
             )
         }
     }
+    excepciones.forEach { e ->
+        Text(
+            "Habilitado por la oficina hasta el ${fechaCorta(e.hasta)}" +
+                (if (e.deVehiculo && e.placa != null) " (vehículo ${e.placa})" else "") +
+                ". Ponga al día el documento antes.",
+            color = Marca.sobreTinta, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.fillMaxWidth().background(Marca.tinta, RoundedCornerShape(14.dp)).padding(14.dp),
+        )
+    }
+    recordatorios.forEach { d ->
+        val cerca = d.vencido || d.dias <= 7
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(if (cerca) Marca.amarillo else Marca.doradoClaro, RoundedCornerShape(14.dp))
+                .border(1.dp, Marca.dorado, RoundedCornerShape(14.dp))
+                .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(d.texto, color = Marca.tinta, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (d.id.isNotEmpty()) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).clickable { alLeer(d) },
+                    contentAlignment = Alignment.Center,
+                ) { Text("✕", color = Marca.tinta, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+}
+
+/**
+ * «2026-12-06T01:00:00Z» → «5 de dic»: el día en hora de Colombia. Tomarlo
+ * del texto en UTC daba un día de más con las excepciones de la noche.
+ */
+private fun fechaCorta(iso: String): String {
+    val meses = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+    val local = runCatching { Instant.parse(iso).toLocalDateTime(TimeZone.of("America/Bogota")) }.getOrNull()
+        ?: return iso.take(10)
+    return "${local.dayOfMonth} de ${meses[local.monthNumber - 1]}"
 }
 
 /* ----------------------------------------------------------------- permisos */
@@ -211,7 +239,7 @@ fun Chequeo(refresco: Int, alPedirPermisos: () -> Unit) {
                 Modifier
                     .fillMaxWidth(listos.size.toFloat() / requisitos.size)
                     .fillMaxHeight()
-                    .background(Marca.verdeRelleno, RoundedCornerShape(50)),
+                    .background(Marca.tinta, RoundedCornerShape(50)),
             )
         }
         Spacer(Modifier.height(6.dp))

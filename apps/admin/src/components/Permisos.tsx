@@ -1,6 +1,6 @@
 import { Lock, ShieldCheck } from 'lucide-react';
 import { CLAVES_DE_PERMISO, ROL_ADMINISTRADOR, type Permiso } from '@tax/shared';
-import { Field, Input, cn } from '@tax/ui';
+import { cn } from '@tax/ui';
 
 /**
  * Piezas compartidas por Usuarios y Roles (RBAC, §8.1).
@@ -22,46 +22,6 @@ export function resumenDePermisos(rol: { key: string; permissions: readonly stri
   const n = rol.permissions.length;
   if (n === 0) return 'Solo ver la operación';
   return `${n} de ${CLAVES_DE_PERMISO.length} permisos`;
-}
-
-/**
- * El código de la aplicación de autenticación de quien hace el cambio.
- *
- * Lo pide el servidor para dar poder —un rol o un permiso— aunque la sesión
- * esté abierta: así no basta con sentarse ante un computador desatendido.
- */
-export function CodigoDeConfirmacion({
-  value,
-  onChange,
-  onEnter,
-  error,
-}: {
-  value: string;
-  onChange: (codigo: string) => void;
-  onEnter?: () => void;
-  error?: string;
-}) {
-  return (
-    <Field
-      label="Código de tu aplicación de autenticación"
-      htmlFor="codigo-confirmacion"
-      required
-      error={error}
-      hint="Dar un rol o cambiar permisos se confirma con tu teléfono, aunque ya tengas la sesión abierta."
-    >
-      <Input
-        id="codigo-confirmacion"
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        placeholder="000000"
-        maxLength={6}
-        value={value}
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))}
-        onKeyDown={(e) => e.key === 'Enter' && value.length === 6 && onEnter?.()}
-        className="w-36 font-mono text-title tracking-[0.3em]"
-      />
-    </Field>
-  );
 }
 
 /** Los roles como opciones, con lo que dan. Los que no puede dar, apagados y con la razón. */

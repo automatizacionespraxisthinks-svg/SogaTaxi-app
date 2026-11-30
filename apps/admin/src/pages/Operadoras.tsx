@@ -1,20 +1,8 @@
-import { useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { motion } from 'motion/react';
-import {
-  AlertTriangle,
-  ArrowDown,
-  ArrowUp,
-  CheckCircle2,
-  Clock,
-  Hand,
-  Headset,
-  PhoneCall,
-  X,
-} from 'lucide-react';
-import type { CarreraDeOperadora, FilaOperadora, PeriodoRapido, RideStatus, TableroOperadoras } from '@tax/shared';
+import { AlertTriangle, ArrowRight, Headset, MessageCircle } from 'lucide-react';
+import type { CarreraDeOperadora, DestinoDeCarreras, FilaOperadora, PeriodoRapido, RideStatus, TableroOperadoras } from '@tax/shared';
 import {
   ETIQUETA_PERIODO,
   MAX_DIAS_INFORME,
@@ -31,9 +19,9 @@ import {
   rangoDePeriodo,
   textoDelRango,
 } from '@tax/shared';
-import { Button, Card, CardHeader, EmptyState, Segmented, Skeleton, Stat, StatusPill, cn, staggerItem, staggerList } from '@tax/ui';
+import { Button, Card, EmptyState, Segmented, Skeleton, StatusPill, cn } from '@tax/ui';
 import { ApiError, api } from '../api/client';
-import { ChartFrame, DataTable, HorizontalBars, StackedBars } from '../components/charts';
+import { ChartFrame, DataTable, StackedBars } from '../components/charts';
 import { Casilla, RangoDeFechas } from '../components/Filtros';
 
 /* --------------------------------------------------------------- formatos --- */
@@ -97,11 +85,14 @@ const consultaDe = (f: Filtros) =>
 /* ------------------------------------------------------------------ página --- */
 
 /**
- * Operadoras (28/11/2026): el trabajo de cada persona de la oficina.
+ * Operadoras (29/11/2026): el trabajo de cada persona de la oficina.
  *
- * Arriba el periodo; debajo lo que registró la oficina frente a lo que entró
- * por WhatsApp, la comparación entre operadoras y, al tocar una, su ficha:
- * a qué horas trabaja, cuánto por día y sus últimas carreras.
+ * Una fila por persona, con una barra que dice qué pasó con las carreras que
+ * registró —terminadas, canceladas, sin taxi— y debajo lo que hizo sobre las
+ * de cualquiera: asignar a mano, relanzar, cancelar. Al lado, la ficha de la
+ * persona elegida: a qué horas trabaja, cuánto por día y sus últimas carreras.
+ *
+ * El punto amarillo dice quién tiene el panel abierto ahora mismo.
  *
  * Solo cuenta bien si cada operadora entra con su propio usuario: lo que se
  * registre con una cuenta compartida queda a nombre de esa cuenta.
@@ -112,22 +103,34 @@ export function Operadoras() {
   const tablero = useQuery({
     queryKey: ['operadoras', consulta],
     queryFn: () => api.get<TableroOperadoras>(`/v1/reports/operadoras?${consulta}`),
-    staleTime: 60_000,
+    staleTime: 30_000,
+    // Quién está en línea cambia sin que nadie toque nada.
+    refetchInterval: 60_000,
     placeholderData: keepPreviousData,
   });
 
   const t = tablero.data;
   const actualizando = tablero.isFetching && tablero.isPlaceholderData;
-  const elegida = t?.operadoras.find((o) => o.id === filtros.operadora);
   const periodo = periodoDelRango(filtros.desde, filtros.hasta, hoy);
+  // Sin nadie elegido, la ficha es la de quien más registró.
+  const elegida = t?.operadoras.find((o) => o.id === filtros.operadora) ?? t?.operadoras[0];
+  const enLinea = t?.operadoras.filter((o) => o.enLinea).length ?? 0;
 
   return (
     <div className="space-y-4 p-5">
-      <div>
-        <p className="text-base font-semibold text-ink">Qué registró y despachó cada persona de la oficina</p>
-        <p className="text-caption text-ink-muted">
-          {textoDelRango(filtros.desde, filtros.hasta)} · días completos en hora de Colombia
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-base font-semibold text-ink">Qué registró y despachó cada persona de la oficina</p>
+          <p className="text-caption text-ink-muted">
+            {textoDelRango(filtros.desde, filtros.hasta)} · días completos en hora de Colombia
+          </p>
+        </div>
+        {t ? (
+          <p className="flex items-center gap-2 text-base text-ink-secondary">
+            <PuntoEnLinea activo={enLinea > 0} />
+            {enLinea === 0 ? 'Nadie con el panel abierto ahora' : enLinea === 1 ? '1 persona en línea ahora' : `${enLinea} personas en línea ahora`}
+          </p>
+        ) : null}
       </div>
 
       <Card className="flex flex-wrap items-center gap-2">
@@ -167,343 +170,211 @@ export function Operadoras() {
         </Card>
       ) : !t ? (
         <div className="space-y-4">
-          <Skeleton className="h-20" />
-          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            {Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-28" />
-            ))}
-          </div>
-          <Skeleton className="h-64" />
+          <Skeleton className="h-24" />
+          <Skeleton className="h-96" />
         </div>
       ) : (
-        <div
-          aria-busy={actualizando}
-          className={cn('space-y-4 transition-opacity duration-150', actualizando && 'opacity-60')}
-        >
-          <EnPocasPalabras tablero={t} />
-          <CifrasDeLaOficina tablero={t} />
+        <div aria-busy={actualizando} className={cn('space-y-4 transition-opacity duration-150', actualizando && 'opacity-60')}>
+          <OficinaYWhatsApp tablero={t} />
 
-          {t.oficina.creadas === 0 && t.oficina.asignacionesManuales + t.oficina.relanzamientos + t.oficina.cancelacionesHechas === 0 ? (
-            <Card>
-              <EmptyState
-                icon={<Headset className="size-4" />}
-                title="La oficina no registró carreras en este periodo"
-                description="Aquí aparece cada persona que registre una carrera con «Nueva carrera», la asigne a mano, la relance o la cancele. Para que cuente a su nombre, cada operadora debe entrar con su propio usuario (Sistema › Usuarios)."
-              />
-            </Card>
-          ) : (
-            <>
-              <Graficas tablero={t} elegida={elegida} />
-              <Tabla
-                filas={t.operadoras}
-                dias={t.periodo.dias}
-                elegida={filtros.operadora}
-                onElegir={(id) => cambiar({ operadora: id === filtros.operadora ? undefined : id })}
-              />
-              {elegida ? (
-                <Ficha
-                  operadora={elegida}
-                  fechas={t.fechas}
-                  consulta={consulta}
-                  onCerrar={() => cambiar({ operadora: undefined })}
-                />
-              ) : null}
-            </>
-          )}
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+            <Lista
+              filas={t.operadoras}
+              elegida={elegida?.id}
+              onElegir={(id) => cambiar({ operadora: id })}
+            />
+            {elegida ? <Ficha operadora={elegida} tablero={t} consulta={consulta} filtros={filtros} /> : null}
+          </div>
+
+          <p className="text-micro text-ink-muted">
+            Cada carrera cuenta a nombre del usuario con el que se registró. Si dos personas comparten un usuario, sus
+            carreras salen juntas: cree un usuario para cada operadora en Sistema › Usuarios.
+          </p>
         </div>
       )}
     </div>
   );
 }
 
-/* ---------------------------------------------------------------- resumen --- */
+/* ----------------------------------------------------------------- piezas --- */
 
-function EnPocasPalabras({ tablero: t }: { tablero: TableroOperadoras }) {
-  const total = t.oficina.creadas + t.asistente.creadas;
-  const conCarreras = t.operadoras.filter((o) => o.creadas > 0);
-  const primera = conCarreras[0];
-  const F = ({ children }: { children: ReactNode }) => <strong className="font-bold">{children}</strong>;
-
+/** Amarillo: tiene el panel abierto ahora. Gris: no. */
+function PuntoEnLinea({ activo, className }: { activo: boolean; className?: string }) {
   return (
-    <Card>
-      <p className="text-micro font-semibold uppercase tracking-[0.06em] text-ink-muted">En pocas palabras</p>
-      <p className="mt-2 max-w-5xl text-lg leading-relaxed text-ink">
-        {t.oficina.creadas === 0 ? (
-          <>
-            La oficina no registró carreras a mano en este periodo; por WhatsApp entraron{' '}
-            <F>{numero(t.asistente.creadas)}</F>.
-          </>
-        ) : (
-          <>
-            La oficina registró <F>{numero(t.oficina.creadas)} {t.oficina.creadas === 1 ? 'carrera' : 'carreras'}</F> a mano
-            {total > 0 ? <> ({pct(t.oficina.creadas, total)} de todas)</> : null}; por WhatsApp entraron{' '}
-            <F>{numero(t.asistente.creadas)}</F>.{' '}
-            {primera ? (
-              conCarreras.length === 1 ? (
-                <>
-                  Todas las registró <F>{primera.nombre}</F>.{' '}
-                </>
-              ) : (
-                <>
-                  Quien más registró fue <F>{primera.nombre}</F>, con {numero(primera.creadas)} (
-                  {pct(primera.creadas, t.oficina.creadas)}).{' '}
-                </>
-              )
-            ) : null}
-            {t.oficina.horaPico ? (
-              <>
-                La hora con más llamadas fue la de las <F>{hora(t.oficina.horaPico.hora)}</F>.
-              </>
-            ) : null}
-          </>
-        )}
-      </p>
-    </Card>
+    <span
+      aria-hidden
+      className={cn('inline-block size-2.5 shrink-0 rounded-full', activo ? 'bg-brand ring-2 ring-ink' : 'bg-line-strong', className)}
+    />
   );
 }
 
-function CifrasDeLaOficina({ tablero: t }: { tablero: TableroOperadoras }) {
-  const o = t.oficina;
-  const activas = t.operadoras.filter((x) => x.creadas > 0 || x.ultimaActividad).length;
-  const fichas = [
-    <Stat
-      key="registradas"
-      label="Registradas por la oficina"
-      value={o.creadas}
-      icon={<PhoneCall className="size-3.5" />}
-      iconTone="info"
-      hint={`${numero(activas)} ${activas === 1 ? 'persona con actividad' : 'personas con actividad'} · ${numero(t.asistente.creadas)} por WhatsApp`}
-    />,
-    <Stat
-      key="terminadas"
-      label="Terminadas"
-      value={o.terminadas}
-      tone={o.terminadas === 0 ? 'neutral' : 'positive'}
-      icon={<CheckCircle2 className="size-3.5" />}
-      iconTone="positive"
-      hint={`${pct(o.terminadas, o.creadas)} de las suyas · WhatsApp ${pct(t.asistente.terminadas, t.asistente.creadas)}`}
-    />,
-    <Stat
-      key="sin-taxi"
-      label="Se quedaron sin taxi"
-      value={o.sinTaxi}
-      tone={o.sinTaxi > 0 ? 'critical' : 'positive'}
-      icon={<AlertTriangle className="size-3.5" />}
-      iconTone="critical"
-      hint={`${numero(o.canceladas)} canceladas · ${numero(o.abiertas)} abiertas`}
-    />,
-    <Stat
-      key="a-mano"
-      label="Asignadas a mano"
-      value={o.asignacionesManuales}
-      icon={<Hand className="size-3.5" />}
-      iconTone="neutral"
-      hint={`${numero(o.relanzamientos)} relanzamientos · ${numero(o.cancelacionesHechas)} cancelaciones de la oficina`}
-    />,
-  ];
+const PARTES = [
+  { clave: 'terminadas', titulo: 'Terminadas', color: 'var(--ink)' },
+  { clave: 'abiertas', titulo: 'En curso', color: 'var(--brand-strong)' },
+  { clave: 'canceladas', titulo: 'Canceladas', color: 'var(--line-strong)' },
+  { clave: 'sinTaxi', titulo: 'Sin taxi', color: 'var(--danger-fill)' },
+] as const;
 
+/** Qué pasó con un grupo de carreras, en una sola barra. `ancho` de 0 a 1. */
+function BarraDeDestino({ destino: d, ancho = 1 }: { destino: DestinoDeCarreras; ancho?: number }) {
+  if (d.creadas === 0) return <div className="h-3 rounded-full bg-surface-sunk" />;
   return (
-    <motion.div
-      variants={staggerList(fichas.length)}
-      initial="hidden"
-      animate="visible"
-      className="grid grid-cols-2 gap-3 xl:grid-cols-4"
-    >
-      {fichas.map((f, i) => (
-        <motion.div key={i} variants={staggerItem}>
-          {f}
-        </motion.div>
-      ))}
-    </motion.div>
-  );
-}
-
-/* --------------------------------------------------------------- gráficas --- */
-
-function Graficas({ tablero: t, elegida }: { tablero: TableroOperadoras; elegida?: FilaOperadora }) {
-  const conCarreras = t.operadoras.filter((o) => o.creadas > 0);
-  // De la primera a la última hora con carreras, con un mínimo de 6 a 22.
-  const horasConCarreras = t.oficina.porHora.flatMap((n, h) => (n > 0 ? [h] : []));
-  const primera = Math.min(6, horasConCarreras[0] ?? 6);
-  const ultima = Math.max(22, horasConCarreras.at(-1) ?? 22);
-  const horas = Array.from({ length: ultima - primera + 1 }, (_, i) => primera + i);
-
-  return (
-    <div className="grid gap-3 xl:grid-cols-2">
-      <ChartFrame
-        title="Carreras registradas por operadora"
-        subtitle="Las que cada una creó con «Nueva carrera» en el periodo"
-        table={
-          <DataTable
-            head={['Operadora', 'Registradas', 'Terminadas', 'Sin taxi']}
-            rows={conCarreras.map((o) => [o.nombre, o.creadas, o.terminadas, o.sinTaxi])}
-          />
-        }
-      >
-        {conCarreras.length === 0 ? (
-          <p className="flex h-40 items-center justify-center text-caption text-ink-muted">
-            Nadie registró carreras a mano en el periodo.
-          </p>
-        ) : (
-          <HorizontalBars
-            data={conCarreras.map((o) => ({
-              label: o.nombre,
-              value: o.creadas,
-              hint: `${o.terminadas} terminadas · ${o.canceladas} canceladas · ${o.sinTaxi} sin taxi`,
-            }))}
-          />
+    <div className="h-3">
+      <div className="flex h-3 overflow-hidden rounded-full" style={{ width: `${Math.max(4, Math.round(ancho * 100))}%` }}>
+        {PARTES.map((parte) =>
+          d[parte.clave] > 0 ? (
+            <span
+              key={parte.clave}
+              title={`${parte.titulo}: ${numero(d[parte.clave])} (${pct(d[parte.clave], d.creadas)})`}
+              style={{ flexGrow: d[parte.clave], background: parte.color }}
+            />
+          ) : null,
         )}
-      </ChartFrame>
-
-      <ChartFrame
-        title="A qué horas registra la oficina"
-        subtitle={
-          elegida
-            ? `En amarillo, las de ${elegida.nombre}; en gris, las de las demás`
-            : 'Carreras registradas a mano según la hora en que se crearon'
-        }
-        legend={
-          elegida
-            ? [
-                { label: elegida.nombre, color: 'var(--brand)' },
-                { label: 'Las demás', color: 'var(--muted)' },
-              ]
-            : undefined
-        }
-        table={
-          <DataTable
-            head={elegida ? ['Hora', elegida.nombre, 'Toda la oficina'] : ['Hora', 'Carreras']}
-            rows={horas.map((h) =>
-              elegida ? [hora(h), elegida.porHora[h] ?? 0, t.oficina.porHora[h] ?? 0] : [hora(h), t.oficina.porHora[h] ?? 0],
-            )}
-          />
-        }
-      >
-        <StackedBars
-          data={horas.map((h) => {
-            const todas = t.oficina.porHora[h] ?? 0;
-            const suyas = elegida?.porHora[h] ?? 0;
-            return { label: String(h), values: elegida ? [suyas, todas - suyas] : [todas] };
-          })}
-          series={elegida ? [elegida.nombre, 'Las demás'] : ['Carreras']}
-          colors={elegida ? ['var(--brand)', 'var(--muted)'] : undefined}
-        />
-      </ChartFrame>
+      </div>
     </div>
   );
 }
 
-/* ------------------------------------------------------------------ tabla --- */
+function Leyenda() {
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-micro text-ink-muted">
+      {PARTES.map((parte) => (
+        <li key={parte.clave} className="flex items-center gap-1.5">
+          <span className="size-2.5 rounded-sm" style={{ background: parte.color }} />
+          {parte.titulo}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
-type Orden = 'creadas' | 'terminadas' | 'canceladas' | 'sinTaxi' | 'asignacionesManuales' | 'relanzamientos' | 'cancelacionesHechas' | 'asignacionP50';
+/* ---------------------------------------------------- oficina y WhatsApp --- */
 
-const COLUMNAS: { clave: Orden; titulo: string; ayuda: string; ver: (o: FilaOperadora) => string }[] = [
-  { clave: 'creadas', titulo: 'Registró', ayuda: 'Carreras que creó con «Nueva carrera»', ver: (o) => numero(o.creadas) },
-  { clave: 'terminadas', titulo: 'Terminadas', ayuda: 'De las que registró, las que terminaron con el pasajero', ver: (o) => (o.terminadas ? `${numero(o.terminadas)} · ${pct(o.terminadas, o.creadas)}` : '0') },
-  { clave: 'canceladas', titulo: 'Canceladas', ayuda: 'De las que registró, las que canceló el cliente, la oficina o el conductor', ver: (o) => numero(o.canceladas) },
-  { clave: 'sinTaxi', titulo: 'Sin taxi', ayuda: 'De las que registró, las que se quedaron sin conductor', ver: (o) => numero(o.sinTaxi) },
-  { clave: 'asignacionesManuales', titulo: 'Asignó a mano', ayuda: 'Carreras que le puso a un conductor a mano, las haya creado quien las haya creado', ver: (o) => numero(o.asignacionesManuales) },
-  { clave: 'relanzamientos', titulo: 'Relanzó', ayuda: 'Veces que pulsó «Relanzar» en una carrera sin asignar', ver: (o) => numero(o.relanzamientos) },
-  { clave: 'cancelacionesHechas', titulo: 'Canceló', ayuda: 'Carreras que canceló en nombre de la oficina', ver: (o) => numero(o.cancelacionesHechas) },
-  { clave: 'asignacionP50', titulo: 'Conseguir taxi', ayuda: 'Mediana de registrar la carrera a que un conductor la acepte', ver: (o) => (o.asignacionP50 === null ? '—' : duracionCorta(o.asignacionP50)) },
-];
-
-function Tabla({
-  filas,
-  dias,
-  elegida,
-  onElegir,
-}: {
-  filas: FilaOperadora[];
-  dias: number;
-  elegida?: string;
-  onElegir: (id: string) => void;
-}) {
-  const [orden, setOrden] = useState<{ clave: Orden; desc: boolean }>({ clave: 'creadas', desc: true });
-  const ordenadas = [...filas].sort((a, b) => {
-    const x = a[orden.clave];
-    const y = b[orden.clave];
-    if (x === null) return 1;
-    if (y === null) return -1;
-    return orden.desc ? y - x : x - y;
-  });
-
+/** La oficina frente a lo que entró solo por WhatsApp, con la misma barra. */
+function OficinaYWhatsApp({ tablero: t }: { tablero: TableroOperadoras }) {
+  const total = t.oficina.creadas + t.asistente.creadas;
+  const maximo = Math.max(1, t.oficina.creadas, t.asistente.creadas);
+  const filas = [
+    { nombre: 'La oficina', icono: <Headset className="size-4" />, destino: t.oficina as DestinoDeCarreras },
+    { nombre: 'WhatsApp', icono: <MessageCircle className="size-4" />, destino: t.asistente },
+  ];
   return (
     <Card className="space-y-3">
-      <CardHeader
-        title="Operadoras"
-        subtitle="Toca una persona para ver su ficha. Toca una columna para ordenar."
-      />
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[60rem] text-left text-base">
-          <thead>
-            <tr className="border-b border-line text-micro uppercase tracking-[0.06em] text-ink-muted">
-              <th className="py-2 pr-3 font-medium">Persona</th>
-              {COLUMNAS.map((col) => (
-                <th key={col.clave} className="py-2 pl-3 text-right font-medium" title={col.ayuda}>
-                  <button
-                    type="button"
-                    onClick={() => setOrden((o) => ({ clave: col.clave, desc: o.clave === col.clave ? !o.desc : true }))}
-                    className={cn('inline-flex items-center gap-1 uppercase hover:text-ink', orden.clave === col.clave && 'text-ink')}
-                  >
-                    {col.titulo}
-                    {orden.clave === col.clave ? (
-                      orden.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />
-                    ) : null}
-                  </button>
-                </th>
-              ))}
-              <th className="py-2 pl-3 text-right font-medium" title="Días del periodo en que registró al menos una carrera">
-                Días
-              </th>
-              <th className="py-2 pl-3 text-right font-medium">Última actividad</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ordenadas.map((o) => {
-              const sinNada = o.creadas === 0 && !o.ultimaActividad;
-              return (
-                <tr
-                  key={o.id}
-                  onClick={() => onElegir(o.id)}
-                  aria-selected={o.id === elegida}
-                  className={cn(
-                    'cursor-pointer border-b border-line last:border-0',
-                    'transition-colors duration-150 ease-[var(--ease-standard)]',
-                    o.id === elegida ? 'bg-accent-soft' : 'hover:bg-surface-sunk',
-                    sinNada && 'text-ink-muted',
-                  )}
-                >
-                  <td className="py-2.5 pr-3">
-                    <span className={cn(sinNada ? 'text-ink-muted' : 'text-ink', o.id === elegida && 'font-semibold')}>
-                      {o.nombre}
-                    </span>
-                    <span className="ml-2 text-caption text-ink-muted">
-                      {o.rol}
-                      {o.activo ? '' : ' · inactiva'}
-                    </span>
-                  </td>
-                  {COLUMNAS.map((col) => (
-                    <td key={col.clave} className={cn('py-2.5 pl-3 text-right tnum', sinNada ? 'text-ink-muted' : 'text-ink')}>
-                      {col.ver(o)}
-                    </td>
-                  ))}
-                  <td className="py-2.5 pl-3 text-right tnum">
-                    {o.diasConCarreras} de {dias}
-                  </td>
-                  <td className="py-2.5 pl-3 text-right text-caption text-ink-muted">
-                    {o.ultimaActividad ? formatRelative(o.ultimaActividad) : 'Sin actividad'}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-base font-semibold text-ink">La oficina frente a WhatsApp</p>
+        <Leyenda />
       </div>
-      <p className="text-micro text-ink-muted">
-        Cada carrera cuenta a nombre del usuario con el que se registró. Si dos personas comparten un usuario, sus
-        carreras salen juntas: cree un usuario para cada operadora en Sistema › Usuarios.
-      </p>
+      <div className="space-y-2.5">
+        {filas.map((f) => (
+          <div key={f.nombre} className="grid grid-cols-[8.5rem_4.5rem_minmax(0,1fr)_minmax(0,16rem)] items-center gap-3">
+            <span className="flex items-center gap-2 text-base font-medium text-ink">
+              <span className="text-ink-muted">{f.icono}</span>
+              {f.nombre}
+            </span>
+            <span className="text-right text-lg font-bold tnum text-ink">{numero(f.destino.creadas)}</span>
+            <BarraDeDestino destino={f.destino} ancho={f.destino.creadas / maximo} />
+            <span className="truncate text-caption text-ink-secondary">
+              {f.destino.creadas === 0 ? (
+                'Sin carreras en el periodo'
+              ) : (
+                <>
+                  {pct(f.destino.creadas, total)} de todas · terminó {pct(f.destino.terminadas, f.destino.creadas)}
+                  {f.destino.sinTaxi > 0 ? (
+                    <strong className="font-semibold text-danger"> · {numero(f.destino.sinTaxi)} sin taxi</strong>
+                  ) : null}
+                </>
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
+      {t.oficina.horaPico ? (
+        <p className="text-caption text-ink-muted">
+          La hora en que más registra la oficina es la de las <strong className="text-ink">{hora(t.oficina.horaPico.hora)}</strong>
+          {' '}({numero(t.oficina.horaPico.carreras)} en el periodo).
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ lista --- */
+
+function Lista({ filas, elegida, onElegir }: { filas: FilaOperadora[]; elegida?: string; onElegir: (id: string) => void }) {
+  const maximo = Math.max(1, ...filas.map((f) => f.creadas));
+  if (filas.length === 0) {
+    return (
+      <Card>
+        <EmptyState
+          icon={<Headset className="size-4" />}
+          title="Todavía no hay usuarios de la oficina"
+          description="Aquí aparece cada persona que entre al panel con su propio usuario (Sistema › Usuarios)."
+        />
+      </Card>
+    );
+  }
+  return (
+    <Card flush className="overflow-hidden">
+      <div className="flex items-baseline justify-between gap-3 border-b border-line bg-surface-sunk px-4 py-2.5">
+        <p className="text-micro font-semibold uppercase tracking-[0.06em] text-ink-muted">
+          {filas.length === 1 ? '1 persona' : `${filas.length} personas`} · de la que más registró a la que menos
+        </p>
+        <p className="text-micro text-ink-muted">Toque una para ver su ficha</p>
+      </div>
+      <ul>
+        {filas.map((o) => {
+          const sinNada = o.creadas === 0 && !o.ultimaActividad;
+          const acciones = [
+            o.asignacionesManuales > 0 ? `asignó a mano ${numero(o.asignacionesManuales)}` : null,
+            o.relanzamientos > 0 ? `relanzó ${numero(o.relanzamientos)}` : null,
+            o.cancelacionesHechas > 0 ? `canceló ${numero(o.cancelacionesHechas)}` : null,
+          ].filter(Boolean);
+          return (
+            <li key={o.id} className="border-b border-line last:border-b-0">
+              <button
+                type="button"
+                onClick={() => onElegir(o.id)}
+                aria-pressed={o.id === elegida}
+                className={cn(
+                  'grid w-full grid-cols-[minmax(0,13rem)_3.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 px-4 py-3 text-left transition-colors duration-150',
+                  o.id === elegida ? 'bg-accent-soft/70 shadow-[inset_4px_0_0_var(--brand)]' : 'hover:bg-surface-sunk',
+                )}
+              >
+                <span className="min-w-0">
+                  <span className="flex items-center gap-2">
+                    <PuntoEnLinea activo={o.enLinea} />
+                    <span className={cn('truncate text-lg font-semibold', sinNada ? 'text-ink-muted' : 'text-ink')}>{o.nombre}</span>
+                  </span>
+                  <span className="block truncate pl-[18px] text-caption text-ink-muted">
+                    {o.rol}
+                    {o.activo ? '' : ' · cuenta desactivada'}
+                    {o.enLinea ? ' · en línea ahora' : ''}
+                  </span>
+                </span>
+                <span className={cn('text-right text-title font-bold tnum', sinNada ? 'text-ink-muted' : 'text-ink')}>{numero(o.creadas)}</span>
+                <span className="min-w-0 space-y-1.5">
+                  <BarraDeDestino destino={o} ancho={o.creadas / maximo} />
+                  <span className="block truncate text-caption text-ink-secondary">
+                    {o.creadas === 0 ? (
+                      'No registró carreras'
+                    ) : (
+                      <>
+                        {numero(o.terminadas)} terminadas ({pct(o.terminadas, o.creadas)}) · {numero(o.canceladas)} canceladas
+                        {o.sinTaxi > 0 ? <strong className="font-semibold text-danger"> · {numero(o.sinTaxi)} sin taxi</strong> : ' · 0 sin taxi'}
+                      </>
+                    )}
+                  </span>
+                </span>
+                <span className="col-span-3 truncate pl-[18px] text-caption text-ink-muted">
+                  {acciones.length > 0 ? `Además ${acciones.join(' · ')}` : 'No asignó a mano, ni relanzó, ni canceló'}
+                  {o.asignacionP50 !== null ? ` · consigue taxi en ${duracionCorta(o.asignacionP50)}` : ''}
+                  {o.ultimaActividad ? ` · última acción ${formatRelative(o.ultimaActividad)}` : ''}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </Card>
   );
 }
@@ -512,14 +383,14 @@ function Tabla({
 
 function Ficha({
   operadora: o,
-  fechas,
+  tablero: t,
   consulta,
-  onCerrar,
+  filtros,
 }: {
   operadora: FilaOperadora;
-  fechas: string[];
+  tablero: TableroOperadoras;
   consulta: string;
-  onCerrar: () => void;
+  filtros: Filtros;
 }) {
   const carreras = useQuery({
     queryKey: ['operadoras', o.id, 'carreras', consulta],
@@ -530,79 +401,124 @@ function Ficha({
   const horaPico = pico > 0 ? o.porHora.indexOf(pico) : null;
   const porDia = o.diasConCarreras > 0 ? Math.round((o.creadas / o.diasConCarreras) * 10) / 10 : null;
 
+  // De la primera a la última hora con carreras de la oficina, con un mínimo de 6 a 22.
+  const horasConCarreras = t.oficina.porHora.flatMap((n, h) => (n > 0 ? [h] : []));
+  const primera = Math.min(6, horasConCarreras[0] ?? 6);
+  const ultima = Math.max(22, horasConCarreras.at(-1) ?? 22);
+  const horas = Array.from({ length: ultima - primera + 1 }, (_, i) => primera + i);
+
+  const susCarreras = `/carreras?${new URLSearchParams({ periodo: 'rango', desde: filtros.desde, hasta: filtros.hasta, operadora: o.id }).toString()}`;
+
   return (
-    <Card className="space-y-4">
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand text-lg font-bold text-on-brand">
-            {o.nombre.charAt(0)}
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-lg font-semibold text-ink">{o.nombre}</p>
-            <p className="text-caption text-ink-muted">
-              {o.usuario} · {o.rol}
-              {o.activo ? '' : ' · cuenta inactiva'}
-            </p>
-          </div>
+    <Card className="space-y-4 xl:sticky xl:top-4">
+      <div className="flex items-center gap-3">
+        <span className="relative flex size-12 shrink-0 items-center justify-center rounded-full bg-ink text-lg font-bold text-on-ink">
+          {o.nombre.charAt(0)}
+          <PuntoEnLinea activo={o.enLinea} className="absolute -bottom-0.5 -right-0.5 size-3.5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-title font-semibold text-ink">{o.nombre}</p>
+          <p className="truncate text-caption text-ink-muted">
+            {o.usuario} · {o.rol}
+            {o.activo ? '' : ' · cuenta desactivada'}
+          </p>
+          <p className={cn('text-caption', o.enLinea ? 'font-semibold text-ink' : 'text-ink-muted')}>
+            {o.enLinea
+              ? 'En línea ahora: tiene el panel abierto'
+              : o.ultimaActividad
+                ? `No está en línea · última acción ${formatRelative(o.ultimaActividad)}`
+                : 'No está en línea · sin acciones en el periodo'}
+          </p>
         </div>
-        <Dato titulo="Por día trabajado" valor={porDia === null ? '—' : numero(porDia)} />
-        <Dato titulo="Su hora más llena" valor={horaPico === null ? '—' : hora(horaPico)} />
-        <Dato titulo="Conseguir taxi" valor={o.asignacionP50 === null ? '—' : duracionCorta(o.asignacionP50)} />
-        <Button size="sm" variant="secondary" icon={<X className="size-3.5" />} onClick={onCerrar} className="ml-auto">
-          Cerrar ficha
-        </Button>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-md bg-surface-sunk p-3 sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4">
+        <Dato titulo="Días con carreras" valor={`${o.diasConCarreras} de ${t.periodo.dias}`} />
+        <Dato titulo="Por día trabajado" valor={porDia === null ? '—' : numero(porDia)} />
+        <Dato titulo="Su hora más llena" valor={horaPico === null ? '—' : hora(horaPico)} />
+        <Dato titulo="Consigue taxi en" valor={o.asignacionP50 === null ? '—' : duracionCorta(o.asignacionP50)} />
+      </dl>
+
+      <ChartFrame
+        title="A qué horas trabaja"
+        subtitle={`En amarillo, las de ${o.nombre.split(' ')[0]}; en gris, las del resto de la oficina`}
+        table={
+          <DataTable
+            head={['Hora', o.nombre, 'Toda la oficina']}
+            rows={horas.map((h) => [hora(h), o.porHora[h] ?? 0, t.oficina.porHora[h] ?? 0])}
+          />
+        }
+      >
+        <StackedBars
+          height={150}
+          data={horas.map((h) => {
+            const todas = t.oficina.porHora[h] ?? 0;
+            const suyas = o.porHora[h] ?? 0;
+            return { label: String(h), values: [suyas, Math.max(0, todas - suyas)] };
+          })}
+          series={[o.nombre, 'Las demás']}
+          colors={['var(--brand)', 'var(--muted)']}
+        />
+      </ChartFrame>
+
+      {t.fechas.length > 1 ? (
         <ChartFrame
           title="Carreras registradas por día"
           subtitle="Un día sin barra es un día sin carreras suyas"
-          table={<DataTable head={['Día', 'Carreras']} rows={fechas.map((d, i) => [d, o.porDia[i] ?? 0])} />}
+          table={<DataTable head={['Día', 'Carreras']} rows={t.fechas.map((d, i) => [d, o.porDia[i] ?? 0])} />}
         >
           <StackedBars
-            data={fechas.map((d, i) => ({ label: diaCorto(d), values: [o.porDia[i] ?? 0] }))}
+            height={130}
+            data={t.fechas.map((d, i) => ({ label: diaCorto(d), values: [o.porDia[i] ?? 0] }))}
             series={['Carreras']}
-            colors={['var(--brand)']}
+            colors={['var(--ink)']}
           />
         </ChartFrame>
+      ) : null}
 
-        <section className="rounded-lg bg-surface p-4 shadow-sm">
+      <section>
+        <div className="flex items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-ink">Sus últimas carreras</h2>
-          <p className="mt-0.5 text-caption text-ink-muted">Las 30 más recientes del periodo. Toca una para abrirla.</p>
-          {carreras.isLoading ? (
-            <Skeleton className="mt-3 h-40" />
-          ) : !carreras.data?.length ? (
-            <p className="flex h-40 items-center justify-center text-caption text-ink-muted">
-              No registró carreras en este periodo.
-            </p>
-          ) : (
-            <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto pr-1">
-              {carreras.data.map((c) => (
-                <li key={c.id}>
-                  <Link
-                    to={`/carreras/${c.id}`}
-                    className="flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors duration-150 hover:bg-surface-sunk"
-                  >
-                    <Clock className="size-3.5 shrink-0 text-ink-muted" />
-                    <span className="w-24 shrink-0 text-caption tnum text-ink-muted">
-                      {diaCorto(diaLocal(new Date(c.creada)))} · {formatTime(new Date(c.creada))}
+          {o.creadas > 0 ? (
+            <Link
+              to={susCarreras}
+              className="flex items-center gap-1 rounded-md bg-brand px-3 py-1.5 text-base font-semibold text-on-brand transition-transform duration-150 hover:scale-[1.02]"
+            >
+              Ver sus carreras
+              <ArrowRight className="size-4" />
+            </Link>
+          ) : null}
+        </div>
+        {carreras.isLoading ? (
+          <Skeleton className="mt-2 h-32" />
+        ) : !carreras.data?.length ? (
+          <p className="flex h-24 items-center justify-center text-caption text-ink-muted">No registró carreras en este periodo.</p>
+        ) : (
+          <ul className="mt-2 max-h-64 space-y-0.5 overflow-y-auto pr-1">
+            {carreras.data.slice(0, 12).map((c) => (
+              <li key={c.id}>
+                <Link
+                  to={`/carreras/${c.id}`}
+                  className="flex items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors duration-150 hover:bg-surface-sunk"
+                >
+                  <span className="w-[5.5rem] shrink-0 text-caption tnum text-ink-muted">
+                    {diaCorto(diaLocal(new Date(c.creada)))} · {formatTime(new Date(c.creada))}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-base text-ink">{c.recogida}</span>
+                  {c.placa ? (
+                    <span className="rounded-sm border border-ink bg-[var(--plate)] px-1.5 font-mono text-micro font-bold text-ink">
+                      {c.placa}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-base text-ink">{c.recogida}</span>
-                    {c.placa ? (
-                      <span className="rounded-sm border border-ink bg-[var(--plate)] px-1.5 font-mono text-micro font-bold text-ink">
-                        {c.placa}
-                      </span>
-                    ) : null}
-                    <StatusPill tone={RIDE_STATUS_TONE[c.estado as RideStatus] ?? 'neutral'}>
-                      {RIDE_STATUS_LABEL[c.estado as RideStatus] ?? c.estado}
-                    </StatusPill>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+                  ) : null}
+                  <StatusPill tone={RIDE_STATUS_TONE[c.estado as RideStatus] ?? 'neutral'}>
+                    {RIDE_STATUS_LABEL[c.estado as RideStatus] ?? c.estado}
+                  </StatusPill>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </Card>
   );
 }
@@ -610,8 +526,8 @@ function Ficha({
 function Dato({ titulo, valor }: { titulo: string; valor: string }) {
   return (
     <div>
-      <p className="text-micro uppercase tracking-[0.06em] text-ink-muted">{titulo}</p>
-      <p className="text-lg font-semibold tnum text-ink">{valor}</p>
+      <dt className="text-micro uppercase tracking-[0.06em] text-ink-muted">{titulo}</dt>
+      <dd className="text-lg font-semibold tnum text-ink">{valor}</dd>
     </div>
   );
 }

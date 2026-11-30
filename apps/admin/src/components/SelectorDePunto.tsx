@@ -155,7 +155,7 @@ export function SelectorDePunto({
         .map((z) => ({
           type: 'Feature' as const,
           geometry: { type: 'Polygon' as const, coordinates: [anillo(z.polygon)] },
-          properties: { name: z.name, color: token(z.kind === 'rural' ? '--success-fill' : '--brand') },
+          properties: { name: z.name, color: token(z.kind === 'rural' ? '--brand-strong' : '--brand') },
         })),
     });
   }, [zonas]);
@@ -179,7 +179,7 @@ export function SelectorDePunto({
               {
                 type: 'Feature',
                 geometry: poligonoCircular(valor.lat, valor.lng, radioKm),
-                properties: { color: token(tipoVistaPrevia === 'rural' ? '--success-fill' : '--brand') },
+                properties: { color: token(tipoVistaPrevia === 'rural' ? '--brand-strong' : '--brand') },
               },
             ],
           }

@@ -1,11 +1,11 @@
-import type { AvisoDeDocumentos } from './components/AvisosDeDocumentos';
+import type { AvisoDeDocumentos, ExcepcionDeDocumentos } from './components/AvisosDeDocumentos';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { MotionConfig, motion } from 'motion/react';
 import { Wifi, WifiOff } from 'lucide-react';
 import type { Oleada, Point } from '@tax/shared';
 import { haversineKm } from '@tax/shared';
-import { cn, screenTransition } from '@tax/ui';
+import { BANDA_DE_ESTADO, cn, screenTransition } from '@tax/ui';
 import { TopStatus } from './components/Chrome';
 import { Acceso } from './screens/Acceso';
 import { Turno } from './screens/Turno';
@@ -60,6 +60,7 @@ interface DriverSessionResponse {
   totals: { rides: number };
   /** Documentos vencidos o por vencer; de una API sin actualizar no llega. */
   avisos?: AvisoDeDocumentos[];
+  excepciones?: ExcepcionDeDocumentos[];
   rules?: {
     minRideMinutes: number;
     /** Radio de «Llegué», en metros. */
@@ -85,6 +86,7 @@ export function App() {
   const [notice, setNotice] = useState<string>();
   /** Licencia, SOAT o técnico-mecánica vencidos o por vencer: se le avisa al entrar. */
   const [documentos, setDocumentos] = useState<AvisoDeDocumentos[]>([]);
+  const [excepciones, setExcepciones] = useState<ExcepcionDeDocumentos[]>([]);
   const [push, setPush] = useState<PushState>(() => pushSupport());
   /**
    * Quién tiene la sesión y en qué carro, según la API. Con un celular que
@@ -127,6 +129,7 @@ export function App() {
       if (me.rules?.positionSeconds) cadencia.current = me.rules.positionSeconds;
       setConductor({ code: me.driver.code, name: me.driver.name });
       setDocumentos(me.avisos ?? []);
+      setExcepciones(me.excepciones ?? []);
       setQueueOwner(me.driver.code);
       /*
        * Con turno abierto y el permiso ya dado, la suscripción se vuelve a
@@ -330,6 +333,13 @@ export function App() {
    * valor último sin que el socket se entere de nada.
    */
   const sesionViva = useRef(session);
+  /**
+   * La carrera que este conductor está aceptando. El servidor retira la oferta
+   * de todos en cuanto alguien la acepta, y ese aviso llega antes que la
+   * respuesta de su propia aceptación: sin esto, al que la tomó le decía
+   * «Otro conductor tomó la carrera».
+   */
+  const aceptando = useRef<string | null>(null);
   useEffect(() => {
     sesionViva.current = session;
   }, [session]);
@@ -359,6 +369,7 @@ export function App() {
         // Llega a todos los conductores; solo importa si es la que se está
         // mirando ahora mismo.
         const actual = sesionViva.current;
+        if (aceptando.current === rideId) return;
         if (actual.phase === 'offer' && actual.offer?.rideId === rideId) {
           dispatch({ type: 'offer_rejected' });
           setNotice('Otro conductor tomó la carrera.');
@@ -684,6 +695,13 @@ export function App() {
     <MotionConfig reducedMotion="user">
       <div className="relative mx-auto flex h-dvh max-w-md flex-col overflow-hidden bg-canvas">
         <TopStatus
+          franja={
+            session.phase === 'offer'
+              ? BANDA_DE_ESTADO.NOTIFIED
+              : session.phase === 'ride'
+                ? BANDA_DE_ESTADO[session.rideStatus]
+                : undefined
+          }
           online={enLinea}
           queued={session.queued}
           notice={notice}
@@ -740,6 +758,7 @@ export function App() {
             {session.phase === 'off_shift' || session.phase === 'available' || session.phase === 'paused' ? (
               <Turno
                 documentos={documentos}
+                excepciones={excepciones}
                 session={session}
                 conductor={conductor}
                 placaDelTurno={placaDelTurno}
@@ -780,7 +799,8 @@ export function App() {
             {session.phase === 'offer' && session.offer ? (
               <Oferta
                 offer={session.offer}
-                onAccept={() =>
+                onAccept={() => {
+                  aceptando.current = rideId ?? null;
                   void directo(
                     `/v1/driver/rides/${rideId}/accept`,
                     () => {
@@ -790,8 +810,13 @@ export function App() {
                     },
                     undefined,
                     'Sin señal: la carrera NO quedó aceptada. Inténtalo de nuevo antes de que venza.',
-                  )
-                }
+                  ).finally(() => {
+                    aceptando.current = null;
+                    // Si no quedó suya porque otro la tomó primero, la oferta ya no sirve.
+                    const actual = sesionViva.current;
+                    if (actual.phase === 'offer' && actual.offer?.rideId === rideId) void restore();
+                  });
+                }}
                 onReject={() =>
                   // Sin señal se rechaza igual en la pantalla: la oferta vence sola.
                   void directo(`/v1/driver/rides/${rideId}/reject`, () => dispatch({ type: 'offer_rejected' })).then(

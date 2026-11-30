@@ -40,6 +40,18 @@ export const drivers = pgTable(
     licenseExpiresOn: date('license_expires_on', { mode: 'string' }),
     /** Restricción de la licencia («Conducir con lentes»); nula si no tiene. */
     licenseRestriction: text('license_restriction'),
+    /**
+     * La ficha completa del conductor (29/11/2026). Todo opcional: se llena
+     * en la ficha o con la carga desde Excel. El número y la categoría de la
+     * licencia son datos del documento; lo que avisa y bloquea es la fecha.
+     */
+    licenseNumber: text('license_number'),
+    licenseCategory: text('license_category'),
+    address: text('address'),
+    birthDate: date('birth_date', { mode: 'string' }),
+    /** A quién llamar si le pasa algo en la calle. */
+    emergencyName: text('emergency_name'),
+    emergencyPhone: text('emergency_phone'),
     pinHash: text('pin_hash').notNull(),
     status: driverStatus('status').notNull().default('OFF_SHIFT'),
     active: boolean('active').notNull().default(true),
@@ -130,11 +142,16 @@ export const vehicles = pgTable(
      */
     soatExpiresOn: date('soat_expires_on', { mode: 'string' }),
     rtoExpiresOn: date('rto_expires_on', { mode: 'string' }),
+    /** Los números del SOAT y de la técnico-mecánica: opcionales (29/11/2026). */
+    soatNumber: text('soat_number'),
+    rtoNumber: text('rto_number'),
     /** Los campos adicionales que definió la oficina, por id del campo. */
     extra: jsonb('extra').$type<Record<string, string>>().notNull().default({}),
     /** El propietario: a quién se llama por el taxi. La cédula va cifrada (§8.2). */
     ownerName: text('owner_name'),
     ownerDocumentEncrypted: text('owner_document_encrypted'),
+    /** El celular del propietario: opcional (29/11/2026). */
+    ownerPhone: text('owner_phone'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -188,6 +205,18 @@ export const camposExtra = pgTable(
 export const reglasDeFlota = pgTable('fleet_rules', {
   id: integer('id').primaryKey().default(1),
   bloquearPorDocumentos: boolean('bloquear_por_documentos').notNull().default(false),
+  /**
+   * Con cuántos días de anticipación se recuerda un vencimiento
+   * (29/11/2026). Antes era un solo plazo fijo de 15 días.
+   */
+  diasDeAviso: integer('dias_de_aviso')
+    .array()
+    .notNull()
+    .default(sql`'{30,15,7,1}'::integer[]`),
+  /** Si el recordatorio se le muestra al conductor en su aplicación. */
+  avisarAlConductor: boolean('avisar_al_conductor').notNull().default(true),
+  /** Si el recordatorio sale en la sección Documentos del panel. */
+  avisarALaOficina: boolean('avisar_a_la_oficina').notNull().default(true),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -302,6 +331,11 @@ export const driverDevices = pgTable(
     installId: text('install_id'),
     refreshTokenHash: text('refresh_token_hash').notNull(),
     pushSubscription: text('push_subscription'),
+    /**
+     * El número de versión de la app Android con que entró la última vez
+     * (29/11/2026). Nulo en la PWA y en las apps anteriores, que no lo mandan.
+     */
+    appVersion: integer('app_version'),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
