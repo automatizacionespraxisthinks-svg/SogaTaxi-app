@@ -229,7 +229,6 @@ function minutos(km: number): string {
 export function NuevaCarrera() {
   const toast = useToast();
   const navigate = useNavigate();
-  const zonas = useLive((s) => s.zones);
   const drivers = useLive((s) => s.drivers);
   const { data: lugares = [] } = usePlaces();
   const puedeDespachar = usePuede()('carreras.despachar');
@@ -952,7 +951,6 @@ export function NuevaCarrera() {
                 punto={puntoEnElMapa}
                 provisional={!punto}
                 onMarcar={setPunto}
-                zonas={zonas}
                 drivers={drivers}
                 // Con una carrera en curso, el que se resalta es el taxi que ya va.
                 resaltado={mostrandoActiva ? (activas.find((a) => a.driverId)?.driverId ?? null) : (masCercano?.driver.id ?? null)}

@@ -9,6 +9,8 @@ import { colorDelTaxi, rotulo } from '../map/taxis';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 const VACIO: FeatureCollection = { type: 'FeatureCollection', features: [] };
+/** Sin zonas: la misma lista siempre, para no volver a dibujar en cada render. */
+const SIN_ZONAS: Zone[] = [];
 type Capa = 'zonas' | 'taxis' | 'punto' | 'linea';
 
 const anillo = (puntos: Point[]) => [...puntos.map((p) => [p.lng, p.lat]), [puntos[0]!.lng, puntos[0]!.lat]];
@@ -32,7 +34,7 @@ export function MapaDeCarrera({
   punto,
   provisional,
   onMarcar,
-  zonas,
+  zonas = SIN_ZONAS,
   drivers,
   resaltado,
   abarcarKm,
@@ -46,7 +48,11 @@ export function MapaDeCarrera({
   provisional?: boolean;
   /** Sin esto el mapa es solo para mirar (después de crear la carrera). */
   onMarcar?: (punto: Point) => void;
-  zonas: Zone[];
+  /**
+   * Las zonas que se dibujan. «Nueva carrera» no las manda (30/11/2026): ahí
+   * solo importan la dirección y el taxi más cercano.
+   */
+  zonas?: Zone[];
   drivers: Driver[];
   /** El conductor que aceptó. */
   resaltado?: string | null;

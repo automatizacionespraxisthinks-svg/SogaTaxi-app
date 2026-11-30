@@ -231,11 +231,11 @@ export type NuevaZona = z.infer<typeof nuevaZonaSchema>;
 
 const oleadaSchema = z.object({
   wave: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-  // Desde 200 m: en el centro, la primera ronda puede ser de un par de cuadras.
-  radiusKm: z.number().min(0.2, 'El rango mínimo es 0,2 km').max(40, 'El rango máximo es 40 km'),
+  // Desde 100 m (30/11/2026): en el centro, la primera ronda puede ser de una cuadra.
+  radiusKm: z.number().min(0.1, 'El rango mínimo es 0,1 km').max(40, 'El rango máximo es 40 km'),
   // Tope de seguridad por ronda; 200 (`TODOS_EN_EL_RANGO`) es «todos los del rango».
   candidates: z.number().int().min(1).max(500),
-  timeoutSeconds: z.number().int().min(15, 'La espera mínima es 15 s').max(300, 'La espera máxima es 300 s'),
+  timeoutSeconds: z.number().int().min(5, 'La espera mínima es 5 s').max(300, 'La espera máxima es 300 s'),
 });
 
 /**

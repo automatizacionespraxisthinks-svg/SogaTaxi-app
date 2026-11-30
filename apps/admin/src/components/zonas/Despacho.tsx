@@ -27,6 +27,12 @@ const TEXTO: Record<number, string> = {
   3: 'Última ronda, hasta',
 };
 
+/**
+ * El rango de una ronda baja hasta 0,1 km (30/11/2026): por debajo de 1 km se
+ * mueve de a 0,1 km y desde 1 km de a 0,5 km, para no caer en 0,6 o 1,1.
+ */
+const pasoDeKm = (valor: number, sube: boolean) => ((sube ? valor < 1 : valor <= 1) ? 0.1 : 0.5);
+
 /** Un valor con − y +: se cambia de a pasos, sin escribir. */
 function Paso({
   valor,
@@ -41,7 +47,8 @@ function Paso({
 }: {
   valor: number;
   unidad: string;
-  paso: number;
+  /** Cuánto cambia cada clic; puede depender del valor y de si sube o baja. */
+  paso: number | ((valor: number, sube: boolean) => number);
   minimo: number;
   maximo: number;
   cambiado: boolean;
@@ -49,7 +56,11 @@ function Paso({
   onCambiar: (valor: number) => void;
   etiqueta: string;
 }) {
-  const mover = (delta: number) => onCambiar(Math.min(maximo, Math.max(minimo, Math.round((valor + delta) * 10) / 10)));
+  const cuanto = (sube: boolean) => (typeof paso === 'number' ? paso : paso(valor, sube));
+  const mover = (sube: boolean) => {
+    const delta = sube ? cuanto(true) : -cuanto(false);
+    onCambiar(Math.min(maximo, Math.max(minimo, Math.round((valor + delta) * 10) / 10)));
+  };
   return (
     <span
       className={cn(
@@ -58,13 +69,13 @@ function Paso({
         deshabilitado && 'opacity-70',
       )}
     >
-      <button type="button" disabled={deshabilitado || valor <= minimo} onClick={() => mover(-paso)} aria-label={`Menos ${etiqueta}`} className="flex w-10 items-center justify-center text-ink-secondary hover:bg-surface-sunk disabled:opacity-30">
+      <button type="button" disabled={deshabilitado || valor <= minimo} onClick={() => mover(false)} aria-label={`Menos ${etiqueta}`} className="flex w-10 items-center justify-center text-ink-secondary hover:bg-surface-sunk disabled:opacity-30">
         <Minus className="size-4" />
       </button>
       <span className="tnum flex min-w-[5.5rem] items-center justify-center border-x border-line px-2 text-lg font-semibold text-ink" aria-label={etiqueta}>
         {String(valor).replace('.', ',')} {unidad}
       </span>
-      <button type="button" disabled={deshabilitado || valor >= maximo} onClick={() => mover(paso)} aria-label={`Más ${etiqueta}`} className="flex w-10 items-center justify-center text-ink-secondary hover:bg-surface-sunk disabled:opacity-30">
+      <button type="button" disabled={deshabilitado || valor >= maximo} onClick={() => mover(true)} aria-label={`Más ${etiqueta}`} className="flex w-10 items-center justify-center text-ink-secondary hover:bg-surface-sunk disabled:opacity-30">
         <Plus className="size-4" />
       </button>
     </span>
@@ -217,9 +228,9 @@ export function Despacho({ editable }: { editable: boolean }) {
                     ) : null}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <Paso valor={r.radiusKm} unidad="km" paso={0.5} minimo={0.5} maximo={15} cambiado={cambioRango} deshabilitado={!editable} onCambiar={(v) => ronda(r.wave, { radiusKm: v })} etiqueta={`rango de la ronda ${r.wave}`} />
+                    <Paso valor={r.radiusKm} unidad="km" paso={pasoDeKm} minimo={0.1} maximo={15} cambiado={cambioRango} deshabilitado={!editable} onCambiar={(v) => ronda(r.wave, { radiusKm: v })} etiqueta={`rango de la ronda ${r.wave}`} />
                     <span className="text-base text-ink-muted">y esperar</span>
-                    <Paso valor={r.timeoutSeconds} unidad="s" paso={5} minimo={15} maximo={120} cambiado={cambioEspera} deshabilitado={!editable} onCambiar={(v) => ronda(r.wave, { timeoutSeconds: v })} etiqueta={`espera de la ronda ${r.wave}`} />
+                    <Paso valor={r.timeoutSeconds} unidad="s" paso={5} minimo={5} maximo={120} cambiado={cambioEspera} deshabilitado={!editable} onCambiar={(v) => ronda(r.wave, { timeoutSeconds: v })} etiqueta={`espera de la ronda ${r.wave}`} />
                   </div>
                 </div>
               </div>
