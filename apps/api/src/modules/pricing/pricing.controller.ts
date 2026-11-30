@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import {
@@ -83,6 +83,13 @@ export class AdminPricingController {
     @Body(zodBody(cambiosZonaSchema)) body: CambiosZona,
   ) {
     return this.catalogo.cambiarZona(zoneId, body, actorDe(request));
+  }
+
+  /** Quita una zona; las carreras que ya tuvo siguen en los reportes. */
+  @Delete('zones/:zoneId')
+  @RequierePermiso('zonas.gestionar')
+  removeZone(@Req() request: FastifyRequest, @Param('zoneId', ParseUUIDPipe) zoneId: string) {
+    return this.catalogo.quitarZona(zoneId, actorDe(request));
   }
 
   @Post('places')

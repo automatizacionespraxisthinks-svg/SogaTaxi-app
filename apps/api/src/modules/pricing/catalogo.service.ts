@@ -115,6 +115,53 @@ export class CatalogoService {
   }
 
   /**
+   * Quita una zona (30/11/2026). No se borra: queda inactiva, para que las
+   * carreras que ya se hicieron en ella sigan saliendo en los reportes de
+   * sus fechas, con «(quitada el …)» en el nombre —así el nombre queda
+   * libre para una zona nueva—. Deja de dibujarse y de recibir carreras.
+   *
+   * Se puede quitar cualquiera, también la última: las zonas son solo para
+   * las estadísticas. Si era el punto de partida de las carreras sin ubicar,
+   * lo hereda la zona urbana más antigua que quede; si no queda ninguna, se
+   * despachan desde la plaza principal.
+   */
+  async quitarZona(zoneId: string, actor: ActorDelPanel) {
+    const zona = this.zonas.byId(zoneId);
+    if (!zona) throw new AppError('NOT_FOUND', 'Esa zona ya no existe');
+
+    const quedan = this.zonas.all().filter((z) => z.id !== zoneId);
+    const heredera = zona.esReferencia ? (quedan.find((z) => z.kind === 'urbano') ?? quedan[0]) : undefined;
+    const hoy = new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(zones)
+        .set({ active: false, esReferencia: false, name: `${zona.name} (quitada el ${hoy})`, updatedAt: new Date() })
+        .where(eq(zones.id, zoneId));
+      if (heredera) {
+        await tx.update(zones).set({ esReferencia: true, updatedAt: new Date() }).where(eq(zones.id, heredera.id));
+      }
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role,
+          action: 'Quitó una zona',
+          entity: 'zones',
+          entityId: zona.name,
+          before: { kind: zona.kind, center: zona.center, radiusKm: zona.radiusKm, esReferencia: zona.esReferencia },
+          after: { quedan: quedan.length, ...(heredera ? { puntoDePartida: heredera.name } : {}) },
+          ip: actor.ip,
+        },
+        tx as unknown as Database,
+      );
+    });
+
+    await this.zonas.reload();
+    return { quitada: zona.name, quedan: quedan.length, puntoDePartida: heredera?.name ?? null };
+  }
+
+  /**
    * Los ajustes del despacho de toda la ciudad: las rondas por cercanía y
    * qué hacer cuando no hay ningún taxi en el rango. Una sola fila; el cambio
    * queda en la bitácora con el antes y el después.

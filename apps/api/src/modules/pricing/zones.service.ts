@@ -13,6 +13,7 @@ import {
 import { DB, type Database } from '../../db/db.module';
 import { dispatchSettings, zones } from '../../db/schema';
 import type { GeoJsonPolygon } from '../../db/schema/geo';
+import { CAJA_DEL_MUNICIPIO, CENTRO_URBANO } from '../../db/limite-municipal';
 
 export interface LoadedZone {
   id: string;
@@ -133,7 +134,8 @@ export class ZonesService implements OnModuleInit {
    */
   boundingBox(): { south: number; west: number; north: number; east: number } | undefined {
     const puntos = this.cache.flatMap((zona) => zona.polygon.coordinates.flat());
-    if (puntos.length === 0) return undefined;
+    // Sin zonas (se pueden quitar todas, 30/11/2026), el municipio entero.
+    if (puntos.length === 0) return CAJA_DEL_MUNICIPIO;
 
     // GeoJSON va en [lng, lat].
     const lngs = puntos.map(([lng]) => lng);
@@ -163,7 +165,8 @@ export class ZonesService implements OnModuleInit {
   puntoDeReferencia(): Point | undefined {
     const zona =
       this.cache.find((z) => z.esReferencia) ?? this.cache.find((z) => z.kind === 'urbano') ?? this.cache[0];
-    if (!zona) return undefined;
+    // Sin zonas (se pueden quitar todas, 30/11/2026), la plaza principal.
+    if (!zona) return CENTRO_URBANO;
 
     // El centro del rectángulo que la envuelve: en un círculo es el centro
     // exacto, y el promedio de vértices contaba dos veces el de cierre.

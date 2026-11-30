@@ -232,6 +232,24 @@ const LIMITE: [number, number][] = [
 
 const ANILLO: Point[] = LIMITE.map(([lng, lat]) => ({ lat, lng }));
 
+/**
+ * Lo que se usa cuando la empresa no tiene ninguna zona (30/11/2026): las
+ * zonas son solo para las estadísticas y se pueden quitar todas.
+ *
+ *  - `CENTRO_URBANO`: la plaza principal. Desde aquí se despachan las
+ *    carreras que no se pudieron ubicar, como antes desde el centro de la
+ *    zona de punto de partida.
+ *  - `CAJA_DEL_MUNICIPIO`: el rectángulo que envuelve el límite municipal,
+ *    para sesgar la búsqueda de Google y como respaldo si no contesta.
+ */
+export const CENTRO_URBANO: Point = { lat: 5.7148, lng: -72.9279 };
+export const CAJA_DEL_MUNICIPIO = {
+  south: Math.min(...LIMITE.map(([, lat]) => lat)),
+  west: Math.min(...LIMITE.map(([lng]) => lng)),
+  north: Math.max(...LIMITE.map(([, lat]) => lat)),
+  east: Math.max(...LIMITE.map(([lng]) => lng)),
+};
+
 export function dentroDelMunicipio(point: Point): boolean {
   return pointInPolygon(point, ANILLO);
 }

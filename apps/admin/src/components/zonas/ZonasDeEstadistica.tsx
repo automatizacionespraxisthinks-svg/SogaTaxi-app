@@ -32,6 +32,9 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
   const [elegida, setElegida] = useState<string | null>(null);
   const [moviendo, setMoviendo] = useState<Zone | null>(null);
   const [marcando, setMarcando] = useState(false);
+  /** La zona que se va a quitar: pide un segundo clic para confirmar. */
+  const [porQuitar, setPorQuitar] = useState<string | null>(null);
+  const [quitando, setQuitando] = useState(false);
 
   const filtros = { ...rangoDePeriodo(periodo), sinPruebas: true };
   const tablero = useQuery({
@@ -65,6 +68,37 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
   );
   const seleccionada = filas.find((f) => f.zona.id === elegida)?.zona ?? null;
 
+  /**
+   * Quitar una zona (30/11/2026). El primer clic pregunta y el segundo la
+   * quita. No se borra el historial: sus carreras siguen en los reportes.
+   */
+  const quitar = async (zona: Zone) => {
+    if (porQuitar !== zona.id) {
+      setPorQuitar(zona.id);
+      return;
+    }
+    setQuitando(true);
+    try {
+      const r = await api.del<{ quedan: number; puntoDePartida: string | null }>(`/v1/admin/zones/${zona.id}`);
+      await actions.refreshZones();
+      setElegida(null);
+      push({
+        tone: 'positive',
+        title: `Se quitó ${zona.name}`,
+        description: r.puntoDePartida
+          ? `Sus carreras siguen en los reportes. El punto de partida pasó a ${r.puntoDePartida}.`
+          : r.quedan === 0
+            ? 'Ya no hay zonas. Las carreras sin ubicar se despachan desde la plaza principal.'
+            : 'Sus carreras siguen en los reportes.',
+      });
+    } catch (causa) {
+      push({ tone: 'critical', title: 'No se pudo quitar', description: causa instanceof ApiError ? causa.message : undefined });
+    } finally {
+      setQuitando(false);
+      setPorQuitar(null);
+    }
+  };
+
   const usarDePartida = async (zona: Zone) => {
     setMarcando(true);
     try {
@@ -81,7 +115,7 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
   if (zones.length === 0) {
     return (
       <div className="rounded-lg border border-line bg-surface">
-        <EmptyState title="Todavía no hay zonas" description="Las zonas son los barrios y las veredas: sirven para ver dónde hay más movimiento." action={editable ? <Button onClick={onNueva}>Nueva zona</Button> : undefined} />
+        <EmptyState title="No hay zonas" description="Las zonas son los barrios y las veredas: sirven para ver dónde hay más movimiento. Sin zonas el despacho funciona igual; las carreras sin ubicar salen desde la plaza principal." action={editable ? <Button onClick={onNueva}>Nueva zona</Button> : undefined} />
       </div>
     );
   }
@@ -165,7 +199,7 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
           {seleccionada && editable ? (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-sunk px-3 py-2.5">
               <p className="min-w-0 truncate text-base font-medium text-ink">{seleccionada.name}</p>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2 [&>button]:whitespace-nowrap">
                 <Button size="sm" onClick={() => setMoviendo(seleccionada)}>
                   Mover o cambiar tamaño
                 </Button>
@@ -174,6 +208,16 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
                     Usar de punto de partida
                   </Button>
                 )}
+                <Button
+                  size="sm"
+                  variant={porQuitar === seleccionada.id ? 'danger' : 'secondary'}
+                  loading={quitando}
+                  onClick={() => void quitar(seleccionada)}
+                  onBlur={() => setPorQuitar(null)}
+                  title="Deja de dibujarse y de recibir carreras. Las que ya tuvo siguen en los reportes."
+                >
+                  {porQuitar === seleccionada.id ? 'Confirmar: quitar' : 'Quitar zona'}
+                </Button>
               </div>
             </div>
           ) : (
