@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type Redis from 'ioredis';
 import {
   ZONA_HORARIA_LOCAL,
+  haversineKm,
   leerDireccion,
   leerVia,
   mismaVia,
@@ -374,6 +375,69 @@ export class GeocodingService implements OnModuleInit {
       'Punto fuera de las zonas y Google no dijo el municipio: se decide por el rectángulo de la cobertura',
     );
     return { dentro, como: 'caja', municipio: null };
+  }
+
+  /**
+   * La dirección de un punto, para «Nueva carrera» (30/11/2026): la operadora
+   * marca el punto en el mapa con el campo vacío y la dirección se llena con
+   * lo que dice Google, «Cra. 11 #14-20». Es aproximada —la puerta que Google
+   * calcula para ese punto— y por eso el panel la muestra como «Cerca de…» y
+   * deja corregirla. `null` si Google no tiene una calle para ese punto (una
+   * vereda) o no contesta: la operadora escribe la referencia.
+   */
+  async direccionDe(point: Point): Promise<{ direccion: string | null; municipio: string | null }> {
+    if (!this.env.GOOGLE_GEOCODING_API_KEY) return { direccion: null, municipio: null };
+
+    // Cuatro decimales son unos once metros: el mismo frente de casa.
+    const clave = redisKeys.geocode(`direccion:${point.lat.toFixed(4)},${point.lng.toFixed(4)}`);
+    try {
+      const guardado = await this.redis.get(clave);
+      if (guardado !== null) {
+        void this.anotar({ desdeCache: 1 });
+        return JSON.parse(guardado) as { direccion: string | null; municipio: string | null };
+      }
+    } catch {
+      // Sin caché se le pregunta a Google.
+    }
+
+    const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
+    url.searchParams.set('latlng', `${point.lat},${point.lng}`);
+    url.searchParams.set('language', 'es');
+    url.searchParams.set('key', this.env.GOOGLE_GEOCODING_API_KEY);
+    void this.anotar({ consultasAGoogle: 1, direcciones: 1 });
+
+    const control = new AbortController();
+    const temporizador = setTimeout(() => control.abort(), GeocodingService.TIEMPO_LIMITE_MS);
+    let cuerpo: GoogleRespuesta;
+    try {
+      const respuesta = await fetch(url, { signal: control.signal });
+      if (!respuesta.ok) {
+        this.sinServicio('sin_respuesta', `Google respondió HTTP ${respuesta.status}`);
+        return { direccion: null, municipio: null };
+      }
+      cuerpo = (await respuesta.json()) as GoogleRespuesta;
+    } catch (error) {
+      this.logger.warn({ error }, 'No se pudo consultar la dirección del punto');
+      this.sinServicio('sin_respuesta', String(error));
+      return { direccion: null, municipio: null };
+    } finally {
+      clearTimeout(temporizador);
+    }
+    if (cuerpo.status !== 'OK' && cuerpo.status !== 'ZERO_RESULTS') {
+      this.logger.error({ status: cuerpo.status, error: cuerpo.error_message }, 'Google rechazó la consulta de la dirección del punto');
+      this.sinServicio('rechazada', `${cuerpo.status}${cuerpo.error_message ? `: ${cuerpo.error_message}` : ''}`);
+      return { direccion: null, municipio: null };
+    }
+    this.respondio();
+
+    const resultados = cuerpo.results ?? [];
+    const hallado = { direccion: direccionDeResultados(resultados, point), municipio: municipioDeResultados(resultados) };
+    try {
+      await this.redis.set(clave, JSON.stringify(hallado), 'EX', GeocodingService.CACHE_SEGUNDOS);
+    } catch {
+      // No guardarlo solo cuesta una consulta más.
+    }
+    return hallado;
   }
 
   /** El municipio de un punto según Google, o `null` si no lo pudo decir. */
@@ -762,6 +826,28 @@ export function diferenciaConLaPedida(pedida: DireccionLeida, hallada: Direccion
   if (pedida.cruce && hallada.cruce) {
     if (pedida.cruce.numero !== hallada.cruce.numero) return 'otra vía que cruza';
     if ((pedida.cruce.letra ?? '') !== (hallada.cruce.letra ?? '')) return 'otra letra en la vía que cruza';
+  }
+  return null;
+}
+
+/**
+ * La dirección corta del mejor resultado de una geocodificación inversa:
+ * «Cra. 11 #14-20», sin «Sogamoso, Boyacá, Colombia». Primero una puerta
+ * (`street_address`, `premise`), después un cruce y por último la vía sola.
+ * Los códigos plus («PX8C+2V») y las zonas no son una dirección. Y tiene que
+ * quedar a menos de 150 m del punto: en una vereda Google contesta con la
+ * casa numerada más cercana, que puede estar a un kilómetro.
+ */
+export function direccionDeResultados(resultados: GoogleResultado[], punto?: Point): string | null {
+  for (const tipos of [['street_address', 'premise', 'subpremise'], ['intersection'], ['route']]) {
+    for (const r of resultados) {
+      if (!r.types?.some((t) => tipos.includes(t)) || r.types.includes('plus_code')) continue;
+      const donde = r.geometry?.location;
+      if (punto && donde && haversineKm(punto, donde) > 0.15) continue;
+      const corta = (r.formatted_address ?? '').split(',')[0]?.trim() ?? '';
+      // Tiene que nombrar una vía con número: «Cra. 11 #14-20», «Cl. 12».
+      if (corta.length >= 4 && leerVia(corta)) return corta;
+    }
   }
   return null;
 }

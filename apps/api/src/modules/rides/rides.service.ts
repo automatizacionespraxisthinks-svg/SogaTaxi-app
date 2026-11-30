@@ -888,6 +888,17 @@ export class RidesService {
   }
 
   /**
+   * La dirección del punto que la operadora marcó en el mapa (30/11/2026),
+   * para llenar el campo cuando está vacío. `fuera` si el punto cae en otro
+   * municipio: la carrera no se podría crear ahí.
+   */
+  async direccionParaLaOficina(point: Point): Promise<{ direccion: string | null; fuera: string | null }> {
+    const { direccion, municipio } = await this.geocoding.direccionDe(point);
+    const cobertura = await this.geocoding.cobertura(point);
+    return { direccion: cobertura.dentro ? direccion : null, fuera: cobertura.dentro ? null : (cobertura.municipio ?? municipio ?? 'otro municipio') };
+  }
+
+  /**
    * El cliente que llama, por su celular: el nombre con el que quedó y sus
    * últimas recogidas, para no volver a digitar lo que ya se sabe. Solo lo
    * que la oficina ya ve en «Carreras»; de un titular suprimido, nada.

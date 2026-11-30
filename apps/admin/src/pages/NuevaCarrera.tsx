@@ -173,6 +173,15 @@ function Pregunta({ children, lado }: { children: ReactNode; lado?: ReactNode })
   );
 }
 
+/**
+ * El ejemplo de un campo, debajo y en pequeño, solo mientras está vacío
+ * (30/11/2026). Antes iba dentro del campo, en letra grande, y las operadoras
+ * creían que ya estaba lleno.
+ */
+function Ejemplo({ children, visible }: { children: ReactNode; visible: boolean }) {
+  return visible ? <p className="mt-1 text-caption text-ink-muted">Ejemplo: {children}</p> : null;
+}
+
 /** Varias opciones a la vista, una elegida: se cambia con un clic o con las flechas. */
 function Opciones<T extends string>({
   nombre,
@@ -239,6 +248,20 @@ export function NuevaCarrera() {
   const [referencia, setReferencia] = useState('');
   /** El punto que alguien puso a propósito: en el mapa, pegado o de una recogida anterior. */
   const [punto, setPunto] = useState<Point | undefined>();
+  /**
+   * La dirección que se llenó sola al marcar el punto en el mapa
+   * (30/11/2026); `null` si la escribió la operadora. Mientras el campo siga
+   * igual a este texto, mover el punto la actualiza y quitarlo la borra.
+   */
+  const [direccionDelMapa, setDireccionDelMapa] = useState<string | null>(null);
+  /** El punto lo puso la operadora con un clic en el mapa. */
+  const [puntoDelMapa, setPuntoDelMapa] = useState(false);
+  /** El municipio del punto, si cae fuera de Sogamoso. */
+  const [puntoFuera, setPuntoFuera] = useState<string | null>(null);
+  /** Para descartar la respuesta de un punto que ya se movió. */
+  const consultaDelPunto = useRef(0);
+  /** La operadora corrigió la dirección que llenó el mapa: ya es suya. */
+  const [direccionCorregida, setDireccionCorregida] = useState(false);
   const [destino, setDestino] = useState('');
   const [pasajeros, setPasajeros] = useState('1');
   const [tipo, setTipo] = useState<VehicleType>('sedan');
@@ -277,6 +300,7 @@ export function NuevaCarrera() {
     setDireccion('');
     setReferencia('');
     setPunto(undefined);
+    olvidarElMapa();
     setDestino('');
     setPasajeros('1');
     setTipo('sedan');
@@ -434,7 +458,53 @@ export function NuevaCarrera() {
     return [...recientes, ...delCatalogo];
   }, [direccion, cliente, lugares]);
 
+  /** Lo que se sabe del punto marcado en el mapa deja de valer. */
+  function olvidarElMapa() {
+    consultaDelPunto.current += 1;
+    setDireccionDelMapa(null);
+    setDireccionCorregida(false);
+    setPuntoDelMapa(false);
+    setPuntoFuera(null);
+  }
+
+  /**
+   * Un clic en el mapa fija el punto. Si la operadora no ha escrito la
+   * dirección (o la que hay salió del mapa), se llena con la que dice el
+   * mapa para ese punto, «Cerca de Cra. 11 #14-20». Si ya escribió una, se
+   * respeta: es lo que dijo el cliente, y el punto solo afina a dónde va.
+   */
+  const marcarEnElMapa = (p: Point) => {
+    setPunto(p);
+    setPuntoDelMapa(true);
+    setPuntoFuera(null);
+    const delMapa = direccionDelMapa !== null && direccion === direccionDelMapa && !direccionCorregida;
+    if (direccion.trim() && !delMapa) return;
+    const consulta = (consultaDelPunto.current += 1);
+    const poner = (texto: string) => {
+      if (consulta !== consultaDelPunto.current) return;
+      setDireccion(texto);
+      setDireccionDelMapa(texto);
+    };
+    poner('Punto marcado en el mapa');
+    api
+      .post<{ direccion: string | null; fuera: string | null }>('/v1/admin/rides/direccion-de-punto', { point: p })
+      .then((r) => {
+        if (consulta !== consultaDelPunto.current) return;
+        if (r.fuera) setPuntoFuera(r.fuera);
+        if (r.direccion) poner(`Cerca de ${r.direccion}`);
+      })
+      .catch(() => undefined);
+  };
+
+  /** Quitar el punto: la dirección que salió del mapa se va con él; la escrita se queda. */
+  const quitarPunto = () => {
+    if (direccionDelMapa !== null && direccion === direccionDelMapa && !direccionCorregida) setDireccion('');
+    setPunto(undefined);
+    olvidarElMapa();
+  };
+
   const elegir = (s: Sugerencia) => {
+    olvidarElMapa();
     setDireccion(s.texto);
     if (s.clase === 'reciente') {
       if (s.recogida.referencia && !referencia.trim()) setReferencia(s.recogida.referencia);
@@ -450,12 +520,25 @@ export function NuevaCarrera() {
     // Pegar un enlace de Google Maps o unas coordenadas pone el punto, no texto.
     const pegado = leerCoordenadas(valor);
     if (pegado) {
+      olvidarElMapa();
       setPunto(pegado);
       return;
     }
     setDireccion(valor);
-    // Si cambia la dirección, el punto que venía con la anterior ya no vale.
-    setPunto(undefined);
+    /*
+     * Si cambia la dirección, el punto que venía con la anterior ya no vale
+     * (el de una recogida anterior o el de un enlace pegado). Salvo el que
+     * la operadora marcó con un clic en el mapa: lo puso a propósito y se
+     * conserva mientras corrige el texto. Borrar el campo entero lo quita.
+     */
+    if (!puntoDelMapa || valor.trim() === '') {
+      setPunto(undefined);
+      olvidarElMapa();
+    } else if (direccionDelMapa !== null) {
+      // Ya no es «la del mapa» tal cual: es su corrección.
+      setDireccionDelMapa(valor);
+      setDireccionCorregida(true);
+    }
     setListaAbierta(true);
     setMarcada(-1);
   };
@@ -631,9 +714,10 @@ export function NuevaCarrera() {
                   ) : undefined
                 }
               >
-                Celular
+                Celular y nombre del cliente
               </Pregunta>
               <div className="grid gap-2 sm:grid-cols-[13rem_minmax(0,1fr)]">
+                <div>
                 <Input
                   ref={campoTelefono}
                   autoFocus
@@ -643,9 +727,11 @@ export function NuevaCarrera() {
                   aria-label="Celular del cliente"
                   value={telefono}
                   onChange={(e) => setTelefono(e.target.value)}
-                  placeholder="300 123 4567"
                   className={cn(GRANDE, 'tnum')}
                 />
+                <Ejemplo visible={!telefono}>300 123 4567</Ejemplo>
+                </div>
+                <div>
                 <Input
                   value={nombre}
                   autoComplete="off"
@@ -656,9 +742,10 @@ export function NuevaCarrera() {
                     nombrePuesto.current = null;
                     setNombre(e.target.value);
                   }}
-                  placeholder="Nombre del cliente"
                   className={GRANDE}
                 />
+                <Ejemplo visible={!nombre}>Marta Gómez</Ejemplo>
+                </div>
               </div>
               {telefono.trim() && !telefonoCompleto ? (
                 <p className="mt-1.5 text-base text-ink-muted">Son 10 dígitos y empieza por 3.</p>
@@ -693,7 +780,7 @@ export function NuevaCarrera() {
                     lado={
                       <EstadoDeLaDireccion
                         marcado={Boolean(punto)}
-                        onQuitar={() => setPunto(undefined)}
+                        onQuitar={quitarPunto}
                         lugar={deducido?.origen === 'catalogo' ? lugar?.lugar.name : undefined}
                         google={deducido?.origen === 'google' ? deGoogle?.direccion : undefined}
                         buscando={buscandoEnGoogle}
@@ -742,7 +829,6 @@ export function NuevaCarrera() {
                           setMarcada(-1);
                         }
                       }}
-                      placeholder="Calle 11 # 10-45, o «la terminal»"
                       className={GRANDE}
                     />
                     {listaAbierta && sugerencias.length > 0 ? (
@@ -783,6 +869,22 @@ export function NuevaCarrera() {
                       </ul>
                     ) : null}
                   </div>
+                  <Ejemplo visible={!direccion}>Calle 11 # 10-45, o «la terminal»</Ejemplo>
+                  {/* De dónde salió la dirección cuando hay un punto marcado en el mapa. */}
+                  {punto && direccionDelMapa !== null && direccion === direccionDelMapa && !direccionCorregida ? (
+                    <p className="mt-1 text-caption font-medium text-[var(--t-warning-ink)]">
+                      Dirección según el mapa. Corríjala si el cliente le dio otra.
+                    </p>
+                  ) : punto && puntoDelMapa && direccion.trim() ? (
+                    <p className="mt-1 text-caption text-ink-muted">
+                      Se respeta lo que escribió. El punto del mapa es a donde va el taxi.
+                    </p>
+                  ) : null}
+                  {puntoFuera ? (
+                    <p role="alert" className="mt-1 text-caption font-medium text-[var(--t-critical-ink)]">
+                      Ese punto queda en {puntoFuera}, fuera de Sogamoso: no se puede crear la carrera ahí.
+                    </p>
+                  ) : null}
                 </div>
 
                 <div>
@@ -792,9 +894,9 @@ export function NuevaCarrera() {
                     autoComplete="off"
                     aria-label="Referencia"
                     onChange={(e) => setReferencia(e.target.value)}
-                    placeholder="Portón verde, frente a la panadería"
                     className={MEDIANO}
                   />
+                  <Ejemplo visible={!referencia}>portón verde, frente a la panadería</Ejemplo>
                 </div>
               </Paso>
 
@@ -871,7 +973,8 @@ export function NuevaCarrera() {
                         <Pregunta lado={<span className="font-normal text-ink-muted">si no se sabe, se toma al finalizar</span>}>
                           Destino
                         </Pregunta>
-                        <Input value={destino} onChange={(e) => setDestino(e.target.value)} placeholder="Hospital Regional" className={MEDIANO} />
+                        <Input value={destino} onChange={(e) => setDestino(e.target.value)} aria-label="Destino" className={MEDIANO} />
+                        <Ejemplo visible={!destino}>Hospital Regional</Ejemplo>
                       </div>
                       <div className="grid gap-3 sm:grid-cols-2">
                         <div>
@@ -907,9 +1010,10 @@ export function NuevaCarrera() {
                             inputMode="numeric"
                             autoComplete="off"
                             onChange={(e) => setMovilPedido(e.target.value)}
-                            placeholder="Móvil o placa"
+                            aria-label="Móvil o placa"
                             className={cn(MEDIANO, 'tnum')}
                           />
+                          <Ejemplo visible={!movilPedido}>045, o la placa UBP472</Ejemplo>
                         </div>
                         ) : null}
                       </div>
@@ -950,7 +1054,7 @@ export function NuevaCarrera() {
               <MapaDeCarrera
                 punto={puntoEnElMapa}
                 provisional={!punto}
-                onMarcar={setPunto}
+                onMarcar={marcarEnElMapa}
                 drivers={drivers}
                 // Con una carrera en curso, el que se resalta es el taxi que ya va.
                 resaltado={mostrandoActiva ? (activas.find((a) => a.driverId)?.driverId ?? null) : (masCercano?.driver.id ?? null)}

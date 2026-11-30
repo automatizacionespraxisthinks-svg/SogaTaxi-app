@@ -32,6 +32,7 @@ import { DispatchService } from '../dispatch/dispatch.service';
 import { FotosService } from './fotos.service';
 
 const ubicarSchema = z.object({ text: z.string().trim().min(3).max(200) });
+const direccionDePuntoSchema = z.object({ point: pointSchema });
 
 const clienteSchema = z.object({
   telefono: z
@@ -143,6 +144,18 @@ export class AdminRidesController {
   @RequierePermiso('carreras.crear')
   async ubicar(@Body(zodBody(ubicarSchema)) body: z.infer<typeof ubicarSchema>) {
     return { hallada: await this.rides.ubicarParaLaOficina(body.text) };
+  }
+
+  /**
+   * Qué dirección tiene el punto que la operadora marcó en el mapa, para
+   * llenar el campo vacío de «Nueva carrera» (30/11/2026). `direccion` nula
+   * si el mapa no tiene una calle ahí: no es un error.
+   */
+  @Post('direccion-de-punto')
+  @HttpCode(200)
+  @RequierePermiso('carreras.crear')
+  direccionDePunto(@Body(zodBody(direccionDePuntoSchema)) body: z.infer<typeof direccionDePuntoSchema>) {
+    return this.rides.direccionParaLaOficina(body.point);
   }
 
   /** El cliente que llama, por su celular: nombre y últimas recogidas. */

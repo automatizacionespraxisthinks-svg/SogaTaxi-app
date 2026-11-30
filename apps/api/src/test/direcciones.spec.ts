@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { leerDireccion, leerVia, mismaVia, normalizarDireccion, tieneNomenclatura } from '@tax/shared';
-import { diferenciaConLaPedida } from '../modules/pricing/geocoding.service';
+import { diferenciaConLaPedida, direccionDeResultados } from '../modules/pricing/geocoding.service';
 
 /** Lo que se le pregunta a Google por cada forma de escribir. */
 const nucleo = (texto: string) => leerDireccion(texto)?.nucleo;
@@ -182,5 +182,37 @@ describe('sur y este', () => {
     expect(mismaVia({ tipo: 'calle', numero: 12, cardinal: 'sur' }, { tipo: 'calle', numero: 12, cardinal: 'sur' })).toBe(true);
     // Google a veces no dice el «sur»: no se rechaza por eso.
     expect(mismaVia({ tipo: 'calle', numero: 12, cardinal: 'sur' }, { tipo: 'calle', numero: 12 })).toBe(true);
+  });
+});
+
+describe('la dirección de un punto marcado en el mapa', () => {
+  const r = (formatted_address: string, types: string[]) => ({ formatted_address, types });
+
+  it('prefiere la puerta, sin el municipio ni el país', () => {
+    expect(
+      direccionDeResultados([
+        r('PX8C+2V Sogamoso, Boyacá, Colombia', ['plus_code']),
+        r('Cra. 11, Sogamoso, Boyacá, Colombia', ['route']),
+        r('Cra. 11 #14-20, Sogamoso, Boyacá, Colombia', ['street_address']),
+      ]),
+    ).toBe('Cra. 11 #14-20');
+  });
+
+  it('si no hay puerta, el cruce o la vía', () => {
+    expect(direccionDeResultados([r('Cra. 10 & Cl. 12, Sogamoso, Boyacá, Colombia', ['intersection']), r('Cl. 12, Sogamoso', ['route'])])).toBe('Cra. 10 & Cl. 12');
+    expect(direccionDeResultados([r('Cl. 12, Sogamoso, Boyacá, Colombia', ['route'])])).toBe('Cl. 12');
+  });
+
+  it('una vereda o un código plus no son una dirección', () => {
+    expect(direccionDeResultados([r('PX8C+2V Sogamoso, Boyacá, Colombia', ['plus_code']), r('Sogamoso, Boyacá, Colombia', ['locality', 'political'])])).toBeNull();
+    expect(direccionDeResultados([r('Unnamed Road, Sogamoso, Boyacá, Colombia', ['route'])])).toBeNull();
+    expect(direccionDeResultados([])).toBeNull();
+  });
+
+  it('descarta la casa numerada que queda lejos del punto', () => {
+    const lejos = { formatted_address: 'Cl. 68A #10-121, Sogamoso', types: ['street_address'], geometry: { location: { lat: 5.7641, lng: -72.89 } } };
+    const cerca = { formatted_address: 'Cra. 11 #14-14, Sogamoso', types: ['street_address'], geometry: { location: { lat: 5.71735, lng: -72.9269 } } };
+    expect(direccionDeResultados([lejos], { lat: 5.755, lng: -72.89 })).toBeNull();
+    expect(direccionDeResultados([cerca], { lat: 5.71728, lng: -72.92685 })).toBe('Cra. 11 #14-14');
   });
 });
