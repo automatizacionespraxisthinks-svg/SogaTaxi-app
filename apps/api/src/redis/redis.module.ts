@@ -61,7 +61,9 @@ export const redisKeys = {
    * respuestas guardadas con el filtro viejo pueden ser puntos equivocados,
    * y con la clave nueva se vuelven a preguntar en vez de reutilizarse.
    */
-  geocode: (consulta: string) => `geo:q2:${consulta}`,
+  // q3 (30/11/2026): la lectura nueva de direcciones; lo guardado con q2
+  // puede traer puntos de otra cuadra (ver `diferenciaConLaPedida`).
+  geocode: (consulta: string) => `geo:q3:${consulta}`,
   /** El uso de Google de un día en Paipa (YYYY-MM-DD): un hash de contadores. */
   geocodeUso: (dia: string) => `geo:uso:${dia}`,
 } as const;

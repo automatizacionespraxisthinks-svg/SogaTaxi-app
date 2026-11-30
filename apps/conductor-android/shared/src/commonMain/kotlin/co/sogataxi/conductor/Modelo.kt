@@ -13,6 +13,16 @@ enum class Fase { ACCESO, FUERA_DE_TURNO, DISPONIBLE, PAUSA, CARRERA, RESUMEN }
 /** Los estados vivos de una carrera que ya es del conductor. */
 enum class EstadoCarrera { ASSIGNED, DRIVER_ARRIVED, IN_PROGRESS }
 
+/**
+ * El último cambio que hizo el cliente desde que el conductor aceptó
+ * (30/11/2026): `tipo` es "direccion" (otro sitio) o "indicacion" (una
+ * indicación nueva del mismo sitio). `antes` es la dirección de antes y
+ * `nuevo` la indicación que se agregó.
+ */
+data class CambioDireccion(val id: String, val tipo: String, val antes: String?, val nuevo: String) {
+    val esDireccion: Boolean get() = tipo == "direccion"
+}
+
 /** Una carrera aceptada, tal como la devuelve `GET /v1/driver/rides/me` (`activeRide`). */
 data class Carrera(
     val rideId: String,
@@ -39,6 +49,8 @@ data class Carrera(
     val abordoDesde: Long? = null,
     /** Si el cliente mandó foto del lugar (y su versión, para no recargarla). */
     val fotoEn: String? = null,
+    /** El último cambio de la dirección; no se guarda en el teléfono, lo dice la API. */
+    val cambio: CambioDireccion? = null,
 ) {
     val tienePunto: Boolean get() = lat != null && lng != null
 
@@ -82,6 +94,10 @@ data class Carrera(
                 telefono = j.texto("customerPhone"),
                 abordoDesde = instanteMs(j.texto("startedAt")) ?: j.largo("startedAtMs"),
                 fotoEn = j.texto("pickupPhotoAt"),
+                cambio = j.objeto("cambioDeDireccion")?.let { c ->
+                    val id = c.texto("id") ?: return@let null
+                    CambioDireccion(id, c.texto("tipo").orEmpty(), c.texto("antes"), c.texto("nuevo").orEmpty())
+                },
             )
         }
     }

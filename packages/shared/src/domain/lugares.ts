@@ -24,17 +24,9 @@ export function normalizarParaBuscar(texto: string): string {
     .trim();
 }
 
-/**
- * Si el texto trae una dirección en nomenclatura: «Calle 25 #18-40»,
- * «Cra 10 No. 5-20», «Diagonal 3». Con nomenclatura manda el geocodificador,
- * que llega a la puerta; sin ella, el catálogo de lugares.
- */
-export function tieneNomenclatura(texto: string): boolean {
-  const normal = normalizarParaBuscar(texto);
-  const via = /\b(calle|cll?|carrera|carera|cra|kra|kr|cr|diagonal|dg|transversal|tv|tr|avenida|av)\s*\d+/;
-  const placa = /\d+\s*(#|no\.?|n°|nº)\s*\d+/i;
-  return via.test(normal) || placa.test(texto);
-}
+// `tieneNomenclatura` vive en ./direcciones (30/11/2026), con la lectura de
+// las abreviaturas; se reexporta aquí para quien la importaba de lugares.
+export { tieneNomenclatura } from './direcciones';
 
 export interface LugarBuscable {
   id: string;

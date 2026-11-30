@@ -120,6 +120,8 @@ class Requisito(
 object Avisos {
     const val INTERRUMPIDO = 3
     const val SIN_GPS = 4
+    /** El cliente cambió la dirección o agregó una indicación (30/11/2026). */
+    const val CAMBIO_DE_DIRECCION = 5
 
     fun turnoInterrumpido() = plataforma.avisar(
         INTERRUMPIDO,

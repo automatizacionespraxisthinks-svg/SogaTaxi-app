@@ -1,6 +1,15 @@
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type Redis from 'ioredis';
-import { ZONA_HORARIA_LOCAL, type Point } from '@tax/shared';
+import {
+  ZONA_HORARIA_LOCAL,
+  leerDireccion,
+  leerVia,
+  mismaVia,
+  normalizarDireccion,
+  type DireccionLeida,
+  type Point,
+  type ViaLeida,
+} from '@tax/shared';
 import { REDIS, redisKeys } from '../../redis/redis.module';
 import { loadEnv } from '../../config/env';
 import { ZonesService } from './zones.service';
@@ -434,7 +443,14 @@ export class GeocodingService implements OnModuleInit {
   /* ----------------------------------------------------------- interno */
 
   private async resolverSinContar(direccion: string): Promise<Respuesta> {
-    const consulta = direccion.trim().toLowerCase().replace(/\s+/g, ' ');
+    /*
+     * A Google solo va la dirección, en palabras completas (30/11/2026):
+     * «Kra 11 N° 14-20, barrio Centro, apto 302» → «carrera 11 # 14-20».
+     * Con «kra» no la encontraba, y con el barrio detrás contestaba
+     * «coincidencia parcial». Si no trae nomenclatura completa (un sitio
+     * con nombre, una vereda), va el texto con las abreviaturas resueltas.
+     */
+    const consulta = leerDireccion(direccion)?.nucleo ?? normalizarDireccion(direccion);
     if (consulta.length < 4) return { resuelta: null, motivo: 'corta' };
     if (!this.env.GOOGLE_GEOCODING_API_KEY) return { resuelta: null, motivo: 'sin_clave' };
 
@@ -626,11 +642,19 @@ export class GeocodingService implements OnModuleInit {
       return null;
     }
 
-    const pedida = viaDe(consulta);
+    const pedida = leerDireccion(consulta);
+    const viaPedida = pedida?.via ?? leerVia(consulta);
     const ruta = candidato.address_components?.find((c) => c.types?.includes('route'));
-    const hallada = ruta ? (viaDe(ruta.long_name ?? '') ?? viaDe(ruta.short_name ?? '')) : null;
-    if (pedida && hallada && !mismaVia(pedida, hallada)) {
+    const hallada = ruta ? (leerVia(ruta.long_name ?? '') ?? leerVia(ruta.short_name ?? '')) : null;
+    // En una esquina, la vía que diga Google tiene que ser una de las dos.
+    const pedidas = pedida?.esquina ? [pedida.via, pedida.esquina] : viaPedida ? [viaPedida] : [];
+    if (hallada && pedidas.length && !pedidas.some((v) => mismaVia(v, hallada))) {
       this.logger.warn({ consulta, ruta: ruta?.long_name }, 'El geocodificador devolvió otra vía');
+      return null;
+    }
+    const otraPuerta = pedida ? diferenciaConLaPedida(pedida, leerDireccion(candidato.formatted_address ?? '')) : null;
+    if (otraPuerta) {
+      this.logger.warn({ consulta, hallada: candidato.formatted_address, otraPuerta }, 'El geocodificador devolvió otra dirección');
       return null;
     }
 
@@ -698,37 +722,48 @@ const TIPOS_PRECISOS = new Set([
   'point_of_interest',
 ]);
 
-interface Via {
-  tipo: 'calle' | 'carrera' | 'diagonal' | 'transversal' | 'avenida';
-  numero: string;
-  letra?: string;
-}
-
-const TIPOS_DE_VIA: Record<string, Via['tipo']> = {
-  calle: 'calle', cll: 'calle', cl: 'calle', clle: 'calle',
-  carrera: 'carrera', carera: 'carrera', cra: 'carrera', kra: 'carrera', kr: 'carrera', cr: 'carrera', crr: 'carrera',
-  diagonal: 'diagonal', dg: 'diagonal', diag: 'diagonal',
-  transversal: 'transversal', tv: 'transversal', tr: 'transversal', trans: 'transversal',
-  avenida: 'avenida', av: 'avenida', avda: 'avenida',
-};
-
-/** «Cra. 12A # 31B-14» → carrera 12 A. La primera vía que nombra el texto. */
-export function viaDe(texto: string): Via | null {
-  const normal = texto
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase();
-  const hallada = /\b(calle|clle|cll|cl|carrera|carera|crr|cra|kra|kr|cr|diagonal|diag|dg|transversal|trans|tv|tr|avenida|avda|av)\b\.?\s*(\d+)\s*([a-z])?\b/.exec(
-    normal,
-  );
+/**
+ * Por qué lo que devolvió Google no es lo que pidió el cliente, o null si sí
+ * lo es (30/11/2026). En producción Google contestó la Cra. 11A #18-14 a la
+ * «carrera 11a # 14-20» y la Cra. 11 #8-14 a la «carrera 11 # 14a-20», sin
+ * marcarlas como parciales: la vía coincidía y el taxi iba a otra cuadra.
+ * Ahora tienen que coincidir también la vía que cruza (con su letra) y, en
+ * una esquina, las dos vías. El número de la puerta no se exige: dentro de
+ * la misma cuadra Google a veces se queda con la casa de al lado.
+ */
+export function diferenciaConLaPedida(pedida: DireccionLeida, hallada: DireccionLeida | null): string | null {
   if (!hallada) return null;
-  return { tipo: TIPOS_DE_VIA[hallada[1]!]!, numero: hallada[2]!, ...(hallada[3] ? { letra: hallada[3] } : {}) };
-}
+  const mismoCruce = (cruce: { numero: number; letra?: string }, via: ViaLeida) =>
+    cruce.numero === via.numero && (cruce.letra ?? '') === (via.letra ?? '');
 
-/** Misma vía: mismo tipo y número, y la misma letra si el cliente la dio. */
-function mismaVia(pedida: Via, hallada: Via): boolean {
-  if (pedida.tipo !== hallada.tipo || Number(pedida.numero) !== Number(hallada.numero)) return false;
-  return !pedida.letra || pedida.letra === hallada.letra;
+  if (pedida.esquina) {
+    const dos = [pedida.via, pedida.esquina];
+    if (hallada.esquina) {
+      const halladas = [hallada.via, hallada.esquina];
+      return dos.every((v) => halladas.some((h) => mismaVia(v, h))) ? null : 'otra esquina';
+    }
+    // Google contestó con una puerta: tiene que estar sobre una de las dos
+    // vías, y su cruce tiene que ser la otra.
+    const sobre = dos.findIndex((v) => mismaVia(v, hallada.via));
+    if (sobre < 0) return 'otra esquina';
+    if (hallada.cruce && !mismoCruce(hallada.cruce, dos[1 - sobre]!)) return 'otra esquina';
+    return null;
+  }
+
+  if (hallada.esquina) {
+    // Pidió una puerta y Google dio la esquina: vale si es la de esa cuadra.
+    const halladas = [hallada.via, hallada.esquina];
+    if (!halladas.some((h) => mismaVia(pedida.via, h))) return 'otra vía';
+    const otra = halladas.find((h) => !mismaVia(pedida.via, h));
+    return pedida.cruce && otra && !mismoCruce(pedida.cruce, otra) ? 'otra vía que cruza' : null;
+  }
+
+  if (!mismaVia(pedida.via, hallada.via)) return 'otra vía';
+  if (pedida.cruce && hallada.cruce) {
+    if (pedida.cruce.numero !== hallada.cruce.numero) return 'otra vía que cruza';
+    if ((pedida.cruce.letra ?? '') !== (hallada.cruce.letra ?? '')) return 'otra letra en la vía que cruza';
+  }
+  return null;
 }
 
 /** El municipio donde se presta el servicio. */

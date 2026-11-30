@@ -184,6 +184,8 @@ object Sesion {
             }
         }
 
+        anunciarCambio(estado.value.carrera)
+
         // Una oferta viva que el conductor no vio porque estaba sin cobertura.
         if (activa == null && pendiente != null && Ofertas.flujo.value == null) {
             val carrera = pendiente.objeto("ride")
@@ -206,6 +208,42 @@ object Sesion {
                 )
             }
         }
+    }
+
+    /* --------------------------------------------- cambio de dirección */
+
+    private const val CLAVE_CAMBIOS_LEIDOS = "cambiosLeidos"
+    private var cambioAnunciado: String? = null
+
+    private fun cambiosLeidos(): List<String> =
+        plataforma.leer(CLAVE_CAMBIOS_LEIDOS)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+
+    /** El cambio que todavía no cerró con «Entendido»; nulo si no hay. */
+    fun cambioPendiente(carrera: Carrera?): CambioDireccion? =
+        carrera?.cambio?.takeIf { it.id !in cambiosLeidos() }
+
+    /**
+     * Un cambio nuevo de la dirección suena y vibra una sola vez, con el aviso
+     * del sistema (canal de avisos, prioridad alta): así lo nota aunque vaya
+     * manejando con la pantalla apagada. El letrero de la pantalla sigue hasta
+     * que toque «Entendido».
+     */
+    private fun anunciarCambio(carrera: Carrera?) {
+        val cambio = cambioPendiente(carrera) ?: return
+        if (cambio.id == cambioAnunciado) return
+        cambioAnunciado = cambio.id
+        if (cambio.esDireccion) {
+            plataforma.avisar(Avisos.CAMBIO_DE_DIRECCION, "El cliente cambió la dirección", carrera!!.recogida)
+        } else {
+            plataforma.avisar(Avisos.CAMBIO_DE_DIRECCION, "Nueva indicación del cliente", cambio.nuevo)
+        }
+    }
+
+    /** El conductor tocó «Entendido»: no vuelve a salir, ni al reabrir la app. */
+    fun cambioLeido(id: String) {
+        plataforma.guardar(CLAVE_CAMBIOS_LEIDOS, (cambiosLeidos() + id).takeLast(30).joinToString(","))
+        plataforma.quitarAviso(Avisos.CAMBIO_DE_DIRECCION)
+        cambiar { it.copy() }
     }
 
     /* ------------------------------------------------------------ acciones */

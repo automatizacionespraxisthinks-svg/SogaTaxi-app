@@ -44,7 +44,7 @@ class App : Application() {
         // canal) para que no se quede sin saber que dejó de recibir carreras.
         gestor.createNotificationChannel(
             NotificationChannel(CANAL_AVISOS, "Avisos del turno", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Avisa si el turno dejó de enviar la ubicación y de recibir ofertas."
+                description = "Avisa si el turno dejó de enviar la ubicación y de recibir ofertas, y si el cliente cambió la dirección."
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             },
         )

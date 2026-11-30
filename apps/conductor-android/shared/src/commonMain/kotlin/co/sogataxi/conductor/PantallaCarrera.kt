@@ -73,6 +73,47 @@ private val MOTIVOS = listOf(
     "otro" to "Otro motivo",
 )
 
+/**
+ * El letrero del cambio de dirección: dorado («para revisar»; el rojo es
+ * solo para alertas), con la dirección nueva en grande y la de antes tachada,
+ * o con la indicación nueva. Se queda hasta que el conductor toque «Entendido».
+ */
+@Composable
+private fun LetreroDeCambio(cambio: CambioDireccion, carrera: Carrera, alEntender: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Marca.doradoClaro, RoundedCornerShape(14.dp))
+            .border(2.dp, Marca.dorado, RoundedCornerShape(14.dp)),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                if (cambio.esDireccion) "El cliente cambió la dirección" else "Nueva indicación del cliente",
+                color = Marca.tinta, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+            )
+            if (cambio.esDireccion) {
+                Text(carrera.recogida, color = Marca.tinta, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
+                carrera.referencia?.let { Text(it, color = Marca.tinta.copy(alpha = 0.8f), fontSize = 18.sp) }
+                cambio.antes?.let {
+                    Text(
+                        "Antes: $it", color = Marca.apagado, fontSize = 15.sp,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                    )
+                }
+            } else {
+                Text(cambio.nuevo, color = Marca.tinta, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
+            }
+        }
+        Button(
+            onClick = alEntender,
+            modifier = Modifier.fillMaxWidth().height(60.dp),
+            shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Marca.dorado, contentColor = Color.White),
+        ) {
+            Text("Entendido", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
 @Composable
 fun PantallaCarrera(sesion: EstadoSesion) {
     val carrera = sesion.carrera ?: return
@@ -94,6 +135,17 @@ fun PantallaCarrera(sesion: EstadoSesion) {
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // El cliente cambió la dirección o agregó una indicación (30/11/2026).
+            // Con el pasajero a bordo ya no importa.
+            var leido by remember { mutableStateOf<String?>(null) }
+            val cambio = Sesion.cambioPendiente(carrera)?.takeIf { it.id != leido }
+            if (cambio != null && estado != EstadoCarrera.IN_PROGRESS) {
+                LetreroDeCambio(cambio, carrera) {
+                    leido = cambio.id
+                    Sesion.cambioLeido(cambio.id)
+                }
+            }
+
             // Recoger: la dirección en grande, como la dijo el cliente.
             Column {
                 Text(

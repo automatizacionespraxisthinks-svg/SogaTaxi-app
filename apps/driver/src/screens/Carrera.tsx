@@ -10,6 +10,7 @@ import { ActionBar, AddressBlock, Screen } from '../components/Chrome';
 import { MedioDePago } from '../components/MedioDePago';
 import { AvisoDeUbicacion, IrConMapas } from '../components/IrConMapas';
 import { CancelarCarrera } from '../components/CancelarCarrera';
+import { AvisoDeCambio } from '../components/AvisoDeCambio';
 import { api } from '../api/client';
 import type { OfferedRide } from '../state/session';
 
@@ -73,6 +74,12 @@ export function Carrera({
   return (
     <>
       <Screen className="gap-4">
+        {/* El cliente cambió la dirección o agregó una indicación (30/11/2026).
+            Con el pasajero a bordo ya no importa. */}
+        {status !== 'IN_PROGRESS' ? (
+          <AvisoDeCambio cambio={offer.cambioDeDireccion} direccion={offer.pickupText} referencia={offer.pickupReference} />
+        ) : null}
+
         <Progress stepIndex={stepIndex} status={status} />
 
         <div className="flex items-center justify-between gap-3">

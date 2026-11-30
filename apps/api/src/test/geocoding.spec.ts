@@ -56,8 +56,21 @@ function hacerRedis(almacen = new Map<string, string>(), hashes = new Map<string
   } as unknown as Redis;
 }
 
+/**
+ * Lo que contesta Google. Un resultado sin `formatted_address` la toma de la
+ * consulta, como hace Google cuando halla la puerta pedida: así cada prueba
+ * no tiene que repetir la dirección, y la comprobación de la vía que cruza
+ * (`diferenciaConLaPedida`) ve lo que vería en la realidad.
+ */
 function respuestaDeGoogle(cuerpo: unknown, ok = true) {
-  return vi.fn(async () => ({ ok, status: ok ? 200 : 500, json: async () => cuerpo })) as never;
+  return vi.fn(async (url: URL | string) => {
+    const pedida = new URL(String(url)).searchParams.get('address') ?? '';
+    const c = cuerpo as { results?: { formatted_address?: string }[] };
+    const conDireccion = c?.results
+      ? { ...c, results: c.results.map((r) => ({ ...r, formatted_address: r.formatted_address ?? pedida })) }
+      : cuerpo;
+    return { ok, status: ok ? 200 : 500, json: async () => conDireccion };
+  }) as never;
 }
 
 interface Extra {
@@ -65,10 +78,12 @@ interface Extra {
   partial_match?: boolean;
   /** La vía que Google dice haber encontrado («Carrera 19»). */
   ruta?: string;
+  /** La dirección que Google dice haber encontrado; sin ella, la pedida. */
+  direccion?: string;
 }
 
 const RESULTADO = (lat: number, lng: number, tipo = 'ROOFTOP', extra: Extra = {}) => ({
-  formatted_address: 'Cra. 12 A # 31B-14, Sogamoso, Boyacá, Colombia',
+  ...(extra.direccion ? { formatted_address: extra.direccion } : {}),
   types: extra.types ?? ['street_address'],
   ...(extra.partial_match ? { partial_match: true } : {}),
   ...(extra.ruta ? { address_components: [{ long_name: extra.ruta, short_name: extra.ruta, types: ['route'] }] } : {}),
@@ -171,6 +186,25 @@ describe('GeocodingService', () => {
     const servicio = new GeocodingService(hacerRedis(), hacerZonas());
 
     expect(await servicio.resolve('Kra 12 a # 31B-14')).not.toBeNull();
+  });
+
+  it('rechaza otra cuadra de la misma vía: el taxi iría cuatro cuadras más allá (caso real)', async () => {
+    globalThis.fetch = respuestaDeGoogle(
+      UN_RESULTADO(EN_EL_CENTRO.lat, EN_EL_CENTRO.lng, 'ROOFTOP', { ruta: 'Carrera 11a', direccion: 'Cra. 11a # 18-14, Sogamoso, Boyacá, Colombia' }),
+    );
+    const servicio = new GeocodingService(hacerRedis(), hacerZonas());
+
+    expect(await servicio.resolve('carrera 11a # 14-20')).toBeNull();
+  });
+
+  it('a Google le llega la dirección en palabras completas y sin el barrio', async () => {
+    const google = respuestaDeGoogle(UN_RESULTADO(EN_EL_CENTRO.lat, EN_EL_CENTRO.lng, 'ROOFTOP', { ruta: 'Carrera 11' }));
+    globalThis.fetch = google;
+    const servicio = new GeocodingService(hacerRedis(), hacerZonas());
+
+    expect(await servicio.resolve('Kra 11 N° 14-20, barrio Centro, apto 302')).not.toBeNull();
+    const url = new URL(String((google as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![0]));
+    expect(url.searchParams.get('address')).toBe('carrera 11 # 14-20, Sogamoso, Boyacá, Colombia');
   });
 
   it('acepta un sitio con nombre aunque no tenga nomenclatura', async () => {

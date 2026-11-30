@@ -68,8 +68,10 @@ const listQuerySchema = z.object({
 });
 
 const addressSchema = z.object({
-  text: z.string().min(3),
-  reference: z.string().optional(),
+  // Sin texto vale si llega la indicación o la ubicación: el agente a veces
+  // solo tiene la indicación del mismo sitio (30/11/2026).
+  text: z.string().trim().min(3).optional(),
+  reference: z.string().max(300).optional(),
   point: pointSchema.optional(),
   link: z.string().max(2000).optional(),
 });

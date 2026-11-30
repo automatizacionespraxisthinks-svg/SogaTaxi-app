@@ -9,6 +9,9 @@ import {
   enlaceDeMapaValido,
   formatRideCode,
   haversineKm,
+  leerDireccion,
+  leerVia,
+  mismaVia,
   nombreClaro,
   normalizarParaBuscar,
   puntoDeEnlace,
@@ -1036,7 +1039,7 @@ export class RidesService {
     if (active) {
       // Quién de la oficina la registró no es asunto del conductor.
       const { createdByName: _oficina, ...carrera } = RidesService.flatten(active) as ReturnType<typeof RidesService.flatten> & { createdByName?: unknown };
-      return { activeRide: carrera, pendingOffer: null };
+      return { activeRide: { ...carrera, cambioDeDireccion: await this.ultimoCambioParaElConductor(carrera.id, carrera.assignedAt) }, pendingOffer: null };
     }
 
     // Una oferta viva que el conductor no vio porque estaba sin cobertura.
@@ -1068,6 +1071,35 @@ export class RidesService {
     return { activeRide: null, pendingOffer: offer ?? null };
   }
 
+  /**
+   * El último cambio de la dirección desde que el conductor aceptó, para que
+   * su aplicación le avise (30/11/2026). La aplicación recuerda cuáles ya
+   * cerró con «Entendido» por su `id`. Viene con la carrera y no solo por el
+   * socket: si estaba sin señal cuando el cliente la cambió, lo ve al volver.
+   */
+  private async ultimoCambioParaElConductor(rideId: string, assignedAt: Date | string | null | undefined) {
+    const desde = assignedAt ? new Date(assignedAt) : null;
+    const [cambio] = await this.db
+      .select({
+        id: rideAddressEdits.id,
+        tipo: rideAddressEdits.field,
+        antes: rideAddressEdits.previousValue,
+        nuevo: rideAddressEdits.newValue,
+        at: rideAddressEdits.at,
+      })
+      .from(rideAddressEdits)
+      .where(
+        and(
+          eq(rideAddressEdits.rideId, rideId),
+          inArray(rideAddressEdits.field, ['direccion', 'indicacion']),
+          ...(desde ? [gt(rideAddressEdits.at, desde)] : []),
+        ),
+      )
+      .orderBy(desc(rideAddressEdits.at))
+      .limit(1);
+    return cambio ? { ...cambio, at: cambio.at.toISOString() } : null;
+  }
+
   /* ----------------------------------------------- edición de dirección */
 
   /**
@@ -1076,7 +1108,7 @@ export class RidesService {
    */
   async updateAddress(
     rideId: string,
-    update: { text: string; reference?: string; point?: Point; link?: string },
+    update: { text?: string; reference?: string; point?: Point; link?: string },
     actor: Actor,
   ) {
     const ride = await this.byId(rideId);
@@ -1084,21 +1116,67 @@ export class RidesService {
     if (ride.status === 'COMPLETED' || ride.status === 'CANCELLED') {
       throw new AppError('INVALID_TRANSITION', 'La carrera ya terminó');
     }
+    if (!update.text?.trim() && !update.reference?.trim() && !update.point && !update.link) {
+      throw new AppError('VALIDATION_FAILED', 'Falta la dirección, la indicación o la ubicación nueva');
+    }
 
     /*
-     * Una ubicación nueva (punto o enlace) reemplaza la anterior entera: el
-     * enlace viejo apuntaría al sitio de antes. Sin ubicación nueva —solo se
-     * agregó una referencia— se conservan el punto, su origen y el enlace.
-     * Y una ubicación compartida después de crear la carrera la deja como
-     * `compartida`: si seguía `sin_ubicar`, la PWA no mostraba el punto.
+     * Qué cambió (30/11/2026). Lo que el cliente dijo antes también le sirve
+     * al conductor, así que nada se pierde por una corrección:
+     *
+     *  - Una ubicación compartida (punto o enlace) reemplaza la anterior: el
+     *    enlace viejo apuntaría al sitio de antes. Si cae a menos de 80 m del
+     *    punto que había, es el mismo sitio y la referencia de antes sigue.
+     *  - Sin ubicación nueva y con el MISMO sitio escrito (n8n reenvía el
+     *    punto cuando el cliente solo agrega una indicación, a veces más
+     *    corto): el punto no se toca, queda el texto más completo y la
+     *    indicación nueva se SUMA a la que había: «Portón verde. Frente a la
+     *    panadería».
+     *  - Sin ubicación nueva y con OTRO sitio escrito: se vuelve a ubicar
+     *    como al crear la carrera, con el catálogo y Google. Antes el texto
+     *    cambiaba y el punto se quedaba en el sitio viejo: el conductor leía
+     *    la dirección nueva y el mapa lo llevaba a la vieja. Si no se puede
+     *    ubicar, queda «sin ubicar» —el conductor lee la dirección— y nunca
+     *    con el punto equivocado. La referencia de antes ya no aplica.
      */
+    const anterior = { lat: ride.pickupLat!, lng: ride.pickupLng! };
     const link = enlaceDeMapaValido(update.link);
     const puntoNuevo = update.point ?? puntoDeEnlace(link) ?? undefined;
-    const point = puntoNuevo ?? { lat: ride.pickupLat!, lng: ride.pickupLng! };
-    const ubicacion = puntoNuevo
-      ? { pickupSource: 'compartida' as const, pickupLink: link }
-      : {};
-    if (puntoNuevo) await this.exigirMunicipio(puntoNuevo);
+    const textoNuevo = update.text?.trim() || '';
+
+    let point = anterior;
+    let pickupText = ride.pickupText;
+    let pickupReference: string | null = ride.pickupReference;
+    let ubicacion: { pickupSource?: 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar'; pickupLink?: string | null } = {};
+    // Qué le avisa la app al conductor (30/11/2026): otro sitio, o una
+    // indicación nueva del mismo sitio. Null si para él no cambió nada.
+    let cambio: 'direccion' | 'indicacion' | null = null;
+
+    if (puntoNuevo) {
+      await this.exigirMunicipio(puntoNuevo);
+      const mismoSitio = ride.pickupSource !== 'sin_ubicar' && haversineKm(puntoNuevo, anterior) <= 0.08;
+      point = puntoNuevo;
+      ubicacion = { pickupSource: 'compartida', pickupLink: link };
+      if (textoNuevo) pickupText = textoNuevo;
+      pickupReference = mismoSitio ? unirIndicaciones(ride.pickupReference, update.reference) : (update.reference?.trim() || null);
+      cambio = !mismoSitio ? 'direccion' : pickupReference !== ride.pickupReference ? 'indicacion' : null;
+    } else if (!textoNuevo || mismoSitioEscrito(textoNuevo, ride.pickupText)) {
+      pickupText = textoMasCompleto(ride.pickupText, textoNuevo);
+      pickupReference = unirIndicaciones(ride.pickupReference, update.reference);
+      cambio = pickupReference !== ride.pickupReference ? 'indicacion' : null;
+    } else {
+      const hallado = await this.ubicarTexto(textoNuevo, update.reference);
+      pickupText = textoNuevo;
+      pickupReference = update.reference?.trim() || null;
+      cambio = 'direccion';
+      if (hallado) {
+        point = hallado.point;
+        ubicacion = { pickupSource: hallado.source, pickupLink: null };
+      } else {
+        point = this.zones.puntoDeReferencia() ?? anterior;
+        ubicacion = { pickupSource: 'sin_ubicar', pickupLink: null };
+      }
+    }
     const trayecto = this.trayectos.medir(
       point,
       ride.dropoffLat && ride.dropoffLng ? { lat: ride.dropoffLat, lng: ride.dropoffLng } : undefined,
@@ -1110,8 +1188,8 @@ export class RidesService {
       const [next] = await tx
         .update(rides)
         .set({
-          pickupText: update.text,
-          pickupReference: update.reference,
+          pickupText,
+          pickupReference,
           pickupLat: point.lat,
           pickupLng: point.lng,
           ...ubicacion,
@@ -1123,12 +1201,18 @@ export class RidesService {
         .where(eq(rides.id, rideId))
         .returning();
 
+      /*
+       * `field` dice la clase de cambio y de ahí sale el aviso al conductor
+       * (`driverSession`): «direccion» guarda la dirección de antes y la
+       * nueva; «indicacion», la indicación que se agregó.
+       */
       await tx.insert(rideAddressEdits).values({
         id: uuidv7(),
         rideId,
-        field: 'pickup',
-        previousValue: ride.pickupText,
-        newValue: update.text,
+        field: cambio ?? 'pickup',
+        previousValue:
+          cambio === 'indicacion' ? ride.pickupReference : [ride.pickupText, ride.pickupReference].filter(Boolean).join('. '),
+        newValue: cambio === 'indicacion' ? (update.reference?.trim() ?? '') : [pickupText, pickupReference].filter(Boolean).join('. '),
         actor: actor.kind,
         actorName: actor.name,
       });
@@ -1141,7 +1225,7 @@ export class RidesService {
           rideVersion: ride.version + 1,
           payload: {
             code: ride.code,
-            pickup: { text: update.text, reference: update.reference, point },
+            pickup: { text: pickupText, reference: pickupReference ?? undefined, point },
             etaMinutes: trayecto.etaMinutes,
           },
         }),
@@ -1155,8 +1239,8 @@ export class RidesService {
           action: 'Editó dirección de recogida',
           entity: 'rides',
           entityId: ride.code,
-          before: { pickupText: ride.pickupText },
-          after: { pickupText: update.text },
+          before: { pickupText: ride.pickupText, pickupReference: ride.pickupReference },
+          after: { pickupText, pickupReference },
           ip: actor.ip,
         },
         tx as unknown as Database,
@@ -1168,6 +1252,30 @@ export class RidesService {
     await this.outbox.notify(eventIds);
     this.realtime.rideChanged(updated);
     return updated;
+  }
+
+  /**
+   * Ubica una dirección escrita como al crear la carrera: con nomenclatura
+   * primero Google, que llega a la puerta; sin ella, primero el catálogo de
+   * lugares. Null si ninguno la ubica.
+   */
+  private async ubicarTexto(
+    texto: string,
+    referencia?: string,
+  ): Promise<{ point: Point; source: 'catalogo' | 'geocodificada' } | null> {
+    const delCatalogo = async () => {
+      const lugar = await this.catalogo.reconocer([texto, referencia].filter(Boolean).join('. '));
+      return lugar ? { point: lugar.point, source: 'catalogo' as const } : null;
+    };
+    const deGoogle = async () => {
+      const { resuelta } = await this.geocoding.resolverConMotivo(texto);
+      return resuelta ? { point: resuelta.point, source: 'geocodificada' as const } : null;
+    };
+    for (const ayuda of tieneNomenclatura(texto) ? [deGoogle, delCatalogo] : [delCatalogo, deGoogle]) {
+      const hallado = await ayuda();
+      if (hallado) return hallado;
+    }
+    return null;
   }
 
   /* ------------------------------------------------- medio de pago */
@@ -1276,4 +1384,50 @@ export class RidesService {
 
     return updated;
   }
+}
+
+/*
+ * Ayudas de `updateAddress` (30/11/2026): que una corrección no le quite al
+ * conductor nada de lo que el cliente ya había dicho.
+ */
+
+/** El mismo sitio escrito de otra forma: uno contiene al otro, o es la misma dirección. */
+export function mismoSitioEscrito(nuevo: string, anterior: string): boolean {
+  const a = normalizarParaBuscar(nuevo);
+  const b = normalizarParaBuscar(anterior);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  // Dos direcciones completas: manda la dirección, no el parecido del texto
+  // («cra 11 # 14-2» está dentro de «cra 11 # 14-20» y es otra puerta).
+  const da = leerDireccion(nuevo)?.nucleo;
+  const db = leerDireccion(anterior)?.nucleo;
+  if (da && db) return da === db;
+  // Si los dos nombran una vía y no es la misma, es otro sitio.
+  const va = leerVia(nuevo);
+  const vb = leerVia(anterior);
+  if (va && vb && !mismaVia(va, vb) && !mismaVia(vb, va)) return false;
+  return b.includes(a) || a.includes(b);
+}
+
+/** De dos textos del mismo sitio, el que dice más: así no se pierde «El cliente indica: …». */
+export function textoMasCompleto(anterior: string, nuevo: string): string {
+  if (!nuevo) return anterior;
+  const a = normalizarParaBuscar(anterior);
+  const n = normalizarParaBuscar(nuevo);
+  if (a.includes(n)) return anterior;
+  if (n.includes(a)) return nuevo;
+  return nuevo.length > anterior.length ? nuevo : anterior;
+}
+
+/** Suma la indicación nueva a la que había, sin repetirla: «Portón verde. Frente a la panadería». */
+export function unirIndicaciones(anterior: string | null | undefined, nueva: string | null | undefined): string | null {
+  const vieja = anterior?.trim() ?? '';
+  const otra = nueva?.trim() ?? '';
+  if (!otra) return vieja || null;
+  if (!vieja) return otra;
+  const v = normalizarParaBuscar(vieja);
+  const o = normalizarParaBuscar(otra);
+  if (v.includes(o)) return vieja;
+  if (o.includes(v)) return otra;
+  return `${vieja.replace(/[.\s]+$/, '')}. ${otra}`.slice(0, 500);
 }

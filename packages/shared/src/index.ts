@@ -8,6 +8,16 @@ export * from './domain/system';
 export * from './domain/labels';
 export * from './domain/informes';
 export * from './domain/lugares';
+export {
+  leerDireccion,
+  leerVia,
+  mismaVia,
+  normalizarDireccion,
+  textoDeVia,
+  type DireccionLeida,
+  type TipoDeVia,
+  type ViaLeida,
+} from './domain/direcciones';
 export * from './domain/suspension';
 export * from './domain/enlace-de-mapa';
 export * from './domain/permisos';

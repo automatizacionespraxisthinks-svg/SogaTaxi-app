@@ -27,6 +27,16 @@ export type Phase =
  */
 export type OrigenDelPunto = 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar';
 
+export interface CambioDeDireccion {
+  id: string;
+  tipo: 'direccion' | 'indicacion';
+  /** La dirección de antes («direccion») o la indicación que había («indicacion»). */
+  antes: string | null;
+  /** La dirección nueva («direccion») o la indicación que se agregó («indicacion»). */
+  nuevo: string;
+  at: string;
+}
+
 export interface OfferedRide {
   /** Identificador de la carrera: es lo que apuntan los comandos. */
   rideId: string;
@@ -72,6 +82,12 @@ export interface OfferedRide {
   startedAt?: number;
   /** Cuándo llegó la foto del lugar; ausente si el cliente no mandó ninguna. */
   pickupPhotoAt?: string;
+  /**
+   * El último cambio que hizo el cliente desde que el conductor aceptó
+   * (30/11/2026): otra dirección o una indicación nueva. La pantalla lo
+   * avisa hasta que el conductor toque «Entendido».
+   */
+  cambioDeDireccion?: CambioDeDireccion;
   /** Fin de la ventana de la oferta, en milisegundos. */
   expiresAt: number;
   wave: Oleada;
@@ -339,6 +355,8 @@ interface ApiRide {
   customerPhone?: string;
   startedAt?: string | null;
   pickupPhotoAt?: string | null;
+  /** Desde el 30/11/2026; una API vieja no lo manda. */
+  cambioDeDireccion?: CambioDeDireccion | null;
 }
 
 /** Oferta recibida por socket (sin cliente). */
@@ -402,6 +420,7 @@ export function offerFromRide(ride: ApiRide): OfferedRide {
     customerPhone: ride.customerPhone,
     startedAt: ride.startedAt ? new Date(ride.startedAt).getTime() : undefined,
     pickupPhotoAt: ride.pickupPhotoAt ?? undefined,
+    cambioDeDireccion: ride.cambioDeDireccion ?? undefined,
     expiresAt: Date.now(),
     wave: 1,
   };

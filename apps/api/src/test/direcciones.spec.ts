@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest';
+import { leerDireccion, leerVia, mismaVia, normalizarDireccion, tieneNomenclatura } from '@tax/shared';
+import { diferenciaConLaPedida } from '../modules/pricing/geocoding.service';
+
+/** Lo que se le pregunta a Google por cada forma de escribir. */
+const nucleo = (texto: string) => leerDireccion(texto)?.nucleo;
+
+describe('lectura de direcciones', () => {
+  it('entiende todas las formas de escribir «carrera»', () => {
+    for (const forma of ['carrera', 'Carrera', 'CRA', 'cra.', 'Cr', 'crr', 'KR', 'kr.', 'Kra', 'KRA.', 'krr', 'K', 'k.', 'carera', 'carrea', 'carrerra', 'karrera']) {
+      expect(nucleo(`${forma} 11 # 14-20`), forma).toBe('carrera 11 # 14-20');
+    }
+    expect(nucleo('k11 #14-20')).toBe('carrera 11 # 14-20');
+    expect(nucleo('Kra11#14-20')).toBe('carrera 11 # 14-20');
+  });
+
+  it('entiende todas las formas de escribir «calle»', () => {
+    for (const forma of ['calle', 'CALLE', 'cl', 'Cl.', 'CLL', 'clle', 'call', 'cale', 'kalle', 'C', 'c.']) {
+      expect(nucleo(`${forma} 12 # 10-30`), forma).toBe('calle 12 # 10-30');
+    }
+    expect(nucleo('cl12 #10-30')).toBe('calle 12 # 10-30');
+  });
+
+  it('entiende avenida calle y avenida carrera', () => {
+    for (const forma of ['AK', 'Av Cra', 'Av. Carrera', 'avenida carrera']) expect(nucleo(`${forma} 11 # 14-20`), forma).toBe('avenida carrera 11 # 14-20');
+    for (const forma of ['AC', 'Av Calle', 'avenida calle']) expect(nucleo(`${forma} 12 # 10-30`), forma).toBe('avenida calle 12 # 10-30');
+  });
+
+  it('entiende diagonal, transversal y circular', () => {
+    for (const forma of ['diagonal', 'Diag', 'DG', 'dg.']) expect(nucleo(`${forma} 5 # 10-20`), forma).toBe('diagonal 5 # 10-20');
+    for (const forma of ['transversal', 'Trans', 'Transv', 'TV', 'tv.', 'Tr', 'trv', 'tranversal']) expect(nucleo(`${forma} 3 # 2-15`), forma).toBe('transversal 3 # 2-15');
+    expect(nucleo('cq 2 # 4-10')).toBe('circular 2 # 4-10');
+  });
+
+  it('entiende todas las formas del número', () => {
+    for (const forma of ['#', '# ', 'No', 'No.', 'no.', 'N°', 'n°', 'Nº', 'Nro', 'nro.', 'Num', 'número', 'N.', 'n']) {
+      expect(nucleo(`Cra 11 ${forma} 14-20`), forma).toBe('carrera 11 # 14-20');
+    }
+    expect(nucleo('cra 11 14-20')).toBe('carrera 11 # 14-20');
+    expect(nucleo('cra 11 # 14 - 20')).toBe('carrera 11 # 14-20');
+    expect(nucleo('cra 11 # 14 – 20')).toBe('carrera 11 # 14-20');
+  });
+
+  it('conserva letras, «bis» y sur o este', () => {
+    expect(leerDireccion('Cra. 11A # 14B-20')).toMatchObject({ via: { tipo: 'carrera', numero: 11, letra: 'a' }, cruce: { numero: 14, letra: 'b' }, puerta: 20 });
+    expect(nucleo('carrera 11 a # 14-20')).toBe('carrera 11a # 14-20');
+    expect(nucleo('Calle 11 Bis # 20-14')).toBe('calle 11 bis # 20-14');
+    expect(nucleo('calle 11 bis a # 20-14')).toBe('calle 11a bis # 20-14');
+    expect(nucleo('Calle 12 Sur # 10-30')).toBe('calle 12 # 10-30 sur');
+    expect(nucleo('Carrera 4 Este # 15-40')).toBe('carrera 4 # 15-40 este');
+  });
+
+  it('a Google solo le va la dirección: sin barrio, apartamento ni indicaciones', () => {
+    expect(nucleo('Kra 11 N° 14-20, barrio Centro, apto 302')).toBe('carrera 11 # 14-20');
+    expect(nucleo('Terminal de Transportes. Cra. 21 #24-18')).toBe('carrera 21 # 24-18');
+    expect(nucleo('cll 12 # 10-30 casa esquinera de rejas verdes')).toBe('calle 12 # 10-30');
+  });
+
+  it('entiende una esquina escrita de cualquier forma', () => {
+    for (const texto of ['calle 12 con carrera 10', 'cl 12 x kr 10', 'cll 12 y cra 10', 'Calle 12 & Carrera 10', 'calle 12 esquina con carrera 10', 'cl 12 esq kra 10']) {
+      expect(nucleo(texto), texto).toBe('calle 12 con carrera 10');
+    }
+  });
+
+  it('una letra sola solo es vía si le sigue un número', () => {
+    expect(tieneNomenclatura('manzana C casa 4')).toBe(false);
+    expect(tieneNomenclatura('torre k apartamento')).toBe(false);
+    expect(normalizarDireccion('Av Libertadores')).toBe('avenida libertadores');
+    expect(tieneNomenclatura('frente a la terminal')).toBe(false);
+    expect(tieneNomenclatura('donde Don Pacho, casa 3')).toBe(false);
+    expect(tieneNomenclatura('K 11 14-20')).toBe(true);
+    expect(tieneNomenclatura('kra 11 n° 14-20')).toBe(true);
+  });
+
+  it('lee la vía de lo que devuelve Google', () => {
+    expect(leerVia('Cra. 11A')).toEqual({ tipo: 'carrera', numero: 11, letra: 'a' });
+    expect(leerVia('Cl. 11 Bis')).toEqual({ tipo: 'calle', numero: 11, bis: true });
+    expect(leerVia('Tv. 3')).toEqual({ tipo: 'transversal', numero: 3 });
+    expect(leerDireccion('Cl. 12 #10 30, Sogamoso, Boyacá, Colombia')).toMatchObject({ via: { tipo: 'calle', numero: 12 }, cruce: { numero: 10 }, puerta: 30 });
+    expect(leerDireccion('Cra. 10 & Cl. 12, Sogamoso, Boyacá, Colombia')?.nucleo).toBe('carrera 10 con calle 12');
+  });
+
+  it('distingue vías con y sin letra', () => {
+    expect(mismaVia({ tipo: 'carrera', numero: 11 }, { tipo: 'carrera', numero: 11, letra: 'a' })).toBe(false);
+    expect(mismaVia({ tipo: 'carrera', numero: 11, letra: 'a' }, { tipo: 'carrera', numero: 11, letra: 'a' })).toBe(true);
+    expect(mismaVia({ tipo: 'avenida carrera', numero: 10 }, { tipo: 'carrera', numero: 10 })).toBe(true);
+    expect(mismaVia({ tipo: 'calle', numero: 11, bis: true }, { tipo: 'calle', numero: 11 })).toBe(false);
+  });
+});
+
+describe('lo que devuelve Google tiene que ser lo que se pidió', () => {
+  const pedida = (t: string) => leerDireccion(t)!;
+  const hallada = (t: string) => leerDireccion(t);
+
+  it('rechaza otra vía que cruza: el taxi iría a otra cuadra (casos reales de Google)', () => {
+    expect(diferenciaConLaPedida(pedida('carrera 11a # 14-20'), hallada('Cra. 11a # 18-14, Sogamoso'))).toBe('otra vía que cruza');
+    expect(diferenciaConLaPedida(pedida('carrera 11 # 14a-20'), hallada('Cra. 11 # 8-14, Sogamoso'))).toBe('otra vía que cruza');
+  });
+
+  it('rechaza la «c 12» que Google tomó por carrera', () => {
+    expect(diferenciaConLaPedida(pedida('c 12 # 10-30'), hallada('Cra. 12 #10-30, Sogamoso'))).toBe('otra vía');
+  });
+
+  it('rechaza la misma vía que cruza con otra letra', () => {
+    expect(diferenciaConLaPedida(pedida('carrera 11 # 14b-20'), hallada('Cra. 11 #14-20, Sogamoso'))).toBe('otra letra en la vía que cruza');
+  });
+
+  it('acepta la misma cuadra aunque Google dé la puerta de al lado', () => {
+    expect(diferenciaConLaPedida(pedida('cra 11 # 14-20'), hallada('Cra. 11 #14-20, Sogamoso'))).toBeNull();
+    expect(diferenciaConLaPedida(pedida('cra 11 # 14-20'), hallada('Cra. 11 #14-36, Sogamoso'))).toBeNull();
+    expect(diferenciaConLaPedida(pedida('calle 12 # 10-30'), hallada('Cl. 12 #10 30, Sogamoso'))).toBeNull();
+  });
+
+  it('en una esquina exige las dos vías, en cualquier orden', () => {
+    expect(diferenciaConLaPedida(pedida('calle 12 con carrera 10'), hallada('Cra. 10 & Cl. 12, Sogamoso'))).toBeNull();
+    expect(diferenciaConLaPedida(pedida('calle 12 con carrera 10'), hallada('Cra. 10 & Cl. 13, Sogamoso'))).toBe('otra esquina');
+  });
+});
+
+describe('casos difíciles: se respeta lo que escribió el cliente', () => {
+  it('no parte los números: «cra 11-14-20» es la carrera 11 # 14-20', () => {
+    expect(nucleo('cra 11-14-20')).toBe('carrera 11 # 14-20');
+    expect(nucleo('Cra 11 - 14 - 20')).toBe('carrera 11 # 14-20');
+    expect(nucleo('calle 5 numero 3 20')).toBe('calle 5 # 3-20');
+  });
+
+  it('«este» de una frase no es el punto cardinal', () => {
+    expect(nucleo('Cra 11 # 14-20 este es el portón negro')).toBe('carrera 11 # 14-20');
+    expect(nucleo('Calle 12 # 10-30 sur')).toBe('calle 12 # 10-30 sur');
+    expect(nucleo('Cra 11 # 14-20 sur, barrio Magdalena')).toBe('carrera 11 # 14-20 sur');
+  });
+
+  it('no cambia nombres de barrios ni letras de manzana, torre o bloque', () => {
+    expect(normalizarDireccion('Barrio Ave María casa 5')).toBe('barrio ave maria casa 5');
+    for (const texto of ['Manzana C 5', 'Mz C casa 5', 'Manzana N 4 casa 2', 'Torre C 2', 'Bloque K 3', 'Casa C 4', 'Apto C 2']) {
+      expect(tieneNomenclatura(texto), texto).toBe(false);
+    }
+    expect(nucleo('Torre C 2 apto 301, Cra 11 # 14-20')).toBe('carrera 11 # 14-20');
+    expect(nucleo('Bloque C 2 y cra 11 # 14-20')).toBe('carrera 11 # 14-20');
+  });
+
+  it('con número de puerta manda la dirección, aunque el texto nombre otras cosas', () => {
+    expect(nucleo('Hotel Sogamoso Real, Cra 10 No. 14-20')).toBe('carrera 10 # 14-20');
+    expect(nucleo('Cra 11 # 14-20 cel 3101234567')).toBe('carrera 11 # 14-20');
+    expect(nucleo('Carrera 11 #14-20 y 14-22')).toBe('carrera 11 # 14-20');
+  });
+
+  it('entiende «calle 12 con 10» y «entre calles 14 y 15»', () => {
+    expect(nucleo('Calle 12 con 10')).toBe('calle 12 con carrera 10');
+    expect(nucleo('carrera 11 con la 14')).toBe('carrera 11 con calle 14');
+    expect(nucleo('Carrera 11 entre calles 14 y 15')).toBe('carrera 11 con calle 14');
+    expect(nucleo('cra 11 entre cll 14 y cll 15')).toBe('carrera 11 con calle 14');
+  });
+
+  it('lo que no se puede saber no se adivina', () => {
+    expect(leerDireccion('Estoy en la 11 con 14')).toBeNull();
+    expect(leerDireccion('Diagonal 3 con 2')).toBeNull();
+    expect(leerDireccion('No sé la dirección, estoy en el parque')).toBeNull();
+  });
+});
+
+describe('esquinas: Google tiene que devolver la misma esquina', () => {
+  const pedida = (t: string) => leerDireccion(t)!;
+  const hallada = (t: string) => leerDireccion(t);
+
+  it('si contesta con una puerta, tiene que estar en esa esquina', () => {
+    expect(diferenciaConLaPedida(pedida('calle 12 con carrera 10'), hallada('Cl. 12 #10-02, Sogamoso'))).toBeNull();
+    expect(diferenciaConLaPedida(pedida('calle 12 con carrera 10'), hallada('Cra. 10 #12-05, Sogamoso'))).toBeNull();
+    expect(diferenciaConLaPedida(pedida('calle 12 con carrera 10'), hallada('Cl. 15 #3-20, Sogamoso'))).toBe('otra esquina');
+    expect(diferenciaConLaPedida(pedida('calle 12 con carrera 10'), hallada('Cl. 12 #11-02, Sogamoso'))).toBe('otra esquina');
+  });
+
+  it('si pidió una puerta y Google da la esquina de esa cuadra, vale', () => {
+    expect(diferenciaConLaPedida(pedida('cra 11 # 14-20'), hallada('Cra. 11 & Cl. 14, Sogamoso'))).toBeNull();
+    expect(diferenciaConLaPedida(pedida('cra 11 # 14-20'), hallada('Cra. 11 & Cl. 18, Sogamoso'))).toBe('otra vía que cruza');
+  });
+});
+
+describe('sur y este', () => {
+  it('la Calle 12 Sur no es la Calle 12', () => {
+    expect(mismaVia({ tipo: 'calle', numero: 12 }, { tipo: 'calle', numero: 12, cardinal: 'sur' })).toBe(false);
+    expect(mismaVia({ tipo: 'calle', numero: 12, cardinal: 'sur' }, { tipo: 'calle', numero: 12, cardinal: 'sur' })).toBe(true);
+    // Google a veces no dice el «sur»: no se rechaza por eso.
+    expect(mismaVia({ tipo: 'calle', numero: 12, cardinal: 'sur' }, { tipo: 'calle', numero: 12 })).toBe(true);
+  });
+});

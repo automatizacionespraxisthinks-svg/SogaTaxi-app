@@ -109,3 +109,27 @@ function tonosDeRespaldo(ctx: AudioContext): void {
     oscilador.stop(t + 0.17);
   });
 }
+
+/**
+ * Tono del aviso de cambio de dirección (30/11/2026): dos notas suaves
+ * que bajan, distinto de la oferta para que el conductor sepa sin mirar que
+ * no es una carrera nueva sino que el cliente cambió algo.
+ */
+export function sonarCambio(): void {
+  const ctx = abrir();
+  if (!ctx || ctx.state !== 'running') return;
+  const inicio = ctx.currentTime + 0.02;
+  [1047, 784].forEach((frecuencia, i) => {
+    const oscilador = ctx.createOscillator();
+    const volumen = ctx.createGain();
+    oscilador.type = 'sine';
+    oscilador.frequency.value = frecuencia;
+    const t = inicio + i * 0.32;
+    volumen.gain.setValueAtTime(0.0001, t);
+    volumen.gain.exponentialRampToValueAtTime(0.5, t + 0.03);
+    volumen.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    oscilador.connect(volumen).connect(ctx.destination);
+    oscilador.start(t);
+    oscilador.stop(t + 0.46);
+  });
+}
