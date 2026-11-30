@@ -150,7 +150,7 @@ export function Despacho({ editable }: { editable: boolean }) {
       if (antes.timeoutSeconds !== r.timeoutSeconds) lista.push(`Espera de la ronda ${r.wave}`);
     }
     if (JSON.stringify(guardados.lejanos) !== JSON.stringify(ajustes.lejanos)) lista.push('Sin taxis en el rango');
-    if (guardados.posicionMaximaMin !== ajustes.posicionMaximaMin) lista.push('Ubicación vieja');
+    if (guardados.posicionMaximaMin !== ajustes.posicionMaximaMin) lista.push('Sin ubicación');
     return lista;
   }, [guardados, ajustes]);
 
@@ -255,7 +255,7 @@ export function Despacho({ editable }: { editable: boolean }) {
             >
               <span>
                 <span className="font-semibold text-ink">Casos especiales</span>
-                <span className="ml-2 text-ink-muted">sin taxis en el rango (veredas, madrugada) · ubicación vieja</span>
+                <span className="ml-2 text-ink-muted">sin taxis en el rango (veredas, madrugada) · cierre de turno sin ubicación</span>
               </span>
               <ChevronDown className={cn('size-5 shrink-0 transition-transform', especiales && 'rotate-180')} />
             </button>
@@ -273,9 +273,9 @@ export function Despacho({ editable }: { editable: boolean }) {
                   </div>
                 </div>
                 <div>
-                  <p className="text-base font-medium text-ink">Ubicación vieja</p>
+                  <p className="text-base font-medium text-ink">Sin ubicación</p>
                   <p className="text-caption text-ink-muted">
-                    Un taxi que lleva más de estos minutos sin reportar dónde está no recibe ofertas: no se sabe dónde está. Vuelve a recibirlas apenas su aplicación reporte.
+                    A un taxi que lleva más de estos minutos sin reportar dónde está se le cierra el turno y deja de recibir ofertas. Cinco minutos antes le llega un aviso al celular. Si va en una carrera, no se le cierra.
                   </p>
                   <div className="mt-2 max-w-48">
                     <Numero etiqueta="Minutos" valor={ajustes.posicionMaximaMin} minimo={2} paso={5} deshabilitado={!editable} onCambiar={(v) => setAjustes((a) => ({ ...a, posicionMaximaMin: v }))} />

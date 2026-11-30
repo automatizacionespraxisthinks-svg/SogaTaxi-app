@@ -718,11 +718,17 @@ export class FleetService {
     }
   }
 
-  async closeShift(driverId: string): Promise<void> {
+  /**
+   * `terminoEn`: cuándo terminó de verdad, si no es ahora. Lo usa el cierre
+   * por inactividad (30/11/2026): el turno acaba en la última ubicación que
+   * mandó, no veinte minutos después, para que las horas trabajadas sean
+   * las reales.
+   */
+  async closeShift(driverId: string, terminoEn?: Date): Promise<void> {
     const retiradas = await this.db.transaction(async (tx) => {
       await tx
         .update(driverShifts)
-        .set({ endedAt: new Date() })
+        .set({ endedAt: terminoEn ?? new Date() })
         .where(and(eq(driverShifts.driverId, driverId), isNull(driverShifts.endedAt)));
 
       await tx.update(drivers).set({ status: 'OFF_SHIFT' }).where(eq(drivers.id, driverId));
@@ -913,9 +919,16 @@ export class FleetService {
       .multi()
       .geoadd(redisKeys.driverPositions, point.lng, point.lat, driverId)
       .hset(metaKey, { at: String(now), rideId: options.rideId ?? '' })
-      // Si el conductor deja de reportar, la clave caduca y deja de aparecer
-      // como candidato aunque el proceso no se entere.
-      .expire(metaKey, 15 * 60)
+      /*
+       * La clave caduca sola, por si el proceso no se entera de que el turno
+       * terminó. Eran 15 minutos, y eso hacía de tope escondido: pasado ese
+       * tiempo el conductor dejaba de recibir ofertas aunque «Ubicación
+       * vieja» dijera 30, y el panel dejaba de marcarlo «Sin señal de GPS»
+       * (30/11/2026). Ahora dura más que el tope más largo que se puede
+       * poner (240 min); quien decide es el ajuste, y el cierre por
+       * inactividad la borra al cerrar el turno.
+       */
+      .expire(metaKey, 5 * 60 * 60)
       .exec();
 
     const sampleEverySeconds = options.rideId

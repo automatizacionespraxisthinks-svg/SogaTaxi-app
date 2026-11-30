@@ -10,7 +10,7 @@ import { and, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { DB, type Database, type Tx } from '../../db/db.module';
 import { AuditService } from '../audit/audit.service';
-import { driverShifts, drivers, rideDriverCancellations, rideOffers, rideStatusHistory, rides, vehicles } from '../../db/schema';
+import { driverPositions, driverShifts, drivers, rideDriverCancellations, rideOffers, rideStatusHistory, rides, vehicles } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { OutboxService } from '../integrations/outbox.service';
@@ -610,6 +610,112 @@ export class DispatchService {
    * tampoco, las cierra—, pero una que la oficina dejó sin asignar, o cuyo
    * temporizador se perdió, bloqueaba al cliente indefinidamente.
    */
+  /**
+   * Cierra los turnos que se quedaron abiertos sin enviar ubicación
+   * (30/11/2026, decisión de la empresa).
+   *
+   * Un conductor que se iba a la casa sin cerrar el turno seguía «en turno»
+   * para siempre: no recibía carreras —el tope de «Ubicación vieja» lo
+   * dejaba fuera—, pero inflaba la cuenta de taxis en servicio y sus horas
+   * de turno. Ahora, al pasar ese mismo tope (20 minutos de fábrica) sin una
+   * sola ubicación, el turno se cierra solo.
+   *
+   *  - Nunca con una carrera en curso: sin señal y con pasajero no se toca.
+   *  - La pausa no lo salva: en pausa la aplicación también envía ubicación.
+   *  - El turno termina en la última ubicación que mandó, no ahora.
+   *  - Cinco minutos antes se le avisa al teléfono, una sola vez: la PWA no
+   *    envía con el celular bloqueado (iPhone), y con abrirla sigue en turno.
+   *  - La sesión no se cierra: para volver abre turno, sin PIN.
+   *
+   * La última ubicación sale de Redis y, si esa clave ya no está (reinicio
+   * de Redis), del histórico de Postgres; si nunca mandó ninguna, cuenta
+   * desde que abrió el turno.
+   */
+  async cerrarTurnosSinUbicacion(): Promise<number> {
+    const topeMin = this.zones.ajustesDespacho().posicionMaximaMin;
+    const topeMs = topeMin * 60_000;
+    // El aviso previo, cinco minutos antes; con topes muy cortos, a la mitad.
+    const avisoMs = topeMs - Math.min(5 * 60_000, topeMs / 2);
+    const ahora = Date.now();
+
+    const abiertos = await this.db
+      .select({
+        shiftId: driverShifts.id,
+        driverId: drivers.id,
+        name: drivers.name,
+        code: drivers.code,
+        plate: vehicles.plate,
+        startedAt: driverShifts.startedAt,
+        ultimaGuardada: sql<Date | string | null>`(
+          select max(${driverPositions.recordedAt}) from ${driverPositions}
+          where ${driverPositions.driverId} = ${drivers.id}
+            and ${driverPositions.recordedAt} >= ${driverShifts.startedAt}
+        )`,
+      })
+      .from(driverShifts)
+      .innerJoin(drivers, eq(drivers.id, driverShifts.driverId))
+      .innerJoin(vehicles, eq(vehicles.id, driverShifts.vehicleId))
+      .where(
+        and(
+          isNull(driverShifts.endedAt),
+          inArray(drivers.status, ['AVAILABLE', 'PAUSED']),
+          // Un turno recién abierto no puede llevar el tope sin ubicación.
+          lt(driverShifts.startedAt, new Date(ahora - avisoMs)),
+        ),
+      );
+
+    let cerrados = 0;
+    for (const turno of abiertos) {
+      try {
+        const enRedis = Number((await this.redis.hget(redisKeys.driverMeta(turno.driverId), 'at')) ?? 0);
+        const guardada = turno.ultimaGuardada ? new Date(turno.ultimaGuardada).getTime() : 0;
+        const ultima = Math.max(enRedis, guardada, turno.startedAt.getTime());
+        const sinUbicacionMs = ahora - ultima;
+        if (sinUbicacionMs < avisoMs) continue;
+
+        if (sinUbicacionMs < topeMs) {
+          // Una sola vez por cada silencio: la clave lleva la última ubicación.
+          const primera = await this.redis.set(`turno:aviso:${turno.shiftId}:${ultima}`, '1', 'EX', 3600, 'NX');
+          if (primera) {
+            const faltan = Math.max(1, Math.ceil((topeMs - sinUbicacionMs) / 60_000));
+            await this.push.notifyAviso(turno.driverId, {
+              clave: 'turno',
+              titulo: 'Tu turno está por cerrarse',
+              cuerpo: `No llega tu ubicación. Abre la aplicación antes de ${faltan} min para seguir en turno.`,
+            });
+          }
+          continue;
+        }
+
+        if (await this.fleet.tieneCarreraActiva(turno.driverId)) continue;
+
+        await this.fleet.closeShift(turno.driverId, new Date(ultima));
+        cerrados += 1;
+
+        const motivo = `Llevabas ${topeMin} minutos sin enviar ubicación. Abre turno para seguir recibiendo carreras.`;
+        this.realtime.turnoCerrado(turno.driverId, motivo);
+        await this.push.notifyAviso(turno.driverId, {
+          clave: 'turno',
+          titulo: 'Tu turno se cerró',
+          cuerpo: motivo,
+        });
+        await this.audit.record({
+          actorId: undefined,
+          actorName: 'Sistema',
+          role: 'system',
+          action: `Cerró el turno del móvil ${turno.plate} por ${topeMin} minutos sin ubicación`,
+          entity: 'drivers',
+          entityId: turno.code,
+          after: { movil: turno.plate, ultimaUbicacion: new Date(ultima).toISOString(), topeMin },
+        });
+      } catch (error) {
+        this.logger.warn({ err: error, driverId: turno.driverId }, 'No se pudo cerrar un turno sin ubicación');
+      }
+    }
+    if (cerrados) this.logger.log({ cerrados, topeMin }, 'Turnos cerrados por no enviar ubicación');
+    return cerrados;
+  }
+
   async expireStaleUnassigned(): Promise<number> {
     await this.rescatarNotificadasColgadas().catch((error: unknown) =>
       this.logger.warn({ err: error }, 'Falló el rescate de carreras notificadas'),

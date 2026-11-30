@@ -54,6 +54,11 @@ export class DispatchProcessor extends WorkerHost {
 
     if (job.name === EXPIRE_UNASSIGNED_JOB) {
       await this.dispatch.expireStaleUnassigned();
+      // En la misma pasada de cada minuto: los turnos que se quedaron
+      // abiertos sin enviar ubicación (30/11/2026).
+      await this.dispatch
+        .cerrarTurnosSinUbicacion()
+        .catch((error: unknown) => this.logger.warn({ err: error }, 'Falló el cierre de turnos sin ubicación'));
       return;
     }
 

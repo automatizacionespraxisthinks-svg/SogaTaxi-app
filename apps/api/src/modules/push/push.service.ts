@@ -137,6 +137,15 @@ export class PushService implements OnModuleInit {
     await this.send(driverId, { tipo: 'oferta_retirada', rideId }, 60);
   }
 
+  /**
+   * Un aviso que no es una carrera (30/11/2026): «abre la aplicación para
+   * seguir en turno», «tu turno se cerró». `clave` hace de identificador:
+   * uno nuevo con la misma clave reemplaza al anterior en el teléfono.
+   */
+  async notifyAviso(driverId: string, aviso: { clave: string; titulo: string; cuerpo: string }): Promise<EstadoAviso> {
+    return this.send(driverId, { tipo: 'aviso', rideId: aviso.clave, titulo: aviso.titulo, cuerpo: aviso.cuerpo }, 600);
+  }
+
   private async send(driverId: string, payload: Record<string, unknown>, ttl: number): Promise<EstadoAviso> {
     if (!this.enabled) return 'apagado';
 

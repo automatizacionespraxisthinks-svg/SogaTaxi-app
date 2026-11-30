@@ -246,7 +246,8 @@ const oleadaSchema = z.object({
  *    siguientes. Con 0 candidatos no se avisa lejos.
  *  - `posicionMaximaMin`: tope de seguridad. Un taxi que lleva más de estos
  *    minutos sin reportar su posición no recibe la oferta en ninguna ronda:
- *    no se sabe dónde está.
+ *    no se sabe dónde está. Y se le cierra el turno (30/11/2026), salvo que
+ *    vaya en una carrera.
  */
 export const ajustesDespachoSchema = z.object({
   rondas: z
@@ -269,7 +270,9 @@ export type AjustesDespacho = z.infer<typeof ajustesDespachoSchema>;
 export const AJUSTES_DESPACHO_DE_FABRICA: AjustesDespacho = {
   rondas: RONDAS_DE_DESPACHO,
   lejanos: { candidatos: 3, hastaKm: 40, margenKm: 1 },
-  posicionMaximaMin: 30,
+  // 20 desde el 30/11/2026 (eran 30): pasado este tiempo, además, se le
+  // cierra el turno.
+  posicionMaximaMin: 20,
 };
 
 export const cambiosZonaSchema = z

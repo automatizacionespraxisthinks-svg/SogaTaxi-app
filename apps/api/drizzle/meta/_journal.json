@@ -267,6 +267,13 @@
       "when": 1795952975641,
       "tag": "0037_version_de_la_app",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795956575641,
+      "tag": "0038_sin_ubicacion_20_minutos",
+      "breakpoints": true
     }
   ]
 }

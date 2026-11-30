@@ -58,7 +58,7 @@ worker.addEventListener('activate', ((event: ExtendableEvent) => {
 }) as never);
 
 interface Aviso {
-  tipo: 'oferta' | 'oferta_retirada';
+  tipo: 'oferta' | 'oferta_retirada' | 'aviso';
   rideId: string;
   titulo?: string;
   cuerpo?: string;
@@ -111,6 +111,25 @@ worker.addEventListener('push', ((event: PushEvent) => {
         silent: true,
         requireInteraction: false,
         data: { rideId: aviso.rideId },
+        icon: '/icon-192.png',
+        badge: '/badge-96.png',
+      } as NotificationOptions),
+    );
+    return;
+  }
+
+  if (aviso.tipo === 'aviso') {
+    // No es una carrera (30/11/2026): el turno está por cerrarse o se cerró
+    // por no enviar ubicación. Suena y vibra corto, y no se queda fijo.
+    event.waitUntil(
+      worker.registration.showNotification(aviso.titulo ?? 'SOGATAXI', {
+        body: aviso.cuerpo ?? '',
+        tag: aviso.rideId,
+        renotify: true,
+        requireInteraction: false,
+        silent: false,
+        vibrate: [300, 150, 300],
+        data: {},
         icon: '/icon-192.png',
         badge: '/badge-96.png',
       } as NotificationOptions),
