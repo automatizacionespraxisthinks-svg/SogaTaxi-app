@@ -239,6 +239,8 @@ export class FleetService {
     plate: string,
   ): Promise<{ shiftId: string; plate: string; fueraDeListado: boolean }> {
     await this.exigirNoSuspendido(driverId);
+    // Vuelve a abrir: el aviso del cierre automático anterior ya no aplica.
+    await this.redis.del(`turno:cierre:${driverId}`);
 
     const [vehicle] = await this.db
       .select()
@@ -748,6 +750,21 @@ export class FleetService {
 
     // Fuera de turno no se guarda posición: se borra la que hubiera (§9.2).
     await this.olvidarPosicion(driverId);
+  }
+
+  /**
+   * Por qué se le cerró el turno sin que él lo pidiera (30/11/2026). El
+   * cierre por inactividad le pasa casi siempre con la aplicación cerrada o
+   * el celular bloqueado: el aviso del socket no le llega, y al volver veía
+   * «fuera de turno» sin explicación. Se guarda aquí y la aplicación lo
+   * muestra al abrir; se borra cuando vuelve a abrir turno.
+   */
+  async anotarCierreAutomatico(driverId: string, motivo: string): Promise<void> {
+    await this.redis.set(`turno:cierre:${driverId}`, motivo, 'EX', 12 * 60 * 60);
+  }
+
+  async cierreAutomaticoDe(driverId: string): Promise<string | null> {
+    return this.redis.get(`turno:cierre:${driverId}`);
   }
 
   /** Quita su última posición de Redis: deja de aparecer en el mapa. */

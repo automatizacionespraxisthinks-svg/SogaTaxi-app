@@ -164,6 +164,11 @@ async function main(): Promise<void> {
     assert((await redis.exists(`driver:${id}:meta`)) === 0, 'su posición se borró del mapa');
     const me = await call('/v1/driver/rides/me', { token });
     assert(me.status === 200 && (me.body as { shift: unknown }).shift === null, 'la sesión sigue viva y sin turno', me.body);
+    assert(
+      String((me.body as { turnoCerrado?: string }).turnoCerrado ?? '').includes('sin enviar ubicación'),
+      'al abrir la aplicación se le dice por qué se cerró',
+      me.body,
+    );
 
     console.log('4. El que va en una carrera no se toca');
     assert(Boolean(await turnoAbierto(idOcupado)), 'su turno sigue abierto');
@@ -171,6 +176,8 @@ async function main(): Promise<void> {
     console.log('5. Vuelve a abrir turno sin entrar otra vez');
     const otra = await call('/v1/driver/shift/open', { token, body: { plate: CONDUCTOR.plate } });
     assert(otra.status < 400, 'abre turno con la misma sesión', otra.body);
+    const luego = await call('/v1/driver/rides/me', { token });
+    assert((luego.body as { turnoCerrado?: unknown }).turnoCerrado === null, 'y con turno abierto el aviso ya no sale', luego.body);
 
     console.log('\nTodo bien.');
   } finally {

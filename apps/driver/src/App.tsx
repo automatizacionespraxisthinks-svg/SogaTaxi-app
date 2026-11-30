@@ -57,6 +57,8 @@ interface DriverSessionResponse {
   driver: { id: string; code: string; name: string };
   /** Turno abierto, si lo hay: decide si la PWA arranca en espera o fuera. */
   shift: { shiftId: string; plate: string; startedAt: string; paused: boolean } | null;
+  /** Por qué se le cerró el turno solo (sin ubicación); de una API vieja no llega. */
+  turnoCerrado?: string | null;
   totals: { rides: number };
   /** Documentos vencidos o por vencer; de una API sin actualizar no llega. */
   avisos?: AvisoDeDocumentos[];
@@ -117,12 +119,23 @@ export function App() {
   }, [session.phase]);
 
   /* --- estado al abrir: el socket solo trae lo que pase de ahora en adelante */
+  /** El aviso de cierre automático que ya se mostró, para no repetirlo. */
+  const cierreMostrado = useRef<string | null>(null);
+
   const restore = useCallback(async () => {
     if (!storedToken()) return;
 
     try {
       const me = await api.get<DriverSessionResponse>('/v1/driver/rides/me');
       const shiftStartedAt = me.shift ? new Date(me.shift.startedAt).getTime() : null;
+
+      // El turno se le cerró solo con la aplicación cerrada (30/11/2026): se
+      // le dice por qué al volver, una vez, en vez de un «fuera de turno» mudo.
+      if (!me.shift && me.turnoCerrado && cierreMostrado.current !== me.turnoCerrado) {
+        cierreMostrado.current = me.turnoCerrado;
+        setNotice(me.turnoCerrado);
+      }
+      if (me.shift) cierreMostrado.current = null;
 
       // Antes de cualquier `dispatch`: el efecto del GPS puede crear el
       // vigilante en ese mismo ciclo y tiene que leer ya la cadencia buena.

@@ -693,6 +693,8 @@ export class DispatchService {
         cerrados += 1;
 
         const motivo = `Llevabas ${topeMin} minutos sin enviar ubicación. Abre turno para seguir recibiendo carreras.`;
+        // Para cuando abra la aplicación: casi nunca la tiene abierta ahora.
+        await this.fleet.anotarCierreAutomatico(turno.driverId, motivo);
         this.realtime.turnoCerrado(turno.driverId, motivo);
         await this.push.notifyAviso(turno.driverId, {
           clave: 'turno',

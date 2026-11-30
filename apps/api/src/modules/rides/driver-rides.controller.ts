@@ -80,6 +80,8 @@ export class DriverRidesController {
     return {
       driver: { id: driver.id, code: driver.code, name: driver.name },
       shift,
+      // Si el turno se le cerró solo (30/11/2026), el porqué; nulo si no.
+      turnoCerrado: shift ? null : await this.fleet.cierreAutomaticoDe(driver.id),
       totals,
       /*
        * Los documentos vencidos o por vencer (27/11/2026), para avisarle al
