@@ -790,12 +790,20 @@ function entregaDe(offer: RideOffer): { texto: string; clase: string; titulo: st
   if (offer.recibidaAt) {
     return { texto: 'Le llegó', clase: TONE_CLASS.positive, titulo: `El teléfono confirmó el aviso a las ${new Date(offer.recibidaAt).toLocaleTimeString('es-CO')}` };
   }
+  // Quien contestó la oferta la tuvo en la pantalla: no hay mejor prueba.
+  if (offer.response === 'accepted' || offer.response === 'rejected') {
+    return { texto: 'Le llegó', clase: TONE_CLASS.positive, titulo: 'El conductor la contestó desde la aplicación' };
+  }
   switch (offer.aviso) {
+    // La aplicación estaba conectada y la oferta salió por ahí; el celular no
+    // usa avisos web (lo normal en la aplicación de Android).
+    case 'solo_app':
+      return { texto: 'Por la aplicación, sin confirmar', clase: TONE_CLASS.warning, titulo: 'La oferta salió por la aplicación, que estaba conectada, pero el teléfono todavía no confirmó que le llegó' };
     case 'enviado':
     case 'reenviado':
       return { texto: offer.aviso === 'reenviado' ? 'Reenviado, sin confirmar' : 'Enviado, sin confirmar', clase: TONE_CLASS.warning, titulo: 'El aviso salió, pero el teléfono todavía no confirmó que le llegó' };
     case 'sin_dispositivo':
-      return { texto: 'Sin avisos activos', clase: TONE_CLASS.critical, titulo: 'El conductor no tiene los avisos activados en su celular: solo la ve con la aplicación abierta' };
+      return { texto: 'Sin conexión ni avisos', clase: TONE_CLASS.critical, titulo: 'En ese momento la aplicación no estaba conectada y el celular no tiene avisos activados: no había por dónde entregarla' };
     case 'fallido':
       return { texto: 'Falló el aviso', clase: TONE_CLASS.critical, titulo: 'El servicio de avisos rechazó el envío' };
     case 'apagado':

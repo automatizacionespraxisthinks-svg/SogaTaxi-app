@@ -42,8 +42,8 @@ android {
         // Sube en cada APK que se entrega: es el número que la app compara
         // con el de la API (APP_ANDROID_VERSION_CODE) para avisar que hay
         // una versión nueva.
-        versionCode = 9
-        versionName = "0.6.1"
+        versionCode = 10
+        versionName = "0.6.2"
     }
 
     buildTypes {

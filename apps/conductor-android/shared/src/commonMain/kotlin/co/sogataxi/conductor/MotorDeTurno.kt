@@ -284,6 +284,9 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
             "ride:changed" -> escena.launch { Sesion.refrescar() }
             "ride:offer" -> {
                 val oferta = datos?.let { runCatching { OfertaDeCarrera.deJson(it) }.getOrNull() } ?: return
+                // Llegó al teléfono: se le confirma a la API aunque ya la
+                // hubiera contestado, que es lo que el panel quiere saber.
+                Ofertas.confirmarRecibida(oferta)
                 escena.launch { Ofertas.mostrar(oferta) }
             }
             "ride:offer_revoked" -> {

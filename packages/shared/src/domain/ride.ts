@@ -465,6 +465,7 @@ export interface RideOffer {
   response: 'pending' | 'accepted' | 'rejected' | 'expired' | 'revoked';
   /**
    * Qué pasó con el aviso al teléfono (21/11/2026): 'enviado', 'reenviado',
+   * 'solo_app' (sin aviso web, salió por la aplicación conectada),
    * 'sin_dispositivo', 'fallido' o 'apagado'. Nulo en ofertas anteriores.
    */
   aviso?: string | null;

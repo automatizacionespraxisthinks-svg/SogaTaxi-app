@@ -175,6 +175,20 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   /* --------------------------------------------------------------- envíos */
 
+  /**
+   * Si el conductor tiene la aplicación conectada ahora mismo (30/11/2026).
+   * La aplicación de Android no usa avisos web: recibe las ofertas solo por
+   * aquí, y sin este dato el panel la daba por «sin avisos» aunque sonara.
+   */
+  async conductorConectado(driverId: string): Promise<boolean> {
+    if (!this.server) return false;
+    try {
+      return (await this.server.in(`driver:${driverId}`).fetchSockets()).length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /** Oferta de carrera a un conductor concreto. */
   offerToDriver(driverId: string, offer: OfferPush): void {
     this.server?.to(`driver:${driverId}`).emit('ride:offer', offer);

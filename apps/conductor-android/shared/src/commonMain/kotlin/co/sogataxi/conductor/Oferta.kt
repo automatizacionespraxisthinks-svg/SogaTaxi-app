@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Lo que llega en `ride:offer` (OfferPush en realtime.gateway.ts). */
 data class OfertaDeCarrera(
@@ -24,6 +26,9 @@ data class OfertaDeCarrera(
     val etaMin: Int,
     val venceEn: Long,
     val prueba: Boolean = false,
+    /** Para confirmarle a la API que la oferta llegó (30/11/2026); una API vieja no los manda. */
+    val offerId: String? = null,
+    val firma: String? = null,
 ) {
     companion object {
         fun deJson(json: JsonObject) = OfertaDeCarrera(
@@ -38,6 +43,8 @@ data class OfertaDeCarrera(
             distanciaKm = json.doble("distanceKm") ?: 0.0,
             etaMin = json.entero("etaMinutes") ?: 0,
             venceEn = instanteMs(json.texto("expiresAt")) ?: (ahoraMs() + 45_000),
+            offerId = json.texto("offerId"),
+            firma = json.texto("firma"),
         )
 
         /** Una oferta inventada para probar la alerta sin la oficina. */
@@ -87,6 +94,32 @@ object Ofertas {
         if (rideId in contestadas) return
         contestadas.addLast(rideId)
         while (contestadas.size > 50) contestadas.removeFirst()
+    }
+
+    /**
+     * Le dice a la API que la oferta llegó a este teléfono (30/11/2026), como
+     * hace la PWA. Sin esto el panel no tenía prueba de entrega de ningún
+     * conductor de la aplicación: los mostraba «Sin avisos activos» aunque
+     * les estuviera sonando. Nunca frena la oferta: va aparte, y si la señal
+     * falla se intenta tres veces.
+     */
+    fun confirmarRecibida(oferta: OfertaDeCarrera) {
+        val offerId = oferta.offerId ?: return
+        val firma = oferta.firma ?: return
+        val cuerpo = buildJsonObject {
+            put("offerId", offerId)
+            put("firma", firma)
+        }
+        escena.launch {
+            for (intento in 1..3) {
+                val ok = runCatching { Api.post("/v1/driver/push/recibido", cuerpo) }
+                    .recoverCatching { if ((it as? ApiError)?.pasajero == true) throw it }
+                    .isSuccess
+                if (ok) return@launch
+                delay(2_000L * intento)
+            }
+            Diagnostico.evento("No se pudo confirmar el recibido de la oferta ${oferta.codigo}")
+        }
     }
 
     fun mostrar(oferta: OfertaDeCarrera) {

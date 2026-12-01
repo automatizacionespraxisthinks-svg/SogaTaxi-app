@@ -1058,6 +1058,7 @@ export class RidesService {
     // distancia y la tarifa, no con quién es.
     const [offer] = await this.db
       .select({
+        offerId: rideOffers.id,
         rideId: rideOffers.rideId,
         wave: rideOffers.wave,
         distanceKm: rideOffers.distanceKm,
@@ -1078,6 +1079,20 @@ export class RidesService {
       )
       .orderBy(desc(rideOffers.sentAt))
       .limit(1);
+
+    /*
+     * La aplicación la recibe aquí, en la respuesta (30/11/2026): es una
+     * entrega tan cierta como la del socket, y antes no quedaba anotada. El
+     * conductor que volvía de un túnel veía la oferta y el panel seguía
+     * diciendo «sin confirmar». Solo la primera vez.
+     */
+    if (offer) {
+      await this.db
+        .update(rideOffers)
+        .set({ recibidaAt: new Date() })
+        .where(and(eq(rideOffers.id, offer.offerId), isNull(rideOffers.recibidaAt)))
+        .catch(() => undefined);
+    }
 
     return { activeRide: null, pendingOffer: offer ?? null };
   }

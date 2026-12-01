@@ -189,10 +189,21 @@ export const api = {
  * la oferta sigue igual y el panel solo la verá «sin confirmar».
  */
 export function confirmarAviso(offerId: string, firma: string): void {
-  void fetch(`${API_BASE}/v1/driver/push/recibido`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ offerId, firma }),
-    keepalive: true,
-  }).catch(() => undefined);
+  // Hasta tres intentos (30/11/2026): con mala señal se perdía el único
+  // envío y el panel se quedaba en «sin confirmar» con la oferta en pantalla.
+  const enviar = (intento: number): void => {
+    void fetch(`${API_BASE}/v1/driver/push/recibido`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ offerId, firma }),
+      keepalive: true,
+    })
+      .then((r) => {
+        if (!r.ok && r.status >= 500) throw new Error(String(r.status));
+      })
+      .catch(() => {
+        if (intento < 3) window.setTimeout(() => enviar(intento + 1), 2000 * intento);
+      });
+  };
+  enviar(1);
 }

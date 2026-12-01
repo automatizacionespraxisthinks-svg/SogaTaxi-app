@@ -484,14 +484,24 @@ export class DispatchService {
     datos: Omit<Parameters<PushService['notifyOffer']>[1], 'offerId'>,
     reenvio = false,
   ): Promise<void> {
-    let estado: EstadoAviso;
+    // Antes del push: es la foto del momento en que salió por el socket.
+    const conectado = await this.realtime.conductorConectado(driverId);
+    let estado: EstadoAviso | 'solo_app';
     try {
       estado = await this.push.notifyOffer(driverId, { ...datos, offerId });
     } catch (error) {
       this.logger.warn({ err: error, driverId }, 'Aviso no entregado');
       estado = 'fallido';
     }
-    if (estado !== 'enviado') {
+    /*
+     * El aviso web no salió, pero la aplicación estaba conectada y la oferta
+     * le salió por ahí (30/11/2026). Es lo normal en la aplicación de Android,
+     * que no usa avisos web: el panel la marcaba «Sin avisos activos» en rojo
+     * a un conductor al que le estaba sonando. «Sin dispositivo» queda para
+     * cuando de verdad no había por dónde: ni aplicación conectada ni avisos.
+     */
+    if (estado !== 'enviado' && conectado) estado = 'solo_app';
+    if (estado !== 'enviado' && estado !== 'solo_app') {
       this.logger.warn({ driverId, rideId: datos.rideId, estado }, 'El aviso de la oferta no salió');
     }
     await this.db

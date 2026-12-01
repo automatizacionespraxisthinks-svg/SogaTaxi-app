@@ -286,7 +286,8 @@ export const rideOffers = pgTable(
      * Qué pasó con el aviso al teléfono (21/11/2026). Antes el panel decía
      * «notificado» con solo crear la oferta, aunque el aviso nunca saliera.
      *  - aviso: 'enviado' (el servicio de push lo aceptó), 'reenviado',
-     *    'sin_dispositivo' (el conductor no tiene avisos activados),
+     *    'sin_dispositivo' (ni aplicación conectada ni avisos activados),
+     *    'solo_app' (sin aviso web, pero salió por la aplicación conectada),
      *    'fallido' (el servicio lo rechazó) o 'apagado' (sin claves VAPID).
      *  - recibidaAt: cuando el teléfono confirmó que le llegó, por el aviso o
      *    por la aplicación abierta. Es la única prueba de entrega.
