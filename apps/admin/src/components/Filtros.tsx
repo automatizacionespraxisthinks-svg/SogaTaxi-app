@@ -323,7 +323,7 @@ export function RangoDeFechas({
 
   const error =
     !borrador.desde || !borrador.hasta
-      ? 'Elige las dos fechas.'
+      ? 'Elija las dos fechas.'
       : borrador.desde > borrador.hasta
         ? 'La fecha final va después de la inicial.'
         : diasDelRango(borrador.desde, borrador.hasta) > MAX_DIAS_INFORME

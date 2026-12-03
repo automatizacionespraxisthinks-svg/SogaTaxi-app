@@ -1,4 +1,4 @@
-import { RONDAS_DE_DESPACHO } from './ride';
+import { RONDAS_DE_DESPACHO, RONDAS_RURALES_DE_DESPACHO } from './ride';
 import { z } from 'zod';
 import { pointSchema } from './geo';
 
@@ -188,7 +188,7 @@ const palabraClave = z
   .refine((p) => normalizarParaBuscar(p).length >= 3, 'Cada palabra clave necesita al menos 3 letras');
 
 export const nuevoLugarSchema = z.object({
-  name: z.string().trim().min(3, 'Escribe al menos 3 letras').max(80),
+  name: z.string().trim().min(3, 'Escriba al menos 3 letras').max(80),
   /** Cómo lo nombran los clientes: «el parque», «la terminal», «donde Don Pacho». */
   aliases: z.array(palabraClave).max(MAX_PALABRAS_CLAVE, `Hasta ${MAX_PALABRAS_CLAVE} palabras clave`).default([]),
   point: pointSchema,
@@ -213,7 +213,7 @@ export const ZONA_POR_DEFECTO = {
 } as const;
 
 export const nuevaZonaSchema = z.object({
-  name: z.string().trim().min(3, 'Escribe al menos 3 letras').max(60),
+  name: z.string().trim().min(3, 'Escriba al menos 3 letras').max(60),
   kind: z.enum(['urbano', 'rural']),
   center: pointSchema,
   radiusKm: z.number().min(0.3, 'El radio mínimo es 0,3 km').max(15, 'El radio máximo es 15 km'),
@@ -249,15 +249,23 @@ const oleadaSchema = z.object({
  *    no se sabe dónde está. Y se le cierra el turno (30/11/2026), salvo que
  *    vaya en una carrera.
  */
+const rondasSchema = z
+  .array(oleadaSchema)
+  .length(3)
+  .refine((w) => [1, 2, 3].every((n) => w.some((o) => o.wave === n)), 'Faltan rondas')
+  .refine((w) => {
+    const orden = [...w].sort((a, b) => a.wave - b.wave);
+    return orden[0]!.radiusKm <= orden[1]!.radiusKm && orden[1]!.radiusKm <= orden[2]!.radiusKm;
+  }, 'Cada ronda busca más lejos que la anterior');
+
 export const ajustesDespachoSchema = z.object({
-  rondas: z
-    .array(oleadaSchema)
-    .length(3)
-    .refine((w) => [1, 2, 3].every((n) => w.some((o) => o.wave === n)), 'Faltan rondas')
-    .refine((w) => {
-      const orden = [...w].sort((a, b) => a.wave - b.wave);
-      return orden[0]!.radiusKm <= orden[1]!.radiusKm && orden[1]!.radiusKm <= orden[2]!.radiusKm;
-    }, 'Cada ronda busca más lejos que la anterior'),
+  /** Las rondas del casco urbano. */
+  rondas: rondasSchema,
+  /**
+   * Las rondas de las veredas (03/12/2026): todo lo que no es casco urbano.
+   * A quien no las mande (un panel viejo) se le ponen las de fábrica.
+   */
+  rondasRurales: rondasSchema.default(RONDAS_RURALES_DE_DESPACHO),
   lejanos: z.object({
     candidatos: z.number().int().min(0, 'No puede ser negativo').max(20, 'Máximo 20 taxis'),
     hastaKm: z.number().min(3, 'Mínimo 3 km').max(100, 'Máximo 100 km'),
@@ -269,6 +277,7 @@ export type AjustesDespacho = z.infer<typeof ajustesDespachoSchema>;
 
 export const AJUSTES_DESPACHO_DE_FABRICA: AjustesDespacho = {
   rondas: RONDAS_DE_DESPACHO,
+  rondasRurales: RONDAS_RURALES_DE_DESPACHO,
   lejanos: { candidatos: 3, hastaKm: 40, margenKm: 1 },
   // 20 desde el 30/11/2026 (eran 30): pasado este tiempo, además, se le
   // cierra el turno.

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash, randomUUID } from 'node:crypto';
 import { Queue } from 'bullmq';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -22,7 +23,13 @@ import { MAINTENANCE_QUEUE, PURGE_POSITIONS_JOB } from '../modules/maintenance/r
  */
 
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
+/** `/status` pide sesión de la oficina desde el 03/12/2026: una temporal para medir. */
+const USUARIO = randomUUID();
+const TOKEN = `token-e2e-purga-${randomUUID()}`;
+const sha = (texto: string) => createHash('sha256').update(texto).digest('hex');
 const FILAS = Number(process.argv[2] ?? 400_000);
+/** El mismo plazo que aplica la API: diez años si no se pone otro. */
+const PLAZO = Number(process.env.POSITION_RETENTION_DAYS ?? 3650);
 
 function assert(condition: boolean, message: string, context?: unknown): void {
   if (!condition) {
@@ -65,7 +72,7 @@ async function medir(durationMs: number): Promise<Latencias> {
   while (Date.now() < hasta) {
     const t0 = performance.now();
     try {
-      const response = await fetch(`${BASE}/status`);
+      const response = await fetch(`${BASE}/status`, { headers: { cookie: `tax_session=${TOKEN}` } });
       if (!response.ok) noOk++;
       await response.arrayBuffer();
     } catch {
@@ -105,6 +112,15 @@ async function main(): Promise<void> {
     max: 4,
   });
   const db = drizzle(pool, { schema, casing: 'snake_case' });
+  await pool.query(
+    `insert into users (id, email, name, password_hash, role, totp_enabled)
+     values ($1, $2, 'Prueba Purga', 'x', 'administrador', true)`,
+    [USUARIO, `e2e-purga-${USUARIO}@sogataxi.local`],
+  );
+  await pool.query(
+    `insert into sessions (id, user_id, token_hash, expires_at) values (gen_random_uuid(), $1, $2, now() + interval '1 hour')`,
+    [USUARIO, sha(TOKEN)],
+  );
 
   const queue = new Queue(MAINTENANCE_QUEUE, {
     connection: { url: process.env.REDIS_URL ?? 'redis://localhost:16379' },
@@ -115,8 +131,11 @@ async function main(): Promise<void> {
     const result = await db.execute<{ n: string }>(
       soloCaducadas
         ? sql`select count(*)::text as n from driver_positions
-               where recorded_at < now() - make_interval(days => 180)`
-        : sql`select count(*)::text as n from driver_positions`,
+               where recorded_at < now() - make_interval(days => ${PLAZO})`
+        : // Las lecturas sueltas más las ya empacadas: mientras corre la prueba
+          // el empacado puede pasar un turno cerrado a su paquete, y eso no es perder nada.
+          sql`select ((select count(*) from driver_positions)
+                    + (select coalesce(sum(puntos), 0) from driver_tracks))::text as n`,
     );
     return Number(result.rows[0]?.n ?? 0);
   };
@@ -142,8 +161,8 @@ async function main(): Promise<void> {
         ${driver!.id}::uuid,
         5.71 + random() / 100,
         -72.92 + random() / 100,
-        -- Repartidas entre hace 7 meses y hace 6 meses y pico: todas caducadas.
-        now() - make_interval(days => 185) - make_interval(secs => s * 10)
+        -- Todas más viejas que el plazo, desde cinco días después hacia atrás: caducadas.
+        now() - make_interval(days => ${PLAZO + 5}) - make_interval(secs => s * 10)
       from generate_series(1, ${FILAS}) as s
     `);
     const sembrado = Math.round(performance.now() - t0);
@@ -154,7 +173,7 @@ async function main(): Promise<void> {
       total - antesDeSembrar === FILAS,
       `sembradas en ${(sembrado / 1000).toFixed(1)} s · ${total.toLocaleString('es')} filas en total`,
     );
-    assert(caducadas >= FILAS, `${caducadas.toLocaleString('es')} están fuera del plazo de 180 días`);
+    assert(caducadas >= FILAS, `${caducadas.toLocaleString('es')} están fuera del plazo de ${PLAZO} días`);
 
     console.log('\n2. Latencia de la API en reposo');
     // Esta referencia se toma DESPUÉS de sembrar, así que sale peor de lo que
@@ -237,13 +256,15 @@ async function main(): Promise<void> {
 
     const detalle = fila!.after as { filas: number; lotes: number; plazoDias: number };
     assert(detalle.filas > 0, `con ${detalle.filas.toLocaleString('es')} filas en ${detalle.lotes} lotes`);
-    assert(detalle.plazoDias === 180, `y el plazo aplicado: ${detalle.plazoDias} días`);
+    assert(detalle.plazoDias === PLAZO, `y el plazo aplicado: ${detalle.plazoDias} días`);
 
     const vivas = await contar();
     assert(vivas === antesDeSembrar, `las posiciones dentro de plazo siguen ahí (${vivas})`);
 
     console.log('\nTodo correcto.\n');
   } finally {
+    await pool.query('delete from sessions where user_id = $1', [USUARIO]).catch(() => undefined);
+    await pool.query('delete from users where id = $1', [USUARIO]).catch(() => undefined);
     await queue.close();
     await pool.end();
   }

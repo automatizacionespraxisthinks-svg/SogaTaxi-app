@@ -19,7 +19,10 @@ import { toRide, type ApiRide } from '../api/mappers';
 import { useExportar } from '../api/exportaciones';
 import { usePuede } from '../api/queries';
 import { RideDetail } from '../components/RideDetail';
-import { actions, loadRideDetail, useLive } from '../live/store';
+import { BotonRelanzar } from '../components/BotonRelanzar';
+import { Reservas } from '../components/Reservas';
+import { cuandoEs } from '../api/reservas';
+import { loadRideDetail, useLive } from '../live/store';
 
 /**
  * Carreras: el listado para buscar y revisar (rehecho el 29/11/2026).
@@ -32,7 +35,7 @@ import { actions, loadRideDetail, useLive } from '../live/store';
  */
 
 type Periodo = 'hoy' | 'ayer' | '7d' | 'rango';
-type Filtro = 'todas' | 'activas' | 'finalizadas' | 'canceladas' | 'sin-taxi';
+type Filtro = 'todas' | 'activas' | 'reservas' | 'finalizadas' | 'canceladas' | 'sin-taxi';
 
 const ABIERTAS = new Set<RideStatus>(OPEN_RIDE_STATUSES);
 
@@ -42,6 +45,8 @@ const sinTaxi = (r: Ride) => r.status === 'UNASSIGNED' || (r.status === 'CANCELL
 const FILTROS: { value: Filtro; label: string; match: (r: Ride) => boolean }[] = [
   { value: 'todas', label: 'Todas', match: () => true },
   { value: 'activas', label: 'Activas', match: (r) => ABIERTAS.has(r.status) },
+  // Las reservas no son del periodo: son las que esperan su hora, sea cuando sea.
+  { value: 'reservas', label: 'Reservas', match: (r) => r.status === 'SCHEDULED' },
   { value: 'finalizadas', label: 'Finalizadas', match: (r) => r.status === 'COMPLETED' },
   { value: 'canceladas', label: 'Canceladas', match: (r) => r.status === 'CANCELLED' && !sinTaxi(r) },
   { value: 'sin-taxi', label: 'Sin taxi', match: sinTaxi },
@@ -49,6 +54,7 @@ const FILTROS: { value: Filtro; label: string; match: (r: Ride) => boolean }[] =
 
 /** Como se le dice a cada estado en la oficina. */
 const ETIQUETA: Record<RideStatus, string> = {
+  SCHEDULED: 'Reservada',
   PENDING: 'Recibida',
   NOTIFIED: 'Buscando taxi',
   UNASSIGNED: 'Sin taxi',
@@ -161,10 +167,31 @@ export function Carreras() {
     refetchInterval: incluyeHoy ? 12_000 : false,
     placeholderData: (previo) => previo,
   });
+  /*
+   * Las reservas pendientes (02/12/2026) se piden aparte: son para una hora
+   * que todavía no llega, así que no caben en «hoy» ni en «ayer». Vienen
+   * todas las que esperan, de la más próxima a la más lejana.
+   */
+  const pendientes = useQuery({
+    queryKey: ['reservas'],
+    queryFn: async () =>
+      (await api.get<ApiRide[]>('/v1/admin/rides?status=SCHEDULED&limit=500'))
+        .map(toRide)
+        .sort((a, b) => (a.scheduledFor ?? '').localeCompare(b.scheduledFor ?? '')),
+    refetchInterval: 15_000,
+    placeholderData: (previo) => previo,
+  });
+  const reservas = pendientes.data ?? [];
+  const actualizar = () => {
+    void pendientes.refetch();
+    void consulta.refetch();
+  };
+
   // Una carrera nueva en vivo: se vuelve a preguntar para que aparezca ya.
   const laMasNueva = vivas[0]?.id;
   useEffect(() => {
     if (incluyeHoy) void consulta.refetch();
+    void pendientes.refetch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [laMasNueva]);
 
@@ -182,14 +209,41 @@ export function Carreras() {
     () => (zoneId ? delPeriodo.filter((r) => r.zoneId === zoneId) : delPeriodo),
     [delPeriodo, zoneId],
   );
+  /*
+   * Las abiertas creadas antes del periodo (03/12/2026): una carrera pedida a
+   * las 23:55 y todavía en curso —o sin taxi— pasada la medianoche no salía
+   * en «Hoy», aunque seguía en la calle. Salen del estado en vivo, que trae
+   * todas las abiertas, y son parte de la base de todos los filtros y de sus
+   * cuentas («Todas», «Activas», «Sin taxi»…), no solo de «Activas». Con
+   * búsqueda o filtro de operadora no se añaden: esos filtros los aplica la API.
+   */
+  const base = useMemo(() => {
+    if (!incluyeHoy || buscado || operadora) return enLaZona;
+    const yaEstan = new Set(delPeriodo.map((r) => r.id));
+    const deAntes = vivas.filter(
+      (r) => ABIERTAS.has(r.status) && !yaEstan.has(r.id) && (!zoneId || r.zoneId === zoneId),
+    );
+    return deAntes.length === 0 ? enLaZona : [...enLaZona, ...deAntes];
+  }, [enLaZona, delPeriodo, vivas, incluyeHoy, buscado, operadora, zoneId]);
   const cuentas = useMemo(
-    () => Object.fromEntries(FILTROS.map((f) => [f.value, enLaZona.filter(f.match).length])) as Record<Filtro, number>,
-    [enLaZona],
+    () =>
+      ({
+        ...Object.fromEntries(FILTROS.map((f) => [f.value, base.filter(f.match).length])),
+        // Todas las que esperan, no solo las reservadas en este periodo.
+        reservas: reservas.length,
+      }) as Record<Filtro, number>,
+    [base, reservas.length],
   );
   const activo = FILTROS.find((f) => f.value === filtro) ?? FILTROS[0]!;
-  const filas = useMemo(() => enLaZona.filter(activo.match), [enLaZona, activo]);
+  const filas = useMemo(() => base.filter(activo.match), [base, activo]);
 
-  const selected = delPeriodo.find((r) => r.id === rideId) ?? vivas.find((r) => r.id === rideId) ?? null;
+  const verReservas = filtro === 'reservas';
+  // La ficha con todo su detalle (la que trae `vivas`) antes que la fila del listado.
+  const selected =
+    delPeriodo.find((r) => r.id === rideId) ??
+    vivas.find((r) => r.id === rideId) ??
+    reservas.find((r) => r.id === rideId) ??
+    null;
   // Una carrera abierta por su enlace puede no estar en el periodo que se ve.
   useEffect(() => {
     if (rideId && !selected) void loadRideDetail(rideId).catch(() => undefined);
@@ -290,6 +344,8 @@ export function Carreras() {
                     : RIDE_STATUSES.filter((s) =>
                         filtro === 'activas'
                           ? ABIERTAS.has(s)
+                          : filtro === 'reservas'
+                            ? s === 'SCHEDULED'
                           : filtro === 'finalizadas'
                             ? s === 'COMPLETED'
                             : filtro === 'canceladas'
@@ -307,6 +363,22 @@ export function Carreras() {
         ) : null}
       </div>
 
+      {verReservas ? (
+        <Card flush className="overflow-hidden">
+          <Reservas
+            reservas={reservas}
+            cargando={pendientes.isLoading}
+            onCambio={actualizar}
+            onAbrir={(ride) => navigate({ pathname: `/carreras/${ride.id}`, search: location.search })}
+          />
+          {reservas.length > 0 ? (
+            <p className="border-t border-line px-4 py-2 text-micro text-ink-muted">
+              {reservas.length} {reservas.length === 1 ? 'reserva espera' : 'reservas esperan'} su hora · cada una sale a buscar
+              taxi sola, al más cercano. El periodo de arriba no las filtra.
+            </p>
+          ) : null}
+        </Card>
+      ) : (
       <Card flush className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[60rem] text-left">
@@ -359,6 +431,7 @@ export function Carreras() {
           </p>
         )}
       </Card>
+      )}
 
       <Sheet
         open={selected !== null}
@@ -386,7 +459,8 @@ function Fila({
   puedeRelanzar: boolean;
   onAbrir: () => void;
 }) {
-  const abierta = ABIERTAS.has(ride.status);
+  // Una reserva todavía se puede llamar: su celular se ve completo.
+  const abierta = ABIERTAS.has(ride.status) || ride.status === 'SCHEDULED';
   const esSinTaxi = sinTaxi(ride);
   const cerrada = ride.status === 'COMPLETED' || ride.status === 'CANCELLED';
 
@@ -416,6 +490,8 @@ function Fila({
         : `${QUIEN_CANCELO[ride.cancelledBy ?? ''] ?? 'Cancelada'}${ride.cancelReason ? `: «${ride.cancelReason}»` : ''}`
       : ride.status === 'UNASSIGNED'
         ? `${ride.waveLog?.length ?? 0} ${ride.waveLog?.length === 1 ? 'ronda' : 'rondas'}, nadie aceptó`
+        : ride.status === 'SCHEDULED' && ride.scheduledFor
+          ? `Para ${cuandoEs(ride.scheduledFor).toLowerCase()}`
         : [ride.dropoff?.text ? `→ ${ride.dropoff.text}` : '', exige, ride.pickup.reference ?? ''].filter(Boolean).join(' · ');
 
   const franja = esSinTaxi
@@ -472,16 +548,7 @@ function Fila({
       </Td>
       <Td className="max-w-52">
         {ride.status === 'UNASSIGNED' && puedeRelanzar ? (
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={(e) => {
-              e.stopPropagation();
-              void actions.relaunch(ride.id).catch(() => undefined);
-            }}
-          >
-            Relanzar
-          </Button>
+          <BotonRelanzar rideId={ride.id} code={ride.code} />
         ) : ride.vehiclePlate ? (
           <>
             <span className="flex flex-wrap items-center gap-1.5">

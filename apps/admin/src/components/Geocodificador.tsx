@@ -5,6 +5,7 @@ import { formatDateTime, formatRelative } from '@tax/shared';
 import { Banner, Button, SectionLabel, Sheet, StatusPill, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { usePuede } from '../api/queries';
+import { SeVaSolo } from './SeVaSolo';
 
 /**
  * El geocodificador de Google, a la vista como las líneas de WhatsApp.
@@ -33,7 +34,7 @@ interface Estado {
   ultimaPrueba: Prueba | null;
   hoy: Uso;
   mes: Uso & { mes: string; dias: number };
-  historial: Array<Pick<Uso, 'dia' | 'consultasAGoogle' | 'direcciones' | 'municipios' | 'pruebas'>>;
+  historial: Array<Pick<Uso, 'dia' | 'consultasAGoogle' | 'direcciones' | 'inversas' | 'municipios' | 'pruebas'>>;
   /** `false` si Redis no respondió: las cifras son solo las del proceso. */
   persistente: boolean;
 }
@@ -44,6 +45,12 @@ interface Uso {
   /** Lo que Google cobra: cada llamada, sea cual sea su resultado. */
   consultasAGoogle: number;
   direcciones: number;
+  /**
+   * Punto → dirección, cuando se marca el punto en el mapa de «Nueva
+   * carrera». Con contador propio desde el 02/12/2026; hasta ese día se
+   * sumaban a `direcciones`. Una API sin actualizar no lo manda.
+   */
+  inversas?: number;
   municipios: number;
   pruebas: number;
   ubicadas: number;
@@ -68,19 +75,19 @@ export const ESTADO_DE_GOOGLE: Record<Estado['estado'], { etiqueta: string; tono
   sin_verificar: {
     etiqueta: 'probando',
     tono: 'neutral',
-    texto: 'Hay clave de Google, pero todavía no ha respondido. Se prueba sola al arrancar la API.',
+    texto: 'Hay clave de Google, pero todavía no ha respondido. Se prueba sola al arrancar el servidor.',
   },
   sin_clave: {
     etiqueta: 'sin Google',
     tono: 'warning',
     texto:
-      'Falta GOOGLE_GEOCODING_API_KEY en la API. Toda dirección escrita queda «sin ubicar» y se despacha desde el punto de partida; solo se ubican las ubicaciones compartidas y los lugares del catálogo.',
+      'Falta la clave de Google en el servidor: avise al técnico. Toda dirección escrita queda «sin ubicar» y se despacha desde el punto de partida; solo se ubican las ubicaciones compartidas y los lugares del catálogo.',
   },
   rechazada: {
     etiqueta: 'Google rechaza la clave',
     tono: 'critical',
     texto:
-      'Google rechazó la clave. Suele ser la restricción de IP, la API sin habilitar o la facturación. Mientras tanto, las direcciones escritas quedan «sin ubicar».',
+      'Google rechazó la clave. Suele ser un ajuste de la cuenta de Google o la facturación: avise al técnico. Mientras tanto, las direcciones escritas quedan «sin ubicar».',
   },
   sin_respuesta: {
     etiqueta: 'Google no responde',
@@ -128,7 +135,7 @@ export function IndicadorDeDirecciones() {
           Direcciones · {e.etiqueta}
         </StatusPill>
       </button>
-      <Sheet open={abierto} onClose={() => setAbierto(false)} title="Ubicación de direcciones" subtitle="Google Geocoding">
+      <Sheet open={abierto} onClose={() => setAbierto(false)} title="Ubicación de direcciones" subtitle="Google">
         <DetalleDeGoogle estado={geo.data} />
       </Sheet>
     </>
@@ -139,31 +146,38 @@ export function IndicadorDeDirecciones() {
 export function GeocodificadorCaido() {
   const geo = useGeocodificador();
   const [abierto, setAbierto] = useState(false);
+  // El letrero se quita solo a los 4 segundos (03/12/2026); vuelve si el
+  // estado cambia. El detalle sigue en Sistema.
+  const [quitado, setQuitado] = useState<string | null>(null);
   const estado = geo.data?.estado;
   if (estado !== 'rechazada' && estado !== 'sin_respuesta') return null;
 
   return (
-    <div className="px-5 pt-3">
-      <Banner
-        tone="critical"
-        icon={<MapPinned className="size-4" />}
-        action={
-          <button
-            type="button"
-            onClick={() => setAbierto(true)}
-            className="text-caption font-medium underline underline-offset-2"
+    <>
+      {quitado === estado ? null : (
+        <SeVaSolo key={estado} className="px-5 pt-3" alCerrar={() => setQuitado(estado)}>
+          <Banner
+            tone="critical"
+            icon={<MapPinned className="size-4" />}
+            action={
+              <button
+                type="button"
+                onClick={() => setAbierto(true)}
+                className="text-caption font-medium underline underline-offset-2"
+              >
+                Ver detalle
+              </button>
+            }
           >
-            Ver detalle
-          </button>
-        }
-      >
-        <span className="font-medium">{ESTADO_DE_GOOGLE[estado].etiqueta}.</span> Las direcciones escritas quedan
-        «sin ubicar» hasta que vuelva a funcionar.
-      </Banner>
-      <Sheet open={abierto} onClose={() => setAbierto(false)} title="Ubicación de direcciones" subtitle="Google Geocoding">
+            <span className="font-medium">{ESTADO_DE_GOOGLE[estado].etiqueta}.</span> Las direcciones escritas quedan
+            «sin ubicar» hasta que vuelva a funcionar.
+          </Banner>
+        </SeVaSolo>
+      )}
+      <Sheet open={abierto} onClose={() => setAbierto(false)} title="Ubicación de direcciones" subtitle="Google">
         <DetalleDeGoogle estado={geo.data!} />
       </Sheet>
-    </div>
+    </>
   );
 }
 
@@ -241,7 +255,7 @@ export function DetalleDeGoogle({ estado }: { estado: Estado }) {
             ) : null}
           </dl>
         ) : (
-          <p className="text-caption text-ink-muted">Todavía no se ha probado desde que arrancó la API.</p>
+          <p className="text-caption text-ink-muted">Todavía no se ha probado desde que arrancó el servidor.</p>
         )}
         {puedeProbar ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -260,7 +274,7 @@ export function DetalleDeGoogle({ estado }: { estado: Estado }) {
 
       {!estado.persistente ? (
         <Banner tone="warning">
-          No se pudo leer el registro de uso en Redis: las cifras son solo las de este proceso de la API.
+          No se pudo leer el registro de uso: las cifras son solo las desde el último arranque del servidor.
         </Banner>
       ) : null}
 
@@ -282,8 +296,9 @@ export function DetalleDeGoogle({ estado }: { estado: Estado }) {
           ))}
         </dl>
         <p className="text-micro text-ink-muted">
-          De las {hoy.consultasAGoogle} consultas: {hoy.direcciones} de direcciones escritas, {hoy.municipios} para saber
-          si una ubicación compartida es de Sogamoso y {hoy.pruebas} de prueba de la clave.
+          De las {hoy.consultasAGoogle} consultas: {hoy.direcciones} de direcciones escritas (con sus esquinas),{' '}
+          {hoy.inversas ?? 0} de puntos marcados en el mapa, {hoy.municipios} para saber si una ubicación compartida es
+          de Sogamoso y {hoy.pruebas} de prueba de la clave.
         </p>
       </div>
 
@@ -293,8 +308,12 @@ export function DetalleDeGoogle({ estado }: { estado: Estado }) {
           <p className="text-micro text-ink-muted">Consultas a Google</p>
           <p className="tnum mt-0.5 text-title font-semibold text-ink">{mes.consultasAGoogle}</p>
           <p className="mt-1 text-micro text-ink-muted">
-            {mes.direcciones} de direcciones · {mes.municipios} de municipio · {mes.pruebas} de prueba ·{' '}
-            {mes.desdeCache} desde la caché (no se pagan)
+            {mes.direcciones} de direcciones · {mes.inversas ?? 0} de puntos del mapa · {mes.municipios} de municipio ·{' '}
+            {mes.pruebas} de prueba · {mes.desdeCache} desde la caché (no se pagan)
+          </p>
+          {/* 02/12/2026: antes los puntos del mapa se contaban como direcciones. */}
+          <p className="mt-1 text-micro text-ink-muted">
+            Hasta el 2 de diciembre de 2026 los puntos marcados en el mapa se contaban dentro de «direcciones».
           </p>
         </div>
       </div>
@@ -305,7 +324,7 @@ export function DetalleDeGoogle({ estado }: { estado: Estado }) {
       </div>
 
       <p className="text-micro text-ink-muted">
-        Cada llamada a Google se anota al hacerse y queda guardada un año, aunque la API se reinicie. «Consultas a
+        Cada llamada a Google se anota al hacerse y queda guardada un año, aunque el servidor se reinicie. «Consultas a
         Google» es lo que Google cobra; lo que sale de la caché no se paga: cada dirección y cada municipio se guardan
         30 días.
       </p>
@@ -323,7 +342,7 @@ function Historial({ dias }: { dias: Estado['historial'] }) {
         <li
           key={d.dia}
           className="grid grid-cols-[3.5rem_1fr_2.5rem] items-center gap-2 text-caption"
-          title={`${d.direcciones} de direcciones · ${d.municipios} de municipio · ${d.pruebas} de prueba`}
+          title={`${d.direcciones} de direcciones · ${d.inversas ?? 0} de puntos del mapa · ${d.municipios} de municipio · ${d.pruebas} de prueba`}
         >
           <span className="text-ink-muted">{diaCorto(d.dia)}</span>
           <span className="h-2 rounded-full bg-surface-sunk">

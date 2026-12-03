@@ -90,7 +90,7 @@ async function main() {
     const csv = readFileSync(pines, 'utf8').replace(/^﻿/, '').trim().split('\n');
     assert(csv.length === 5 && csv[0] === 'Código;Nombre;Móvil;PIN', `el CSV trae los 4 conductores nuevos (${csv.length - 1})`, csv[0]);
     const filas = csv.slice(1).map((l) => l.split(';'));
-    assert(filas.every((f) => /^\d+$/.test(f[0]!) && /^\d{4}$/.test(f[3]!)), 'cada uno con código numérico y PIN de 4 dígitos');
+    assert(filas.every((f) => /^\d+$/.test(f[0]!) && /^[A-Z0-9]{6}$/.test(f[3]!)), 'cada uno con código numérico y código de acceso de 6 caracteres');
     const relevo = filas.find((f) => f[1] === 'Prueba Listado Relevo');
     assert(relevo?.[2] === '901 (relevador) / 902 (relevador)', `el relevador compartido sale en sus dos móviles (${relevo?.[2]})`);
 
@@ -115,12 +115,12 @@ async function main() {
     );
     assert(vinculos.length === 5, `y 5 vínculos (${vinculos.length})`, vinculos);
 
-    console.log('\n3. Un conductor nuevo entra a la PWA con su código, la placa y el PIN');
+    console.log('\n3. Un conductor nuevo entra con su cédula y el código de acceso que le tocó');
     const uno = filas.find((f) => f[1] === 'Prueba Listado Uno')!;
     const acceso = await fetch(`${BASE}/v1/auth/driver`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: uno[0], plate: 'ZZA901', pin: uno[3], device: 'prueba del listado', install: 'e2e-listado-maestro' }),
+      body: JSON.stringify({ code: '9100000011', pin: uno[3], device: 'prueba del listado', install: 'e2e-listado-maestro' }),
     });
     assert(acceso.ok, `entra (HTTP ${acceso.status})`);
 

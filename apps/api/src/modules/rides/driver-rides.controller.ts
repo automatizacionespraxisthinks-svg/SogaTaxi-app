@@ -20,7 +20,44 @@ import { FleetService } from '../fleet/fleet.service';
 import { FotosService } from './fotos.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 
-const atSchema = z.object({ at: pointSchema.optional() });
+/*
+ * `haceSeg` (03/12/2026): cuántos segundos hace que el conductor tocó el
+ * botón. Lo manda la cola de etapas guardadas sin señal. Antes la hora era
+ * la de llegada al servidor: una carrera hecha entera sin señal llegaba con
+ * «a bordo» y «finalizar» en el mismo segundo, «finalizar» se rechazaba por
+ * «falta tiempo» y la carrera volvía a estar abierta con el pasajero ya
+ * abajo. Va en segundos transcurridos, no en hora del teléfono: así un reloj
+ * mal puesto no cambia nada.
+ */
+const atSchema = z.object({
+  at: pointSchema.optional(),
+  haceSeg: z.number().int().min(0).max(12 * 3600).optional(),
+});
+
+/**
+ * La hora en que el conductor marcó la etapa: ahora menos `haceSeg`, nunca
+ * antes de la etapa anterior. Así no se puede usar para saltarse el tiempo
+ * mínimo a bordo más allá de lo que de verdad pasó.
+ */
+function horaMarcada(
+  haceSeg: number | undefined,
+  piso: Date | null | undefined,
+  conSenalHastaMs: number | null = null,
+): Date {
+  const ahora = Date.now();
+  let marcada = ahora - (haceSeg ?? 0) * 1000;
+  /*
+   * Y nunca más de dos minutos antes de que el teléfono dejara de mandar
+   * ubicaciones (03/12/2026, `FleetService.pisoDeEtapa`): la última que
+   * llegó, o el comienzo del hueco sin señal del que acaba de volver. Si el
+   * toque de verdad fue sin señal, cae dentro del hueco y este piso no lo
+   * recorta. Si el teléfono tenía señal, `haceSeg` no sirve para fechar
+   * hacia atrás una etapa y saltarse el tiempo mínimo a bordo.
+   */
+  if (conSenalHastaMs !== null) marcada = Math.max(marcada, conSenalHastaMs - MARGEN_SIN_SENAL_MS);
+  return new Date(Math.min(ahora, Math.max(marcada, piso?.getTime() ?? marcada)));
+}
+const MARGEN_SIN_SENAL_MS = 2 * 60_000;
 const cancelarSchema = cancelacionConductorSchema.and(atSchema);
 
 /**
@@ -33,6 +70,15 @@ const cancelarSchema = cancelacionConductorSchema.and(atSchema);
 @UseGuards(DriverGuard)
 export class DriverRidesController {
   private readonly env = loadEnv();
+
+  /**
+   * Desde cuándo (ms) se puede fechar la etapa, o null si no se sabe o no
+   * hace falta (sin `haceSeg`). Ver `FleetService.pisoDeEtapa`.
+   */
+  private async conSenalHasta(driverId: string, haceSeg: number | undefined): Promise<number | null> {
+    if (!haceSeg) return null;
+    return this.fleet.pisoDeEtapa(driverId).catch(() => null);
+  }
 
   constructor(
     private readonly rides: RidesService,
@@ -69,17 +115,26 @@ export class DriverRidesController {
   @Get('me')
   async me(@Req() request: FastifyRequest) {
     const driver = requireDriver(request);
+    // Si su sanción automática ya se cumplió, vuelve a disponible ya, no
+    // cuando pase el barrido (03/12/2026): si no, la app veía la sanción
+    // vencida con el turno todavía en pausa y se quedaba en «En pausa»
+    // mientras el despacho ya le mandaba ofertas.
+    await this.fleet.reactivarSancionesCumplidas(driver.id).catch(() => 0);
 
-    const [session, shift, totals, documentos] = await Promise.all([
+    const [session, shift, totals, documentos, suspendidoHasta] = await Promise.all([
       this.rides.driverSession(driver.id),
       this.fleet.currentShift(driver.id),
       this.fleet.todayTotals(driver.id),
       this.fleet.avisosParaElConductor(driver.id),
+      this.fleet.suspensionDe(driver.id),
     ]);
 
     return {
       driver: { id: driver.id, code: driver.code, name: driver.name },
       shift,
+      // Hasta cuándo dura la sanción automática (03/12/2026): el turno sigue
+      // en pausa y vuelve solo a «disponible» a esa hora. Nulo si no hay.
+      suspendidoHasta: suspendidoHasta?.toISOString() ?? null,
       // Si el turno se le cerró solo (30/11/2026), el porqué; nulo si no.
       turnoCerrado: shift ? null : await this.fleet.cierreAutomaticoDe(driver.id),
       totals,
@@ -170,6 +225,7 @@ export class DriverRidesController {
   ) {
     const driver = requireDriver(request);
     const ride = await this.ownRide(rideId, driver.id);
+    if (yaPaso(ride.status, 'DRIVER_ARRIVED')) return ride;
 
     let note: string | undefined;
     if (body.at && ride.pickupLat && ride.pickupLng && ride.pickupSource !== 'sin_ubicar') {
@@ -183,7 +239,7 @@ export class DriverRidesController {
     return this.rides.transition(rideId, 'DRIVER_ARRIVED', actorFrom(request), {
       note,
       at: body.at,
-      patch: { arrivedAt: new Date() },
+      patch: { arrivedAt: horaMarcada(body.haceSeg, ride.assignedAt, await this.conSenalHasta(driver.id, body.haceSeg)) },
       event: { type: 'ride.driver_arrived' },
     });
   }
@@ -195,12 +251,19 @@ export class DriverRidesController {
     @Body(zodBody(atSchema)) body: z.infer<typeof atSchema>,
   ) {
     const driver = requireDriver(request);
-    await this.ownRide(rideId, driver.id);
+    const ride = await this.ownRide(rideId, driver.id);
+    if (yaPaso(ride.status, 'IN_PROGRESS')) return ride;
 
     return this.rides.transition(rideId, 'IN_PROGRESS', actorFrom(request), {
       note: 'Pasajero a bordo',
       at: body.at,
-      patch: { startedAt: new Date() },
+      patch: {
+        startedAt: horaMarcada(
+          body.haceSeg,
+          ride.arrivedAt ?? ride.assignedAt,
+          await this.conSenalHasta(driver.id, body.haceSeg),
+        ),
+      },
       event: { type: 'ride.started' },
     });
   }
@@ -213,6 +276,7 @@ export class DriverRidesController {
   ) {
     const driver = requireDriver(request);
     const ride = await this.ownRide(rideId, driver.id);
+    if (yaPaso(ride.status, 'COMPLETED')) return ride;
 
     /*
      * Tiempo mínimo a bordo. La PWA tiene el botón bloqueado esos minutos,
@@ -221,8 +285,13 @@ export class DriverRidesController {
      * antes desde el panel, que es otra ruta: para eso está.
      */
     const minimoMs = this.env.MIN_DURACION_CARRERA_MIN * 60_000;
+    const finalizada = horaMarcada(
+      body.haceSeg,
+      ride.startedAt ?? ride.arrivedAt ?? ride.assignedAt,
+      await this.conSenalHasta(driver.id, body.haceSeg),
+    );
     if (ride.status === 'IN_PROGRESS' && ride.startedAt) {
-      const faltanMs = ride.startedAt.getTime() + minimoMs - Date.now();
+      const faltanMs = ride.startedAt.getTime() + minimoMs - finalizada.getTime();
       if (faltanMs > 0) {
         const minutos = Math.ceil(faltanMs / 60_000);
         throw new AppError(
@@ -244,7 +313,7 @@ export class DriverRidesController {
     const updated = await this.rides.transition(rideId, 'COMPLETED', actorFrom(request), {
       at: body.at,
       note: cierre.note,
-      patch: { finishedAt: new Date(), ...cierre.patch },
+      patch: { finishedAt: finalizada, ...cierre.patch },
       event: {
         type: 'ride.completed',
         payload: { distanceKm: cierre.patch.distanceKm },
@@ -292,7 +361,7 @@ export class DriverRidesController {
     if (body.motivo === 'cliente_no_aparece' && !puedeMarcarClienteNoAparece(ride.status)) {
       throw new AppError(
         'INVALID_TRANSITION',
-        'Para marcar que el cliente no aparece, primero tiene que llegar al punto y pulsar «Llegué».',
+        'Para marcar que el cliente no aparece, primero tienes que llegar al punto y tocar «Llegué».',
       );
     }
 
@@ -333,6 +402,19 @@ export class DriverRidesController {
     }
     return ride;
   }
+}
+
+/**
+ * La etapa ya estaba dada. El celular reintenta cuando se le cae la señal a
+ * mitad de camino: la primera vez sí llegó y lo que se perdió fue la
+ * respuesta. Se le contesta con la carrera como está, sin error y sin tocar
+ * nada: antes recibía un rechazo y la aplicación tiraba la etapa, o le
+ * mostraba al conductor un fallo de algo que había salido bien.
+ */
+const ORDEN_DE_ETAPAS = ['DRIVER_ARRIVED', 'IN_PROGRESS', 'COMPLETED'] as const;
+export function yaPaso(estado: string, etapa: (typeof ORDEN_DE_ETAPAS)[number]): boolean {
+  const va = (ORDEN_DE_ETAPAS as readonly string[]).indexOf(estado);
+  return va >= ORDEN_DE_ETAPAS.indexOf(etapa);
 }
 
 function requireDriver(request: FastifyRequest) {

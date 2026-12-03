@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claveDeLimite, esAcceso } from '../common/limite';
+import { claveDeLimite, esAcceso, esPosicion, rutaDeLimite } from '../common/limite';
 
 const IP = '181.52.10.7';
 const TOKEN_A = 'a'.repeat(43);
@@ -17,6 +17,17 @@ describe('a nombre de quién se cuenta el límite de tasa', () => {
     const enWifi = claveDeLimite({ url: '/v1/driver/rides/x/accept', ip: '10.0.0.4', authorization: `Bearer ${TOKEN_A}` });
     const enDatos = claveDeLimite({ url: '/v1/driver/shift/open', ip: IP, authorization: `Bearer ${TOKEN_A}` });
     expect(enWifi).toBe(enDatos);
+  });
+
+  it('las posiciones tienen su propio cubo: no le quitan cupo a «Aceptar»', () => {
+    const posicion = claveDeLimite({ url: '/v1/driver/position', ip: IP, authorization: `Bearer ${TOKEN_A}` });
+    const aceptar = claveDeLimite({ url: '/v1/driver/rides/x/accept', ip: IP, authorization: `Bearer ${TOKEN_A}` });
+    expect(posicion).not.toBe(aceptar);
+    expect(posicion.startsWith('pos:')).toBe(true);
+    // Y siguen siendo por conductor, no por IP.
+    expect(posicion).not.toBe(claveDeLimite({ url: '/v1/driver/position', ip: IP, authorization: `Bearer ${TOKEN_B}` }));
+    expect(esPosicion('/v1/driver/position?x=1')).toBe(true);
+    expect(esPosicion('/v1/driver/rides/me')).toBe(false);
   });
 
   it('el token no queda escrito en la clave', () => {
@@ -47,5 +58,18 @@ describe('a nombre de quién se cuenta el límite de tasa', () => {
     expect(esAcceso('/v1/auth/session?next=/')).toBe(true);
     expect(esAcceso('/v1/auth/me')).toBe(false);
     expect(esAcceso('/v1/driver/position')).toBe(false);
+  });
+
+  it('decide con la ruta resuelta, no con la url codificada', () => {
+    // `POST /v1/auth/%73ession` llega al acceso de la oficina: debe contarse como acceso.
+    const peticion = { url: '/v1/auth/%73ession', routeOptions: { url: '/v1/auth/session' } };
+    expect(esAcceso(peticion.url)).toBe(false);
+    expect(rutaDeLimite(peticion)).toBe('/v1/auth/session');
+    expect(claveDeLimite({ url: rutaDeLimite(peticion), ip: IP })).toBe(`acceso:${IP}`);
+    const posicion = { url: '/v1/driver/%70osition', routeOptions: { url: '/v1/driver/position' } };
+    expect(esPosicion(rutaDeLimite(posicion))).toBe(true);
+    // Sin ruta resuelta (un 404), queda la url.
+    expect(rutaDeLimite({ url: '/no/existe' })).toBe('/no/existe');
+    expect(rutaDeLimite({ url: '/no/existe', routeOptions: {} })).toBe('/no/existe');
   });
 });

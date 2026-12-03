@@ -97,7 +97,7 @@ export function CancelarCarrera({
                   el aviso con el motivo.
                 </p>
                 <p className={cn(TONE_CLASS.warning, 'mt-3 rounded-lg border border-[var(--tone-line)] bg-[var(--tone-bg)] px-4 py-3 text-lg font-semibold leading-snug text-ink')}>
-                  Cancelar una carrera ya aceptada sin una causa mayor lo suspende {MINUTOS_DE_SANCION_POR_CANCELAR} minutos.
+                  Cancelar una carrera ya aceptada sin una causa mayor te suspende {MINUTOS_DE_SANCION_POR_CANCELAR} minutos.
                   También la segunda cancelación del día.
                 </p>
 

@@ -11,7 +11,7 @@ import { sembrarZonas } from '../db/datos-base';
  *
  * Deliberadamente NO crea conductores, ni vehículos, ni usuarios, ni líneas
  * de WhatsApp. Ese es el trabajo de `seed.ts`, que siembra cinco conductores
- * con el PIN `4821` y una oficina con contraseña de ejemplo: perfecto para
+ * con el PIN `SG4821` y una oficina con contraseña de ejemplo: perfecto para
  * desarrollar y un agujero de seguridad si toca la base real.
  *
  * Es idempotente: repetirlo no duplica nada.

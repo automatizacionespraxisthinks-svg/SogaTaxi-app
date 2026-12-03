@@ -146,7 +146,12 @@ export class RidesController {
   // Solo este: `Scopes` pide cualquiera de los que se le pasen, no todos.
   @Scopes('rides:list')
   list(@Query(zodBody(listQuerySchema)) query: z.infer<typeof listQuerySchema>) {
-    return this.rides.list(query.status, query.limit);
+    // Las reservas son de la oficina (02/12/2026): el agente no las ve hasta
+    // que se lanzan, y entonces son una carrera como cualquier otra.
+    const estados = (query.status?.length ? query.status : [...RIDE_STATUSES]).filter((s) => s !== 'SCHEDULED');
+    // Pidió solo reservadas: una lista vacía de estados las traería todas.
+    if (!estados.length) return [];
+    return this.rides.list(estados, query.limit);
   }
 
   @Get(':rideId')
@@ -168,9 +173,10 @@ export class RidesController {
   }
 
   /**
-   * El cliente cambia cómo va a pagar. Solo con la carrera sin asignar: es
-   * la salida cuando nadie con pago electrónico la tomó y el cliente acepta
-   * pagar en efectivo.
+   * El cliente cambia cómo va a pagar. Lo de siempre es con la carrera sin
+   * asignar: la salida cuando nadie con pago electrónico la tomó y el
+   * cliente acepta pagar en efectivo. Desde el 03/12/2026 también buscando
+   * taxi o ya asignada (ver `RidesService.cambiarMedioDePago`).
    *
    * Con `relanzar: true` además vuelve a buscar taxi, en la misma llamada:
    * así el agente de n8n lo resuelve con una sola herramienta y no puede
@@ -184,7 +190,9 @@ export class RidesController {
     @Body(zodBody(pagoSchema)) body: z.infer<typeof pagoSchema>,
   ) {
     const ride = await this.rides.cambiarMedioDePago(rideId, medioDe(body), actorFrom(request, 'customer'));
-    if (!body.relanzar) return ride;
+    // Solo se relanza la que está sin asignar (03/12/2026): con la carrera
+    // buscando o asignada, el cambio ya decidió si sigue o vuelve a buscar.
+    if (!body.relanzar || ride.status !== 'UNASSIGNED') return ride;
     // Relanzar es un acto de operador (§5.3), como en `/redispatch`.
     await this.dispatch.redispatch(rideId, actorFrom(request, 'operator'));
     return { ...(await this.rides.byId(rideId)), relanzada: true };

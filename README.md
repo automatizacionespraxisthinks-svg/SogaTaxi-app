@@ -67,7 +67,7 @@ pnpm dev
 Panel en <http://localhost:5173> y PWA en <http://localhost:5174>. Para una
 sola, `pnpm dev:admin` o `pnpm dev:driver`.
 
-El panel pide correo y contraseña; la PWA, código de conductor y PIN (la placa se escribe al abrir el turno).
+El panel pide correo y contraseña; la aplicación del conductor, cédula y código de acceso de seis caracteres (la placa se escribe al abrir el turno).
 Las credenciales de desarrollo las imprime el `seed`.
 
 ```bash
@@ -163,8 +163,8 @@ El panel no inventa acciones: cada botón sale de la tabla de transiciones.
   tortuosidad de la zona, como fija el ADR-08.
 - **Sin precios**: la empresa no maneja tarifas desde el sistema. Ni la PWA,
   ni el panel, ni los informes muestran dinero; la API no calcula ninguno y
-  `POST /v1/quotes` ya no existe. La tabla `fare_rules` se conserva solo como
-  histórico de las carreras viejas.
+  `POST /v1/quotes` ya no existe, y la tabla `fare_rules` se borró el
+  03/12/2026 (migración `0051`): nada la usaba.
 - **Mínimo a bordo** (`MIN_DURACION_CARRERA_MIN`, diez minutos por defecto):
   «Finalizar» queda bloqueado en la PWA con una cuenta atrás, y la API lo
   rechaza con `RIDE_TOO_SHORT` si alguien se lo salta. El número vive solo en
@@ -526,7 +526,7 @@ Pendiente de las siguientes fases, en orden:
 1. **Cola sin conexión**: ya funciona sobre `localStorage`; pasa a IndexedDB
    el día que haya que encolar fotos y no solo comandos.
 2. **Chatwoot** tras la capa anticorrupción (de WAHA ya se vigilan las
-   líneas y se trae el QR).
+   líneas; el QR se escanea en WAHA).
 3. **Retención de las demás tablas de §9.3**: fotos del lugar, conversaciones
    de Chatwoot y el archivado a cinco años. El histórico de GPS ya se purga
    solo, de madrugada y por lotes.

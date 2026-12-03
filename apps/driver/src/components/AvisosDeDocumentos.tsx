@@ -34,7 +34,7 @@ const fecha = (iso: string) =>
 /**
  * Los documentos que se le vencen (29/11/2026).
  *
- *  - Lo que lo bloquea: franja roja «No puede iniciar turno», sin X: no se
+ *  - Lo que lo bloquea: franja roja «No puedes iniciar turno», sin X: no se
  *    va hasta que la oficina actualice la fecha.
  *  - La excepción: «Habilitado por la oficina hasta…», en negro.
  *  - El recordatorio: dorado, más intenso cuanto más cerca está. Tiene una X;
@@ -79,7 +79,7 @@ export function AvisosDeDocumentos({
           <p className="flex items-center gap-2.5 px-4 pt-3 text-xl font-bold">
             <Ban className="size-6 shrink-0" />
             {/* Si solo son papeles de un carro, con otro carro sí puede trabajar. */}
-            {bloqueos.some((a) => !a.placa) ? 'No puede iniciar turno' : 'Con este vehículo no puede iniciar turno'}
+            {bloqueos.some((a) => !a.placa) ? 'No puedes iniciar turno' : 'Con este vehículo no puedes iniciar turno'}
           </p>
           <ul className="space-y-1 px-4 pb-1 pt-1.5">
             {bloqueos.map((a) => (
@@ -89,7 +89,7 @@ export function AvisosDeDocumentos({
             ))}
           </ul>
           <p className="bg-black/15 px-4 py-2.5 text-base leading-snug">
-            Lleve el documento renovado a la oficina para que actualicen la fecha.
+            Lleva el documento renovado a la oficina para que actualicen la fecha.
           </p>
         </div>
       ) : null}
@@ -102,7 +102,7 @@ export function AvisosDeDocumentos({
           <ShieldCheck className="mt-0.5 size-6 shrink-0 text-brand" />
           <span>
             Habilitado por la oficina hasta el {fecha(e.hasta)}
-            {e.de === 'vehiculo' && e.placa ? ` (vehículo ${e.placa})` : ''}. Ponga al día el documento antes.
+            {e.de === 'vehiculo' && e.placa ? ` (vehículo ${e.placa})` : ''}. Pon al día el documento antes.
           </span>
         </p>
       ))}

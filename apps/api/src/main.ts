@@ -13,7 +13,10 @@ import { Redis } from 'ioredis';
 import { AppModule } from './app.module';
 import { loadEnv } from './config/env';
 import { AppError, ProblemFilter } from './common/problem';
-import { claveDeLimite, esAcceso } from './common/limite';
+import { POSICIONES_POR_MINUTO, claveDeLimite, esAcceso, esPosicion, rutaDeLimite } from './common/limite';
+import { exigeOrigen, origenPermitido } from './common/origen';
+import { SESSION_COOKIE } from './modules/identity/guards';
+import { IdentityService } from './modules/identity/identity.service';
 
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
@@ -58,37 +61,61 @@ async function bootstrap(): Promise<void> {
    * Limitación de tasa en Redis, no en memoria: el contador debe sobrevivir a
    * un reinicio y, el día que haya una segunda réplica, ser compartido (§8.2).
    */
+  const identidad = app.get(IdentityService);
   await app.register(rateLimit, {
     global: true,
     /*
      * Los accesos tienen su propio tope, mucho más bajo y siempre por IP: es
      * donde se prueban PIN y contraseñas (17/11/2026).
      */
-    max: (request) => (esAcceso(request.url) ? 20 : 240),
+    // Con la ruta resuelta, no con la `url` cruda: ver `rutaDeLimite`.
+    max: (request) => {
+      const ruta = rutaDeLimite(request);
+      return esAcceso(ruta) ? 20 : esPosicion(ruta) ? POSICIONES_POR_MINUTO : 240;
+    },
     timeWindow: '1 minute',
     redis: new Redis(env.REDIS_URL, { keyPrefix: 'tax:rl:', maxRetriesPerRequest: null }),
     // Por conductor, por clave de API o por IP: ver `claveDeLimite`.
-    keyGenerator: (request) =>
-      claveDeLimite({
-        url: request.url,
+    // Un token o una cookie solo cuentan aparte si son de verdad (03/12/2026):
+    // inventados, la petición cae en el cubo de su IP. Ver `credencialVigente`.
+    keyGenerator: async (request) => {
+      const url = rutaDeLimite(request);
+      let authorization = request.headers.authorization;
+      let cookie = request.headers.cookie;
+      if (!esAcceso(url)) {
+        const token = /^Bearer (\S{20,})$/.exec(authorization ?? '')?.[1];
+        if (token && !(await identidad.credencialVigente('token', token).catch(() => false))) authorization = undefined;
+        const sesion = /(?:^|;\s*)tax_session=([^;\s]{20,})/.exec(cookie ?? '')?.[1];
+        if (sesion && !(await identidad.credencialVigente('sesion', sesion).catch(() => false))) cookie = undefined;
+      }
+      // La clave de API cuenta por su prefijo, y solo si existe: con una
+      // inventada (o con el prefijo bueno y otro secreto) se cuenta por IP.
+      const prefijo = /^tax_([0-9a-f]{8})_/.exec((request.headers['x-api-key'] as string | undefined) ?? '')?.[1];
+      const apiKey =
+        prefijo && (await identidad.credencialVigente('clave', prefijo).catch(() => false)) ? `tax_${prefijo}` : undefined;
+      return claveDeLimite({
+        url,
         ip: request.ip,
-        apiKey: request.headers['x-api-key'] as string | undefined,
-        authorization: request.headers.authorization,
-      }),
-    /*
-     * La PWA del conductor manda posición cada `POSITION_REPORT_*` —dos
-     * segundos por defecto, 30 peticiones por minuto y conductor—, y todos
-     * los taxis de una misma red salen con la misma IP. No puede chocar con
-     * el límite, que está pensado para el agente.
-     */
-    allowList: (request) => request.url === '/v1/driver/position',
+        apiKey,
+        authorization,
+        cookie,
+      });
+    },
     /*
      * Un 429 de verdad, con el formato de los demás errores (17/11/2026). Lo
      * que lanzaba el plugin no lo reconocía el filtro de errores y salía como
      * un 500: el límite frenaba, pero quien llamaba creía que la API falló.
      */
-    errorResponseBuilder: (_request, contexto) =>
-      new AppError('RATE_LIMITED', `Demasiadas peticiones. Espera ${Math.ceil(contexto.ttl / 1000)} s y vuelve a intentarlo.`),
+    // De tú en la app del conductor y de usted en el panel (03/12/2026).
+    errorResponseBuilder: (request, contexto) => {
+      const segundos = Math.ceil(contexto.ttl / 1000);
+      return new AppError(
+        'RATE_LIMITED',
+        (rutaDeLimite(request).startsWith('/v1/driver') || esAccesoDeConductor(rutaDeLimite(request)))
+          ? `Demasiadas peticiones. Espera ${segundos} s y vuelve a intentarlo.`
+          : `Demasiadas peticiones. Espere ${segundos} s y vuelva a intentarlo.`,
+      );
+    },
   });
 
   app.enableCors({
@@ -111,6 +138,15 @@ async function bootstrap(): Promise<void> {
   // defecto responde 400 a un `content-type: application/json` vacío.
   await app.init();
   const fastify = app.getHttpAdapter().getInstance();
+
+  // Un cambio hecho con la sesión del panel solo se acepta desde sus páginas:
+  // ver `common/origen.ts`.
+  fastify.addHook('onRequest', async (request, reply) => {
+    if (!exigeOrigen(request.method, request.headers.cookie, SESSION_COOKIE)) return;
+    if (origenPermitido(request.headers.origin, env.PUBLIC_ORIGINS)) return;
+    const problem = new AppError('FORBIDDEN', 'La petición no viene de una página de SOGATAXI.').toProblem(request.url);
+    return reply.status(problem.status).header('content-type', 'application/problem+json').send(problem);
+  });
   fastify.removeContentTypeParser('application/json');
   // La foto del lugar llega como archivo: el cuerpo es la imagen tal cual.
   // Con su propio límite, el de 5 MB del §8.2, y el resto sigue en 1 MB.
@@ -137,3 +173,7 @@ async function bootstrap(): Promise<void> {
 }
 
 void bootstrap();
+
+function esAccesoDeConductor(ruta: string): boolean {
+  return ruta.split('?')[0] === '/v1/auth/driver';
+}

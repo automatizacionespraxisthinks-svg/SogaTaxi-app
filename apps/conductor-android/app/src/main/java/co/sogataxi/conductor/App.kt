@@ -48,11 +48,21 @@ class App : Application() {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             },
         )
+
+        // Mensajes de la oficina (02/12/2026): canal aparte para que suenen
+        // distinto de una oferta y el conductor les pueda poner su tono.
+        gestor.createNotificationChannel(
+            NotificationChannel(CANAL_MENSAJES, "Mensajes de la oficina", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Lo que la oficina le escribe al conductor. Suena una vez."
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            },
+        )
     }
 
     companion object {
         const val CANAL_TURNO = "turno"
         const val CANAL_OFERTAS = "ofertas"
         const val CANAL_AVISOS = "avisos"
+        const val CANAL_MENSAJES = "mensajes"
     }
 }

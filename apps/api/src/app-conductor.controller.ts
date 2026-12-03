@@ -32,11 +32,14 @@ export function versionPublicada(env: {
     versionCode: env.APP_ANDROID_VERSION_CODE,
     versionName: env.APP_ANDROID_VERSION_NAME ?? null,
     url: env.APP_ANDROID_URL,
-    // La mínima nunca puede pasar de la publicada: dejaría a toda la flota
-    // sin poder abrir turno y sin una versión a la que subir.
+    // Decisión de la empresa (03/12/2026): cada versión publicada es
+    // obligatoria, para que todos usen las mejoras. La mínima es la publicada,
+    // salvo que APP_ANDROID_MIN_VERSION_CODE dé margen con una más baja; nunca
+    // puede pasar de la publicada: dejaría a toda la flota sin poder abrir
+    // turno y sin una versión a la que subir.
     minVersionCode: env.APP_ANDROID_MIN_VERSION_CODE
       ? Math.min(env.APP_ANDROID_MIN_VERSION_CODE, env.APP_ANDROID_VERSION_CODE)
-      : null,
+      : env.APP_ANDROID_VERSION_CODE,
   };
 }
 

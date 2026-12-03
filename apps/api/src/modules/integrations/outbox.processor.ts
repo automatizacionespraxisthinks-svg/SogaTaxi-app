@@ -1,7 +1,7 @@
 import { Inject, Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, lte, or } from 'drizzle-orm';
 import { DB, type Database } from '../../db/db.module';
 import { outboxEvents } from '../../db/schema';
 import { loadEnv } from '../../config/env';
@@ -68,6 +68,12 @@ export class OutboxProcessor extends WorkerHost {
     if (!event) return;
     if (event.status === 'delivered' || event.status === 'dead') return;
 
+    // Un aviso que llega tarde confunde al cliente: pasado su plazo no se manda.
+    if (this.outbox.vencido(event)) {
+      await this.outbox.descartarVencido(eventId, event.attempts, event.lastError);
+      return;
+    }
+
     if (!this.env.N8N_WEBHOOK_URL || !this.env.N8N_WEBHOOK_SECRET) {
       // Sin destino configurado no se entierra el evento: queda pendiente
       // para cuando exista, en vez de perderse en silencio.
@@ -82,10 +88,31 @@ export class OutboxProcessor extends WorkerHost {
      * el plazo, pasados dos minutos el barrido lo vuelve a tomar. n8n
      * descarta los repetidos por `eventId`, así que reentregar no duplica.
      */
-    await this.db
+    /*
+     * Y reservado con condición (03/12/2026): el reintento demorado y el
+     * barrido podían tomar el mismo evento a la vez y mandarlo dos veces, o
+     * devolver a «pendiente» uno que el otro ya había entregado. Solo lo toma
+     * quien lo encuentra pendiente y en su turno (con un segundo de margen
+     * por el reloj de la cola), o «entregando» con el plazo vencido.
+     */
+    const ahora = Date.now();
+    const reservado = await this.db
       .update(outboxEvents)
-      .set({ status: 'delivering', nextAttemptAt: new Date(Date.now() + PLAZO_DE_ENTREGA_MS) })
-      .where(eq(outboxEvents.eventId, eventId));
+      .set({ status: 'delivering', nextAttemptAt: new Date(ahora + PLAZO_DE_ENTREGA_MS) })
+      .where(
+        and(
+          eq(outboxEvents.eventId, eventId),
+          or(
+            and(
+              eq(outboxEvents.status, 'pending'),
+              or(isNull(outboxEvents.nextAttemptAt), lte(outboxEvents.nextAttemptAt, new Date(ahora + 1_000))),
+            ),
+            and(eq(outboxEvents.status, 'delivering'), lte(outboxEvents.nextAttemptAt, new Date(ahora))),
+          ),
+        ),
+      )
+      .returning({ eventId: outboxEvents.eventId });
+    if (reservado.length === 0) return;
 
     const body = JSON.stringify({
       eventId: event.eventId,
@@ -125,7 +152,7 @@ export class OutboxProcessor extends WorkerHost {
       await this.outbox.markDelivered(eventId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const outcome = await this.outbox.markFailed(eventId, attempts, message);
+      const outcome = await this.outbox.markFailed(eventId, attempts, message, event);
 
       // No se relanza: el reintento ya está programado en la base y en la
       // cola. Dejar que BullMQ reintentara además duplicaría los envíos.

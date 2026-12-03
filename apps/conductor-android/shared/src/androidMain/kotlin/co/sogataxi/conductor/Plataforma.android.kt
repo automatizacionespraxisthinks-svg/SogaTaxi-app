@@ -94,3 +94,9 @@ actual fun rememberPedirPermisos(alTerminar: () -> Unit): () -> Unit {
 
 actual fun decodificarImagen(bytes: ByteArray): ImageBitmap? =
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+
+/** Con la pantalla de mensajes abierta, «atrás» vuelve al turno en vez de cerrar la app. */
+@Composable
+actual fun AlRetroceder(activo: Boolean, accion: () -> Unit) {
+    androidx.activity.compose.BackHandler(enabled = activo, onBack = accion)
+}

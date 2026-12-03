@@ -14,7 +14,7 @@ describe('versión publicada de la app del conductor', () => {
     expect(versionPublicada({ APP_ANDROID_URL: 'https://x.co/app.apk' })).toEqual(NADA);
   });
 
-  it('con versión y enlace se anuncia tal cual', () => {
+  it('con versión y enlace se anuncia, y es obligatoria (03/12/2026)', () => {
     expect(
       versionPublicada({
         APP_ANDROID_VERSION_CODE: 7,
@@ -25,8 +25,17 @@ describe('versión publicada de la app del conductor', () => {
       versionCode: 7,
       versionName: '1.2.0',
       url: 'https://conductor.sogataxi.co/sogataxi.apk',
-      minVersionCode: null,
+      minVersionCode: 7,
     });
+  });
+
+  it('se puede dar margen con una mínima más baja', () => {
+    const v = versionPublicada({
+      APP_ANDROID_VERSION_CODE: 7,
+      APP_ANDROID_URL: 'https://x.co/app.apk',
+      APP_ANDROID_MIN_VERSION_CODE: 5,
+    });
+    expect(v.minVersionCode).toBe(5);
   });
 
   it('la mínima obligatoria nunca pasa de la publicada', () => {

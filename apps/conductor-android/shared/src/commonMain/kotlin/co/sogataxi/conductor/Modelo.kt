@@ -51,6 +51,8 @@ data class Carrera(
     val fotoEn: String? = null,
     /** El último cambio de la dirección; no se guarda en el teléfono, lo dice la API. */
     val cambio: CambioDireccion? = null,
+    /** El punto salió de la dirección escrita, no de la ubicación del cliente (03/12/2026). */
+    val aproximado: Boolean = false,
 ) {
     val tienePunto: Boolean get() = lat != null && lng != null
 
@@ -71,6 +73,8 @@ data class Carrera(
         si("customerPhone", telefono)
         si("startedAtMs", abordoDesde)
         si("pickupPhotoAt", fotoEn)
+        if (aproximado) put("pickupSource", "geocodificada")
+        if (!tienePunto) put("pickupSource", "sin_ubicar")
     }
 
     companion object {
@@ -94,6 +98,7 @@ data class Carrera(
                 telefono = j.texto("customerPhone"),
                 abordoDesde = instanteMs(j.texto("startedAt")) ?: j.largo("startedAtMs"),
                 fotoEn = j.texto("pickupPhotoAt"),
+                aproximado = j.texto("pickupSource") == "geocodificada",
                 cambio = j.objeto("cambioDeDireccion")?.let { c ->
                     val id = c.texto("id") ?: return@let null
                     CambioDireccion(id, c.texto("tipo").orEmpty(), c.texto("antes"), c.texto("nuevo").orEmpty())
@@ -118,8 +123,19 @@ data class EstadoSesion(
     val enLinea: Boolean = false,
     val encoladas: Int = 0,
     val metrosALaRecogida: Int? = null,
-    /** Un mensaje para el conductor (una etapa rechazada, la oficina cerró el turno…). */
+    /**
+     * Lo que no puede perderse (03/12/2026): una etapa rechazada, la oficina
+     * cerró el turno o la sesión, una suspensión. Espera «Entendido».
+     */
     val aviso: String? = null,
+    val tituloDelAviso: String? = null,
+    /** Un aviso de un vistazo («Listo: ahora vas en el…»): se va solo a los 4 s. */
+    val avisoBreve: String? = null,
+    /**
+     * Hasta cuándo va la sanción automática, con el turno en pausa (03/12/2026).
+     * Al cumplirse, el servidor lo vuelve a poner disponible solo.
+     */
+    val suspendidoHasta: Long? = null,
     /**
      * Licencia, SOAT o técnico-mecánica vencidos o por vencer (27/11/2026).
      * Los dice la API al entrar; no se guardan: sin señal no se inventan.

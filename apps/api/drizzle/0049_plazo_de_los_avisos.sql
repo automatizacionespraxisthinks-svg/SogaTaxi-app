@@ -1,0 +1,1 @@
+ALTER TABLE "outbox_events" ADD COLUMN "expires_at" timestamp with time zone;

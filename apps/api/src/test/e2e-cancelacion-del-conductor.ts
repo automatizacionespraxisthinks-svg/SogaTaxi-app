@@ -31,7 +31,7 @@ const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const CONDUCTOR = { code: '101', plate: 'UBP472' };
 const OTRO = { code: '102', plate: 'TQR118' };
 const APARTADOS = [OTRO, { code: '103', plate: 'SVM903' }];
-const PIN = '4821';
+const PIN = 'SG4821';
 /** El mínimo a bordo antes de poder finalizar, el mismo que usa la API. */
 const MIN_A_BORDO = Number(process.env.MIN_DURACION_CARRERA_MIN ?? 10);
 /** Dónde estaba el conductor al cancelar: un poco al norte del centro. */
@@ -89,9 +89,12 @@ async function carreraAceptada(token: string, nombre: string): Promise<{ id: str
   });
   assert(creada.status === 201, `se pide la carrera de ${nombre}`, creada.body);
   const ride = creada.body as { id: string; code: string };
+  // Hasta que la carrera esté «Notificada», no solo con la oferta guardada:
+  // la oferta se guarda unos milisegundos antes y aceptar en ese hueco falla
+  // (03/12/2026). El teléfono real nunca cae ahí: el aviso sale después.
   for (let i = 0; i < 30; i++) {
     const d = await call(`/v1/rides/${ride.id}`, { apiKey: true });
-    if (((d.body as { offers?: unknown[] }).offers ?? []).length > 0) break;
+    if ((d.body as { status?: string }).status === 'NOTIFIED' && ((d.body as { offers?: unknown[] }).offers ?? []).length > 0) break;
     await new Promise((r) => setTimeout(r, 200));
   }
   const acepta = await call(`/v1/driver/rides/${ride.id}/accept`, { method: 'POST', token });
@@ -121,6 +124,14 @@ async function main(): Promise<void> {
   const carreras: string[] = [];
   try {
     console.log('\n0. Preparación: un solo conductor en turno, en el centro');
+    // La primera cancelación del día por fuerza mayor no se sanciona y la
+    // segunda sí: lo que dejó una corrida anterior de hoy no puede contar.
+    await pool.query(
+      `delete from ride_driver_cancellations where driver_id in (select id from drivers where code = any($1::text[]))
+         and created_at >= now() - interval '1 day'`,
+      [[CONDUCTOR.code, OTRO.code]],
+    );
+    await pool.query(`update drivers set suspendido_hasta = null where code = any($1::text[])`, [[CONDUCTOR.code, OTRO.code]]);
     const activas = await call('/v1/rides?status=PENDING,NOTIFIED,ASSIGNED,DRIVER_ARRIVED,IN_PROGRESS,UNASSIGNED', { apiKey: true });
     for (const v of Array.isArray(activas.body) ? (activas.body as unknown as { id: string }[]) : []) {
       await call(`/v1/rides/${v.id}/cancel`, { apiKey: true, body: { reason: 'Limpieza de la prueba' } });
@@ -277,6 +288,14 @@ async function main(): Promise<void> {
     await call(`/v1/rides/${cuartaRide.id}/cancel`, { apiKey: true, body: { reason: 'El cliente ya no la necesita' } });
     const f4 = await fila(cuartaRide.id);
     assert(f4.status === 'CANCELLED' && f4.cancelled_by === 'customer', `la del cliente: cancelada por ${f4.cancelled_by}`);
+    // Cancelada en el mismo instante en que se pidió (03/12/2026): la ronda
+    // que estaba saliendo no puede dejarle la oferta viva a ningún conductor.
+    await new Promise((r) => setTimeout(r, 1500));
+    const vivas = await pool.query<{ n: number }>(
+      `select count(*)::int as n from ride_offers where ride_id = $1 and response = 'pending'`,
+      [cuartaRide.id],
+    );
+    assert(vivas.rows[0]!.n === 0, `y ningún conductor se queda con la oferta (${vivas.rows[0]!.n})`);
 
     /* ---------------------------------------------------------------- 5 */
     console.log('\n5. Reportes');

@@ -78,6 +78,14 @@ interface Plataforma {
 
     /** La oferta entra como una llamada: aviso del sistema encima del bloqueo. */
     fun presentarOferta(oferta: OfertaDeCarrera)
+
+    /**
+     * La misma oferta en la ronda siguiente (03/12/2026): se cambia el aviso
+     * ya puesto (en Android, su plazo de vida) sin volver a sonar ni a abrir
+     * la pantalla completa. Por defecto no hace nada: en iPhone volver a
+     * presentarla la haría sonar otra vez, y su aviso no vence solo.
+     */
+    fun actualizarOferta(oferta: OfertaDeCarrera) {}
     fun retirarOferta()
     fun sonarAlarma()
     fun callarAlarma()
@@ -86,6 +94,13 @@ interface Plataforma {
 
     fun avisar(id: Int, titulo: String, texto: String)
     fun quitarAviso(id: Int)
+
+    /**
+     * Un mensaje de la oficina (02/12/2026): suena una vez, con el sonido de
+     * los avisos y no con la alarma de las ofertas. Android le da su propio
+     * canal para que el conductor le pueda poner otro tono.
+     */
+    fun avisarMensaje(texto: String) = avisar(Avisos.MENSAJE, "Mensaje de la oficina", texto)
 
     /* -------------------------------------------------------------- otros */
 
@@ -102,7 +117,11 @@ lateinit var plataforma: Plataforma
 
 class RespuestaHttp(val estado: Int, val cuerpo: ByteArray)
 
-class SinSenal(causa: Throwable? = null) : Exception("Sin señal", causa)
+class SinSenal(
+    causa: Throwable? = null,
+    /** Lo que hay que decirle al conductor cuando no es falta de señal (la fecha mal puesta). */
+    val aviso: String? = null,
+) : Exception("Sin señal", causa)
 
 /**
  * Un permiso o ajuste del teléfono. `detalle` dice para qué sirve y `accion`
@@ -122,6 +141,10 @@ object Avisos {
     const val SIN_GPS = 4
     /** El cliente cambió la dirección o agregó una indicación (30/11/2026). */
     const val CAMBIO_DE_DIRECCION = 5
+    /** Un mensaje de la oficina sin leer (02/12/2026). */
+    const val MENSAJE = 6
+    /** Un aviso de su carrera: cambió el pago o se la soltaron (03/12/2026). */
+    const val CARRERA = 7
 
     fun turnoInterrumpido() = plataforma.avisar(
         INTERRUMPIDO,
@@ -129,16 +152,29 @@ object Avisos {
         "El teléfono cerró la app y dejó de enviar tu ubicación. No estás recibiendo carreras: abre SOGATAXI para seguir en turno.",
     )
 
+    /**
+     * Cuándo se quitó por última vez el aviso de «No llega tu ubicación» al
+     * abrir la app (02/12/2026). El motor del turno lo mira para volver a
+     * avisar si el conductor abrió la app y no arregló nada.
+     */
+    var sinGpsQuitadoEn = 0L
+        private set
+
     /** Al volver a la app, los avisos de «abre SogaTaxi» ya cumplieron. */
     fun quitar() {
         plataforma.quitarAviso(INTERRUMPIDO)
         plataforma.quitarAviso(SIN_GPS)
+        sinGpsQuitadoEn = ahoraMs()
     }
 }
 
 /** Pide los permisos del turno y avisa al terminar, se hayan dado o no. */
 @Composable
 expect fun rememberPedirPermisos(alTerminar: () -> Unit): () -> Unit
+
+/** El botón «atrás» del teléfono, mientras `activo`. En iPhone no existe y no hace nada. */
+@Composable
+expect fun AlRetroceder(activo: Boolean, accion: () -> Unit)
 
 /** La foto del lugar: de los bytes de la API a algo que Compose pinta. */
 expect fun decodificarImagen(bytes: ByteArray): ImageBitmap?

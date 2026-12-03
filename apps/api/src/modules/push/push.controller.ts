@@ -9,10 +9,12 @@ import { AppError } from '../../common/problem';
 import { DriverGuard } from '../identity/guards';
 import { IdentityService } from '../identity/identity.service';
 import { PushService } from './push.service';
+import { esServicioDePush } from './servicios-de-push';
 
+// La lista de servicios permitidos vive en `servicios-de-push.ts`.
 /** Lo que devuelve `pushManager.subscribe()` en el navegador. */
 const subscriptionSchema = z.object({
-  endpoint: z.string().url(),
+  endpoint: z.string().url().refine(esServicioDePush, 'Esa dirección no es de un servicio de avisos del navegador'),
   expirationTime: z.number().nullable().optional(),
   keys: z.object({
     p256dh: z.string().min(1),

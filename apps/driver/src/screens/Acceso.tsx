@@ -2,16 +2,20 @@ import { useState } from 'react';
 import { motion } from 'motion/react';
 import { ShieldCheck } from 'lucide-react';
 import { Instalar } from '../components/Instalar';
-import { Button, Field, Input, transition } from '@tax/ui';
+import { Button, Field, Input, cn, transition } from '@tax/ui';
+import { CODIGO_DE_ACCESO_LARGO, normalizarCodigoDeAcceso } from '@tax/shared';
 import { Screen } from '../components/Chrome';
 import logo from '../assets/logo-sogataxi.png';
 
 /**
- * Acceso del conductor: código + PIN personal (§8.1).
+ * Acceso del conductor: cédula + código de acceso (02/12/2026).
  *
- * El código circula entre compañeros, así que no basta: el PIN es personal y
- * el dispositivo queda registrado, de modo que la oficina puede revocar un
- * celular perdido.
+ * La cédula dice quién es; el código de seis caracteres (números y letras en
+ * mayúscula) lo genera y lo entrega la oficina. El dispositivo queda
+ * registrado, de modo que la oficina puede revocar un celular perdido.
+ *
+ * Quien todavía no tiene la cédula cargada en la oficina entra con su código
+ * de conductor en el mismo campo: por eso no se le quitan las letras.
  *
  * Sin placa desde el 17/11/2026: un conductor maneja varios carros y un carro
  * varios conductores, así que el acceso dice QUIÉN es y el carro se elige al
@@ -28,16 +32,21 @@ export function Acceso({
    * El código y la placa traían los del conductor de pruebas (101 / UBP472),
    * sin guardia de desarrollo, así que en producción cada conductor abría la
    * aplicación con los datos de otro ya escritos: el que no se fijaba
-   * intentaba entrar con un código que no era el suyo y el PIN no cuadraba.
+   * intentaba entrar con un código que no era el suyo y la clave no cuadraba.
    */
   const [code, setCode] = useState('');
   const [pin, setPin] = useState('');
+  const [enfocado, setEnfocado] = useState(false);
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
-    if (pin.length < 4) {
-      setError('El PIN tiene entre 4 y 6 dígitos.');
+    if (!code.trim()) {
+      setError('Escribe tu cédula.');
+      return;
+    }
+    if (pin.length < CODIGO_DE_ACCESO_LARGO) {
+      setError(`El código tiene ${CODIGO_DE_ACCESO_LARGO} caracteres: números y letras.`);
       return;
     }
 
@@ -76,7 +85,7 @@ export function Acceso({
         </div>
 
         <div className="space-y-4">
-          <Field label="Código de conductor" htmlFor="code" required>
+          <Field label="Cédula" htmlFor="code" required>
             <Input
               id="code"
               inputMode="numeric"
@@ -88,23 +97,53 @@ export function Acceso({
           </Field>
 
           <Field
-            label="PIN personal"
+            label="Código de acceso"
             htmlFor="pin"
             required
             error={error}
-            hint="Entre 4 y 6 dígitos. No lo compartas con nadie."
+            hint="6 caracteres: números y letras. Las letras se ponen solas en mayúscula."
           >
-            <Input
-              id="pin"
-              type="password"
-              inputMode="numeric"
-              autoComplete="current-password"
-              maxLength={6}
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
-              onKeyDown={(e) => e.key === 'Enter' && void submit()}
-              className="h-14 text-xl tracking-[0.5em]"
-            />
+            {/* Seis casillas dibujadas y un solo campo encima: el teclado, el
+                pegado y el lector de pantalla tratan con un campo normal. */}
+            <div className="relative">
+              <div aria-hidden className="grid grid-cols-6 gap-2">
+                {Array.from({ length: CODIGO_DE_ACCESO_LARGO }, (_, i) => (
+                  <span
+                    key={i}
+                    className={cn(
+                      'flex h-14 items-center justify-center rounded-lg border bg-surface font-mono text-2xl font-semibold text-ink',
+                      enfocado && i === Math.min(pin.length, CODIGO_DE_ACCESO_LARGO - 1)
+                        ? 'border-accent ring-[3px] ring-accent-soft'
+                        : 'border-line',
+                    )}
+                  >
+                    {pin[i] ?? ''}
+                  </span>
+                ))}
+              </div>
+              <input
+                id="pin"
+                type="text"
+                inputMode="text"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="current-password"
+                maxLength={CODIGO_DE_ACCESO_LARGO + 2}
+                value={pin}
+                onChange={(e) =>
+                  setPin(
+                    normalizarCodigoDeAcceso(e.target.value)
+                      .replace(/[^A-Z0-9]/g, '')
+                      .slice(0, CODIGO_DE_ACCESO_LARGO),
+                  )
+                }
+                onFocus={() => setEnfocado(true)}
+                onBlur={() => setEnfocado(false)}
+                onKeyDown={(e) => e.key === 'Enter' && void submit()}
+                className="absolute inset-0 size-full cursor-text rounded-lg bg-transparent text-transparent caret-transparent outline-none"
+              />
+            </div>
           </Field>
         </div>
 
@@ -113,6 +152,10 @@ export function Acceso({
         <Button variant="primary" size="touch" loading={submitting} onClick={() => void submit()}>
           Entrar
         </Button>
+
+        <p className="text-center text-base text-ink-secondary">
+          ¿No tienes tu código? Pídelo en la oficina.
+        </p>
 
         <p className="flex items-start gap-2 text-caption text-ink-muted">
           <ShieldCheck className="mt-0.5 size-3.5 shrink-0" />

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Car, FileBadge, ListPlus, Pencil, ShieldCheck, UserRound } from 'lucide-react';
 import { DRIVER_STATUS_LABEL, DRIVER_STATUS_TONE, telefonoColombiano } from '@tax/shared';
-import { Button, EmptyState, StatusPill, cn, useToast } from '@tax/ui';
+import { Button, EmptyState, StatusPill, Tabs, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { usePuede } from '../api/queries';
 import { useCifrasDeHoy } from '../api/informes';
@@ -22,6 +22,7 @@ import {
   type ExcepcionVigente,
 } from '../components/FichaPiezas';
 import { DriverDetail } from './Flota';
+import { TurnosYServicios } from '../components/Recorrido';
 
 /**
  * La ficha de un conductor, en pantalla completa (29/11/2026).
@@ -124,6 +125,8 @@ export function FichaConductor() {
   const suspender = puede('conductores.suspender');
   const eliminar = puede('conductores.eliminar');
   const habilitar = puede('documentos.excepcion');
+  /** La ficha de siempre, o sus turnos con los servicios y el recorrido (02/12/2026). */
+  const [vista, setVista] = useState<'ficha' | 'turnos'>('ficha');
 
   const driver = useLive((s) => s.drivers.find((d) => d.id === driverId));
   const cargando = useLive((s) => s.loading);
@@ -324,7 +327,22 @@ export function FichaConductor() {
           </p>
         ) : null}
 
-        <div className="grid gap-4 p-5 xl:grid-cols-2">
+        {editando ? null : (
+          <div className="mx-5 mt-4">
+            <Tabs
+              value={vista}
+              onChange={setVista}
+              options={[
+                { value: 'ficha', label: 'Ficha' },
+                { value: 'turnos', label: 'Turnos y servicios' },
+              ]}
+            />
+          </div>
+        )}
+
+        {vista === 'turnos' && !editando ? <TurnosYServicios driverId={f.id} /> : null}
+
+        <div className={cn('grid gap-4 p-5 xl:grid-cols-2', vista === 'turnos' && !editando && 'hidden')}>
           <div className="space-y-4">
             <Seccion titulo="Datos personales" icono={<UserRound className="size-4" />}>
               <div className="grid gap-3 sm:grid-cols-2">

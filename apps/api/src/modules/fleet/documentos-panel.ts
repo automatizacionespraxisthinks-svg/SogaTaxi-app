@@ -659,14 +659,7 @@ export class PanelDeDocumentosService {
     if (carga.createdAt.getTime() < Date.now() - HORAS_PARA_DESHACER * 3_600_000) {
       throw new AppError('VALIDATION_FAILED', `Una carga solo se puede deshacer durante ${HORAS_PARA_DESHACER} horas.`);
     }
-    // Se toma la carga en un solo paso: dos clics a la vez ya no la deshacen dos veces.
-    const [tomada] = await this.db
-      .update(cargasDeDocumentos)
-      .set({ undoneAt: new Date(), undoneByName: quien.name })
-      .where(and(eq(cargasDeDocumentos.id, id), isNull(cargasDeDocumentos.undoneAt)))
-      .returning({ id: cargasDeDocumentos.id });
-    if (!tomada) throw new AppError('VALIDATION_FAILED', 'Esa carga ya se deshizo.');
-    // Lo que hay ahora, leído después de tomarla: lo cambiado después de la carga se respeta.
+    // Lo que hay ahora: lo cambiado después de la carga se respeta.
     const { filas } = await this.rejilla(carga.entidad);
     const todos = await this.db.select().from(tiposDeDocumento);
     const tipoDe = new Map(todos.filter((t) => t.entidad === carga.entidad).map((t) => [t.clave, t as Tipo]));
@@ -674,6 +667,18 @@ export class PanelDeDocumentosService {
     let devueltas = 0;
     let respetadas = 0;
     await this.db.transaction(async (tx) => {
+      /*
+       * Se toma la carga en un solo paso, y dentro de la transacción
+       * (03/12/2026): dos clics a la vez ya no la deshacen dos veces —el
+       * segundo espera la fila y la encuentra deshecha—, y si devolver las
+       * fechas falla, la carga no queda marcada como deshecha sin haberlo sido.
+       */
+      const [tomada] = await tx
+        .update(cargasDeDocumentos)
+        .set({ undoneAt: new Date(), undoneByName: quien.name })
+        .where(and(eq(cargasDeDocumentos.id, id), isNull(cargasDeDocumentos.undoneAt)))
+        .returning({ id: cargasDeDocumentos.id });
+      if (!tomada) throw new AppError('VALIDATION_FAILED', 'Esa carga ya se deshizo.');
       for (const c of carga.cambios) {
         const tipo = tipoDe.get(c.clave);
         const actual = filaDe.get(c.de)?.docs[c.clave]?.venceEl ?? null;
@@ -714,11 +719,13 @@ export class PanelDeDocumentosController {
 
   /** El resumen y la agenda de vencimientos: los ve cualquiera de la oficina. */
   @Get('agenda')
+  @RequierePermiso('documentos.ver')
   agenda() {
     return this.panel.agenda();
   }
 
   @Get('rejilla')
+  @RequierePermiso('documentos.ver')
   rejilla(@Query(zodBody(entidadSchema)) query: z.infer<typeof entidadSchema>) {
     return this.panel.rejilla(query.entidad);
   }
@@ -748,6 +755,7 @@ export class PanelDeDocumentosController {
   }
 
   @Get('cargas')
+  @RequierePermiso('documentos.ver')
   cargas() {
     return this.panel.cargas();
   }

@@ -1,4 +1,4 @@
-import { MEDIO_DE_PAGO_LABEL } from '@tax/shared';
+import { MEDIO_DE_PAGO_LABEL, SERVICIO_PARA_EL_CONDUCTOR } from '@tax/shared';
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Camera, Flag, LocateFixed, Lock, Navigation, Phone, UserCheck, X } from 'lucide-react';
@@ -22,9 +22,9 @@ const STEPS: ActiveStatus[] = ['ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS'];
  * Carrera en curso: un solo botón grande por estado.
  *
  * El botón, la píldora y la barra llevan el color del estado en el tablero
- * del panel: negro en camino, rojo en el lugar —el botón «Pasajero a bordo»—
- * y verde en curso —«Finalizar»—. La empresa lo cambió así después de la
- * HU-UI-01, que dejaba el del lugar en azul.
+ * del panel (29/11/2026, ver `BotonDeEtapa`): azul en camino —«Llegué»—,
+ * morado en el lugar —«Pasajero a bordo»— y azul petróleo en curso
+ * —«Finalizar»—.
  *
  * Debajo de la dirección van Maps y Waze, ya con la ruta pedida, y un aviso
  * cuando el punto no es la ubicación que compartió el cliente. No se muestra
@@ -155,6 +155,10 @@ export function Carrera({
               <p className="font-mono text-base text-ink-secondary">
                 {offer.customerPhone ?? 'Cargando…'}
               </p>
+              {/* Igual que en Android (03/12/2026): cuántos suben. */}
+              <p className="text-base text-ink-secondary">
+                {offer.passengers} {offer.passengers === 1 ? 'pasajero' : 'pasajeros'}
+              </p>
             </div>
             <a
               href={offer.customerPhone ? `tel:${offer.customerPhone}` : undefined}
@@ -176,23 +180,32 @@ export function Carrera({
               </span>
             </p>
           ) : null}
-          {offer.notes ? (
-            <p className="mt-3 border-t border-line pt-3 text-lg leading-snug text-ink-secondary">
-              {offer.notes}
+          {/* Mascota, licorera o cables: que lo sepa antes de llegar, como en
+              Android (03/12/2026). Con el pasajero a bordo ya lo dice el
+              recuadro grande de arriba. */}
+          {status !== 'IN_PROGRESS' && offer.servicio && SERVICIO_PARA_EL_CONDUCTOR[offer.servicio] ? (
+            <p className="tone-warning mt-2 rounded-md bg-[var(--tone-bg)] px-3 py-2 text-lg font-semibold text-[var(--tone-ink)]">
+              Servicio: {SERVICIO_PARA_EL_CONDUCTOR[offer.servicio]}
             </p>
+          ) : null}
+          {offer.notes ? (
+            <div className="mt-3 border-t border-line pt-3">
+              <p className="text-micro font-semibold uppercase tracking-[0.07em] text-ink-muted">Notas</p>
+              <p className="text-lg leading-snug text-ink">{offer.notes}</p>
+            </div>
           ) : null}
         </div>
       </Screen>
 
       <ActionBar>
         {status === 'ASSIGNED' ? (
-          <BotonDeEtapa estado="ASSIGNED" icon={<Navigation className="size-6" />} onClick={onArrived} disabled={enviando}>
+          <BotonDeEtapa estado="ASSIGNED" icon={<Navigation className="size-6" />} onClick={onArrived} disabled={enviando} guardaDeDobleToque>
             {enviando ? 'Enviando…' : nearby ? 'Llegué al punto' : 'Marcar que llegué'}
           </BotonDeEtapa>
         ) : null}
 
         {status === 'DRIVER_ARRIVED' ? (
-          <BotonDeEtapa estado="DRIVER_ARRIVED" icon={<UserCheck className="size-6" />} onClick={onBoard} disabled={enviando}>
+          <BotonDeEtapa estado="DRIVER_ARRIVED" icon={<UserCheck className="size-6" />} onClick={onBoard} disabled={enviando} guardaDeDobleToque>
             {enviando ? 'Enviando…' : 'Pasajero a bordo'}
           </BotonDeEtapa>
         ) : null}
@@ -208,7 +221,7 @@ export function Carrera({
               Finalizar en <span className="tnum">{formatoCuenta(faltan)}</span>
             </BotonDeEtapa>
           ) : (
-            <BotonDeEtapa estado="IN_PROGRESS" icon={<Flag className="size-6" />} onClick={onFinish} disabled={enviando}>
+            <BotonDeEtapa estado="IN_PROGRESS" icon={<Flag className="size-6" />} onClick={onFinish} disabled={enviando} guardaDeDobleToque>
               {enviando ? 'Enviando…' : 'Finalizar carrera'}
             </BotonDeEtapa>
           )

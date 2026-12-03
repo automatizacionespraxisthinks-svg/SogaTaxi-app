@@ -5,7 +5,6 @@ import type { Ride, RideStatus } from '@tax/shared';
 import { METAS, RIDE_STATUS_LABEL, RIDE_STATUS_TONE, diaLocal, formatRelative } from '@tax/shared';
 import {
   BANDA_DE_ESTADO,
-  Button,
   Card,
   ProgressRing,
   Sheet,
@@ -18,7 +17,10 @@ import {
 import { MapCanvas } from '../components/MapCanvas';
 import { RideCard } from '../components/RideCard';
 import { RideDetail } from '../components/RideDetail';
-import { actions, useLive } from '../live/store';
+import { BotonRelanzar } from '../components/BotonRelanzar';
+import { UbicarMovil } from '../components/Recorrido';
+import { NovedadesDeTurno } from '../components/NovedadesDeTurno';
+import { useLive } from '../live/store';
 import { usePuede } from '../api/queries';
 import { useCifrasRecientes } from '../api/informes';
 
@@ -53,7 +55,7 @@ export function Operacion() {
   const [mapaAmpliado, setMapaAmpliado] = useState(false);
 
   const live = useMemo(
-    () => rides.filter((r) => r.status !== 'COMPLETED' && r.status !== 'CANCELLED'),
+    () => rides.filter((r) => r.status !== 'COMPLETED' && r.status !== 'CANCELLED' && r.status !== 'SCHEDULED'),
     [rides],
   );
   const unassigned = live.filter((r) => r.status === 'UNASSIGNED' || r.status === 'PENDING');
@@ -92,8 +94,14 @@ export function Operacion() {
           value={live.length}
           icon={<Inbox className="size-3.5" />}
           iconTone="info"
-          // Las de prueba no cuentan: son del equipo, no de clientes.
-          hint={`${rides.filter((r) => esDeHoy(r.createdAt) && !r.customerEsPrueba).length} pedidas hoy`}
+          // Las de prueba no cuentan: son del equipo, no de clientes. Las
+          // reservas hechas hoy para otro día tampoco (03/12/2026): no son
+          // trabajo de hoy.
+          hint={`${
+            rides.filter(
+              (r) => esDeHoy(r.createdAt) && !r.customerEsPrueba && (!r.scheduledFor || esDeHoy(r.scheduledFor)),
+            ).length
+          } pedidas hoy`}
         />
         <Stat
           label="Sin asignar"
@@ -101,7 +109,7 @@ export function Operacion() {
           tone={live.some((r) => r.status === 'UNASSIGNED') ? 'critical' : 'positive'}
           icon={<TriangleAlert className="size-3.5" />}
           iconTone="critical"
-          hint="Sin conductor tras todas las oleadas"
+          hint="Sin taxi tras todas las rondas"
         />
         <Stat
           label="Conductores libres"
@@ -163,6 +171,7 @@ export function Operacion() {
             onSelectRide={setSelectedId}
             className="h-[clamp(26rem,calc(100dvh-17rem),60rem)]"
           />
+          <UbicarMovil className="absolute left-3 top-14 z-10" />
           <button
             type="button"
             onClick={() => setMapaAmpliado((v) => !v)}
@@ -214,6 +223,8 @@ export function Operacion() {
                 </Card>
               );
             })}
+
+            <NovedadesDeTurno />
           </div>
         )}
       </div>
@@ -246,6 +257,8 @@ function AttentionPanel({
   // Suscribirse al pulso de un segundo mantiene vivos los aros de cuenta atrás.
   useLive((s) => s.tick);
   const puedeRelanzar = usePuede()('carreras.despachar');
+  // Con la carga caída no se sabe si hay algo pendiente (03/12/2026).
+  const sinDatos = useLive((s) => s.error !== null || s.loading);
 
   return (
     <Card flush className={cn('shrink-0 overflow-hidden', rides.length > 0 && 'border-2 border-danger-fill')}>
@@ -260,8 +273,8 @@ function AttentionPanel({
           <span className="tnum rounded-full bg-ink/25 px-1.5 text-micro font-semibold text-on-ink">{rides.length}</span>
         ) : (
           <span className="flex items-center gap-1 text-micro text-on-ink-muted">
-            <Check className="size-3" strokeWidth={3} />
-            Nada pendiente
+            {sinDatos ? null : <Check className="size-3" strokeWidth={3} />}
+            {sinDatos ? 'Sin datos todavía' : 'Nada pendiente'}
           </span>
         )}
       </div>
@@ -316,15 +329,7 @@ function AttentionPanel({
                   </span>
                 </button>
 
-                {ride.status === 'UNASSIGNED' && puedeRelanzar ? (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => void actions.relaunch(ride.id).catch(() => undefined)}
-                  >
-                    Relanzar
-                  </Button>
-                ) : null}
+                {ride.status === 'UNASSIGNED' && puedeRelanzar ? <BotonRelanzar rideId={ride.id} code={ride.code} /> : null}
               </motion.div>
             );
           })}
@@ -334,3 +339,4 @@ function AttentionPanel({
     </Card>
   );
 }
+

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 import {
   AlertTriangle,
   Banknote,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -19,6 +20,10 @@ import {
   MAX_CARRERAS_ACTIVAS,
   MEDIOS_DE_PAGO,
   MEDIO_DE_PAGO_LABEL,
+  RESERVA_ANTICIPACION_MAXIMA,
+  RESERVA_ANTICIPACION_MIN,
+  RESERVA_ANTICIPACION_MINIMA,
+  RESERVA_MAX_DIAS,
   RIDE_STATUS_LABEL,
   RIDE_STATUS_TONE,
   SERVICIOS,
@@ -27,9 +32,11 @@ import {
   buscarLugar,
   conductorPuede,
   crearCarreraOficinaSchema,
+  diaLocal,
   estimateEtaMinutes,
   formatRelative,
   haversineKm,
+  lanzamientoDeReserva,
   normalizarParaBuscar,
   resumenDeExigencias,
   telefonoColombiano,
@@ -39,7 +46,10 @@ import { Button, Input, Select, StatusPill, Textarea, cn, useToast } from '@tax/
 import { ApiError, api } from '../api/client';
 import { toRideDetail, type ApiRideDetail } from '../api/mappers';
 import { usePlaces, usePuede } from '../api/queries';
+import { cuandoEs, elDiaALas, instanteDe } from '../api/reservas';
 import { MapaDeCarrera } from '../components/MapaDeCarrera';
+import { BotonRelanzar } from '../components/BotonRelanzar';
+import { NotaDelCliente, type NotaGuardada } from '../components/NotaDelCliente';
 import { leerCoordenadas } from '../components/SelectorDePunto';
 import { actions, useLive } from '../live/store';
 import { movilDe, rotulo } from '../map/taxis';
@@ -95,6 +105,9 @@ interface CarreraActiva {
 
 interface ClienteConocido {
   nombre: string | null;
+  /** Las reservas que tiene esperando su hora. */
+  reservas?: { id: string; code: string; recogida: string; para: string }[];
+  nota?: NotaGuardada | null;
   recogidas: Recogida[];
   carreras?: number;
   canceladas?: number;
@@ -275,6 +288,11 @@ export function NuevaCarrera() {
   const [masOpciones, setMasOpciones] = useState(false);
   /** El cliente ya tiene una carrera y la operadora decidió pedirle otra. */
   const [otroTaxi, setOtroTaxi] = useState(false);
+  /** Reserva (02/12/2026): para ya, o para un día y una hora. */
+  const [cuando, setCuando] = useState<'ahora' | 'reservar'>('ahora');
+  const [diaReserva, setDiaReserva] = useState(() => diaLocal(new Date()));
+  const [horaReserva, setHoraReserva] = useState('');
+  const [anticipacion, setAnticipacion] = useState(String(RESERVA_ANTICIPACION_MIN));
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
   /** Las que esta operadora acaba de crear y todavía piden atención. */
@@ -294,7 +312,16 @@ export function NuevaCarrera() {
   /** El nombre que se rellenó solo, para quitarlo si el teléfono cambia. */
   const nombrePuesto = useRef<string | null>(null);
 
+  /*
+   * La misma clave mientras el pedido no cambie ni salga bien (03/12/2026):
+   * un reintento tras perder la respuesta devuelve la carrera ya creada, no
+   * otra. Solo unos minutos y hasta limpiar el formulario: el mismo pedido
+   * horas después es otra carrera y no puede recibir la vieja.
+   */
+  const claveDeAlta = useRef<{ clave: string; pedido: string; desde: number } | null>(null);
+
   const reiniciar = () => {
+    claveDeAlta.current = null;
     setTelefono('');
     setNombre('');
     setDireccion('');
@@ -311,6 +338,10 @@ export function NuevaCarrera() {
     setMovilPedido('');
     setMasOpciones(false);
     setOtroTaxi(false);
+    setCuando('ahora');
+    setDiaReserva(diaLocal(new Date()));
+    setHoraReserva('');
+    setAnticipacion(String(RESERVA_ANTICIPACION_MIN));
     setError(null);
     nombreTocado.current = false;
     nombrePuesto.current = null;
@@ -334,6 +365,14 @@ export function NuevaCarrera() {
   const [cliente, setCliente] = useState<ClienteConocido | null>(null);
   /** Sube cada vez que hay que volver a preguntar por el cliente (tras crear o relanzar). */
   const [consulta, setConsulta] = useState(0);
+  /**
+   * La nota de la oficina sobre este cliente (02/12/2026): lo que hay
+   * escrito, lo último guardado y de qué celular es lo escrito.
+   */
+  const [nota, setNota] = useState('');
+  const [notaGuardada, setNotaGuardada] = useState<NotaGuardada | null>(null);
+  const [guardandoNota, setGuardandoNota] = useState(false);
+  const notaDe = useRef('');
 
   useEffect(() => {
     setCliente(null);
@@ -343,6 +382,12 @@ export function NuevaCarrera() {
       nombrePuesto.current = null;
       setNombre((actual) => (actual === puesto ? '' : actual));
     }
+    // Otro celular es otro cliente: lo escrito para el anterior no se arrastra.
+    if (notaDe.current !== telefonoNormalizado) {
+      notaDe.current = telefonoNormalizado;
+      setNota('');
+      setNotaGuardada(null);
+    }
     if (!telefonoCompleto) return;
     let vivo = true;
     const espera = window.setTimeout(() => {
@@ -351,6 +396,10 @@ export function NuevaCarrera() {
         .then((r) => {
           if (!vivo || !r.cliente) return;
           setCliente(r.cliente);
+          const guardada = r.cliente.nota ?? null;
+          setNotaGuardada(guardada);
+          // Si la operadora ya iba escribiendo, no se le pisa.
+          setNota((escrita) => (escrita.trim() ? escrita : (guardada?.texto ?? '')));
           // El nombre se pone solo si la operadora no escribió otro.
           if (r.cliente.nombre && !nombreTocado.current) {
             nombrePuesto.current = r.cliente.nombre;
@@ -561,7 +610,9 @@ export function NuevaCarrera() {
   const masCercano = cercanos[0];
 
   /** El conductor del móvil que se escribió en «Un móvil en particular». */
-  const movilBuscado = puedeDespachar ? movilPedido.trim() : '';
+  // Una reserva va al taxi más cercano a su hora: no se le fija móvil.
+  const reservando = cuando === 'reservar';
+  const movilBuscado = puedeDespachar && !reservando ? movilPedido.trim() : '';
   const conductorDelMovil = movilBuscado
     ? drivers.find((d) => d.status !== 'OFF_SHIFT' && (movilDe(d) === movilBuscado || d.vehicle.plate === movilBuscado.toUpperCase()))
     : undefined;
@@ -586,7 +637,32 @@ export function NuevaCarrera() {
     notes: notas.trim() || undefined,
     ...(otroTaxi && activas.length > 0 ? { otroTaxi: activas.length } : {}),
   };
-  const validacion = crearCarreraOficinaSchema.safeParse(pedido);
+
+  /* Reserva: el instante, cuándo sale a buscar taxi y lo que no se puede. */
+  const paraCuando = reservando ? instanteDe(diaReserva, horaReserva) : null;
+  const minutosAntes = Number(anticipacion);
+  const anticipacionValida =
+    Number.isInteger(minutosAntes) && minutosAntes >= RESERVA_ANTICIPACION_MINIMA && minutosAntes <= RESERVA_ANTICIPACION_MAXIMA;
+  const saleALas = paraCuando && anticipacionValida ? lanzamientoDeReserva(paraCuando, minutosAntes) : null;
+  const faltaEnLaReserva = !reservando
+    ? null
+    : !paraCuando
+      ? 'Reserva: falta el día o la hora de recogida'
+      : !anticipacionValida
+        ? `Reserva: el taxi se busca entre ${RESERVA_ANTICIPACION_MINIMA} y ${RESERVA_ANTICIPACION_MAXIMA} minutos antes`
+        : saleALas!.getTime() < Date.now() + 60_000
+          ? new Date(paraCuando).getTime() < Date.now()
+            ? 'Reserva: esa hora ya pasó. ¿Es para mañana?'
+            : 'Reserva: esa hora ya está muy cerca. Créela para ahora, o baje los minutos de anticipación'
+          : new Date(paraCuando).getTime() > Date.now() + RESERVA_MAX_DIAS * 86_400_000
+            ? `Reserva: se puede reservar hasta con ${RESERVA_MAX_DIAS} días de anticipación`
+            : null;
+
+  const validacion = crearCarreraOficinaSchema.safeParse(
+    reservando && paraCuando && anticipacionValida
+      ? { ...pedido, reserva: { para: paraCuando, anticipacionMin: minutosAntes } }
+      : pedido,
+  );
 
   // Si ya se empezó a llenar y falta algo, se dice qué: con el botón apagado
   // y sin explicación, la operadora no sabía por qué no podía crearla.
@@ -607,14 +683,52 @@ export function NuevaCarrera() {
       ? `El móvil ${movilBuscado} no está en turno: quítelo o elija otro`
       : empezado && primerFallo
         ? `${campoQueFalta ? `${campoQueFalta}: ` : ''}${primerFallo.message.charAt(0).toLowerCase()}${primerFallo.message.slice(1)}`
-        : null;
-  const listo = validacion.success && !(movilBuscado && !conductorDelMovil) && !mostrandoActiva;
+        : empezado && faltaEnLaReserva
+          ? faltaEnLaReserva
+          : null;
+  const listo = validacion.success && !faltaEnLaReserva && !(movilBuscado && !conductorDelMovil) && !mostrandoActiva;
+
+  /** Guarda la nota del cliente por su celular; `true` si quedó guardada. */
+  const guardarNota = async (telefonoDeLaNota: string, texto: string, avisar: boolean): Promise<boolean> => {
+    setGuardandoNota(true);
+    try {
+      const r = await api.put<{ nota: NotaGuardada | null }>('/v1/admin/rides/cliente/nota', {
+        telefono: telefonoDeLaNota,
+        nota: texto,
+      });
+      // Solo se refleja si la pantalla sigue en ese mismo cliente.
+      if (notaDe.current === telefonoDeLaNota) {
+        setNotaGuardada(r.nota);
+        setNota(r.nota?.texto ?? '');
+      }
+      if (avisar) toast.push({ tone: 'positive', title: r.nota ? 'Nota del cliente guardada' : 'Nota del cliente borrada' });
+      return true;
+    } catch (causa) {
+      toast.push({
+        tone: 'critical',
+        title: 'No se pudo guardar la nota del cliente',
+        description: causa instanceof ApiError ? causa.message : 'Revise la conexión y vuelva a intentarlo.',
+      });
+      return false;
+    } finally {
+      setGuardandoNota(false);
+    }
+  };
+
+  /*
+   * Un doble Enter no crea dos carreras ni dos reservas (03/12/2026): el
+   * segundo llega antes de que `guardando` se pinte, así que se corta con una
+   * referencia, como en el acceso.
+   */
+  const creando = useRef(false);
 
   const guardar = async () => {
+    if (creando.current) return;
     if (!validacion.success || !listo || guardando) {
       if (falta) setError(falta);
       return;
     }
+    creando.current = true;
     setGuardando(true);
     setError(null);
     try {
@@ -622,11 +736,36 @@ export function NuevaCarrera() {
         id?: string;
         code?: string;
         rides?: { id: string; code: string }[];
-      }>('/v1/admin/rides', validacion.data);
+      }>('/v1/admin/rides', validacion.data, (() => {
+        const pedido = JSON.stringify(validacion.data);
+        const previa = claveDeAlta.current;
+        if (!previa || previa.pedido !== pedido || Date.now() - previa.desde > 5 * 60_000) {
+          claveDeAlta.current = { clave: crypto.randomUUID(), pedido, desde: Date.now() };
+        } else {
+          // Los cinco minutos cuentan desde el último intento, no del primero.
+          previa.desde = Date.now();
+        }
+        return claveDeAlta.current!.clave;
+      })());
+      claveDeAlta.current = null;
       const lista = creada.rides?.length ? creada.rides : creada.id ? [{ id: creada.id, code: creada.code ?? '' }] : [];
       const destinoDirecto = conductorDelMovil;
       const quien = nombre.trim();
+      const reservadaPara = reservando ? paraCuando : null;
+      const saldra = saleALas;
+      // Una nota escrita y sin guardar no se pierde al crear la carrera.
+      if (nota.trim() !== (notaGuardada?.texto ?? '')) void guardarNota(telefonoNormalizado, nota, false);
       reiniciar();
+      // Una reserva no busca taxi todavía: queda en Carreras → Reservas.
+      if (reservadaPara && saldra) {
+        setConsulta((n) => n + 1);
+        toast.push({
+          tone: 'positive',
+          title: lista.length > 1 ? `${lista.length} reservas guardadas` : 'Reserva guardada',
+          description: `${quien} · ${cuandoEs(reservadaPara)} · sale a buscar taxi sola ${elDiaALas(saldra)}`,
+        });
+        return;
+      }
       setPendientes((antes) => [...lista.map((r) => ({ id: r.id, code: r.code, at: Date.now() })), ...antes].slice(0, 12));
       toast.push({
         tone: 'positive',
@@ -648,6 +787,7 @@ export function NuevaCarrera() {
     } catch (causa) {
       setError(causa instanceof ApiError ? causa.message : 'No se pudo crear. Revise la conexión y vuelva a intentarlo.');
     } finally {
+      creando.current = false;
       setGuardando(false);
     }
   };
@@ -660,6 +800,7 @@ export function NuevaCarrera() {
 
   const frase = [
     nombre.trim(),
+    reservando && paraCuando ? `reserva para ${cuandoEs(paraCuando).toLowerCase()}` : '',
     direccion.trim(),
     referencia.trim(),
     pago === 'efectivo' ? 'paga en efectivo' : `paga con ${MEDIO_DE_PAGO_LABEL[pago]}`,
@@ -749,6 +890,15 @@ export function NuevaCarrera() {
               </div>
               {telefono.trim() && !telefonoCompleto ? (
                 <p className="mt-1.5 text-base text-ink-muted">Son 10 dígitos y empieza por 3.</p>
+              ) : null}
+              {telefonoCompleto ? (
+                <NotaDelCliente
+                  valor={nota}
+                  guardada={notaGuardada}
+                  guardando={guardandoNota}
+                  onCambiar={setNota}
+                  onGuardar={() => void guardarNota(telefonoNormalizado, nota, true)}
+                />
               ) : null}
             </div>
           </Paso>
@@ -902,6 +1052,77 @@ export function NuevaCarrera() {
 
               <Paso numero={3} listo={false} actual={pasoActual === 3}>
                 <div>
+                  <Pregunta
+                    lado={
+                      cliente?.reservas?.length ? (
+                        <span className="font-normal text-ink-muted">
+                          ya tiene {cliente.reservas.length === 1 ? 'una reserva' : `${cliente.reservas.length} reservas`}:{' '}
+                          {cliente.reservas.map((r) => cuandoEs(r.para).toLowerCase()).join(', ')}
+                        </span>
+                      ) : undefined
+                    }
+                  >
+                    ¿Para cuándo?
+                  </Pregunta>
+                  <Opciones
+                    nombre="cuando"
+                    valor={cuando}
+                    onCambiar={setCuando}
+                    opciones={[
+                      { valor: 'ahora', texto: 'Ahora' },
+                      { valor: 'reservar', texto: 'Reservar', icono: <CalendarClock className="size-5 shrink-0" /> },
+                    ]}
+                  />
+                  {reservando ? (
+                    <div className="mt-2 rounded-md border border-line p-3">
+                      <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                        <label className="block min-w-0">
+                          <span className="mb-1 block text-caption font-medium text-ink-secondary">Día</span>
+                          <Input
+                            type="date"
+                            value={diaReserva}
+                            min={diaLocal(new Date())}
+                            max={diaLocal(new Date(Date.now() + RESERVA_MAX_DIAS * 86_400_000))}
+                            onChange={(e) => setDiaReserva(e.target.value)}
+                            aria-label="Día de la reserva"
+                            className={MEDIANO}
+                          />
+                        </label>
+                        <label className="block min-w-0">
+                          <span className="mb-1 block text-caption font-medium text-ink-secondary">Hora de recogida</span>
+                          <Input
+                            type="time"
+                            value={horaReserva}
+                            onChange={(e) => setHoraReserva(e.target.value)}
+                            aria-label="Hora de recogida"
+                            className={cn(MEDIANO, 'tnum')}
+                          />
+                        </label>
+                        <label className="block min-w-0">
+                          <span className="mb-1 block truncate text-caption font-medium text-ink-secondary">Buscar taxi (min antes)</span>
+                          <Input
+                            type="number"
+                            min={RESERVA_ANTICIPACION_MINIMA}
+                            max={RESERVA_ANTICIPACION_MAXIMA}
+                            step={5}
+                            value={anticipacion}
+                            onChange={(e) => setAnticipacion(e.target.value)}
+                            aria-label="Minutos antes para buscar el taxi"
+                            className={cn(MEDIANO, 'tnum')}
+                          />
+                        </label>
+                      </div>
+                      <p className={cn('mt-2 text-base', faltaEnLaReserva && paraCuando ? 'font-medium text-[var(--t-critical-ink)]' : 'text-ink-muted')}>
+                        {faltaEnLaReserva && paraCuando
+                          ? faltaEnLaReserva.replace(/^Reserva: /, '').replace(/^./, (c) => c.toUpperCase())
+                          : saleALas
+                            ? `Sale a buscar taxi sola ${elDiaALas(saleALas)}, al taxi más cercano.`
+                            : 'Elija el día y la hora en que el cliente necesita el taxi.'}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+                <div>
                   <Pregunta>¿Cómo paga?</Pregunta>
                   <Opciones
                     nombre="pago"
@@ -990,7 +1211,7 @@ export function NuevaCarrera() {
                           />
                         </div>
                         {/* Mandarla a un móvil es asignarla: pide «Relanzar y asignar». */}
-                        {puedeDespachar ? (
+                        {puedeDespachar && !reservando ? (
                         <div>
                           <Pregunta
                             lado={
@@ -1147,8 +1368,14 @@ export function NuevaCarrera() {
             listo && !guardando ? 'bg-brand text-on-brand hover:scale-[1.02]' : 'cursor-not-allowed bg-on-ink/15 text-on-ink-muted',
           )}
         >
-          {guardando ? <Loader2 className="size-5 animate-spin" /> : <Plus className="size-5" strokeWidth={3} />}
-          Crear carrera
+          {guardando ? (
+            <Loader2 className="size-5 animate-spin" />
+          ) : reservando ? (
+            <CalendarClock className="size-5" />
+          ) : (
+            <Plus className="size-5" strokeWidth={3} />
+          )}
+          {reservando ? 'Guardar reserva' : 'Crear carrera'}
           <kbd className="ml-1 rounded border border-current px-1.5 font-mono text-base font-medium opacity-70">Enter</kbd>
         </button>
       </footer>
@@ -1239,7 +1466,6 @@ function CarreraActivaDelCliente({
   onAbrir: () => void;
   onRelanzada: () => void;
 }) {
-  const [relanzando, setRelanzando] = useState(false);
   const sinTaxi = activa.status === 'UNASSIGNED';
   const movil = driver ? movilDe(driver) : null;
   return (
@@ -1296,22 +1522,7 @@ function CarreraActivaDelCliente({
             Abrir la carrera
           </Button>
           {sinTaxi && puedeRelanzar ? (
-            <Button
-              size="lg"
-              loading={relanzando}
-              onClick={() => {
-                setRelanzando(true);
-                void actions
-                  .relaunch(activa.id)
-                  .catch(() => undefined)
-                  .finally(() => {
-                    setRelanzando(false);
-                    onRelanzada();
-                  });
-              }}
-            >
-              Relanzar
-            </Button>
+            <BotonRelanzar rideId={activa.id} code={activa.code} size="lg" variant="secondary" onRelanzada={onRelanzada} />
           ) : null}
         </div>
       </div>
@@ -1330,8 +1541,12 @@ const RECIEN_ASIGNADA_MS = 120_000;
  * móvil y la placa, por si el cliente sigue en la línea—. Lo demás se quita
  * solo: para eso están Operación y Carreras.
  *
- * Pregunta a la API cada pocos segundos en vez de depender del listado en
- * vivo: la carrera acaba de nacer y puede no estar todavía en él.
+ * Lee del estado en vivo en cuanto la carrera aparece en él y el socket
+ * está conectado (03/12/2026). Antes cada fila —hasta 12— le preguntaba a la
+ * API cada 2,5 s aunque el listado ya la tuviera, y seguía preguntando por
+ * las que daban 404. Ahora solo pregunta mientras la carrera no está en el
+ * listado o el panel está sin conexión, y deja de hacerlo con un 404 o
+ * cuando la carrera se cerró.
  */
 function FilaPendiente({
   pendiente,
@@ -1342,9 +1557,13 @@ function FilaPendiente({
   puedeRelanzar: boolean;
   onQuitar: () => void;
 }) {
-  const [relanzando, setRelanzando] = useState(false);
   const drivers = useLive((s) => s.drivers);
-  const [ride, setRide] = useState<Ride | null>(null);
+  const enVivo = useLive((s) => s.rides.find((r) => r.id === pendiente.id) ?? null);
+  const conectado = useLive((s) => s.connected);
+  const [leida, setLeida] = useState<Ride | null>(null);
+  // Sin socket, lo leído por la API es lo más reciente: lo del estado en vivo
+  // pudo quedarse viejo al caer la conexión (03/12/2026).
+  const ride = conectado ? (enVivo ?? leida) : (leida ?? enVivo);
   const [ahora, setAhora] = useState(() => Date.now());
   /** Cuándo se vio por primera vez con taxi: desde ahí corre el plazo para quitarla. */
   const asignadaEn = useRef<number | null>(null);
@@ -1356,24 +1575,44 @@ function FilaPendiente({
   const sinTaxi = estado === 'UNASSIGNED';
   const conTaxi = estado === 'ASSIGNED' || estado === 'DRIVER_ARRIVED';
 
+  const preguntar = !(enVivo && conectado);
   useEffect(() => {
+    if (!preguntar) return;
     let vivo = true;
+    let cada: number | undefined;
+    const parar = () => {
+      if (cada !== undefined) window.clearInterval(cada);
+      cada = undefined;
+    };
     const leer = () =>
       api
         .get<ApiRideDetail>(`/v1/admin/rides/${pendiente.id}`)
         .then((fila) => {
-          if (vivo) setRide(toRideDetail(fila));
+          if (!vivo) return;
+          const leidaAhora = toRideDetail(fila);
+          setLeida(leidaAhora);
+          // Cerrada ya no cambia: no hay nada más que preguntar.
+          if (leidaAhora.status === 'COMPLETED' || leidaAhora.status === 'CANCELLED') parar();
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          // No existe (o ya no): se deja de preguntar y la fila se quita.
+          if (vivo && error instanceof ApiError && error.status === 404) {
+            parar();
+            quitar.current();
+          }
+        });
     void leer();
-    const cada = window.setInterval(() => void leer(), buscando ? 2500 : 5000);
-    const reloj = window.setInterval(() => setAhora(Date.now()), 1000);
+    cada = window.setInterval(() => void leer(), buscando ? 2500 : 5000);
     return () => {
       vivo = false;
-      window.clearInterval(cada);
-      window.clearInterval(reloj);
+      parar();
     };
-  }, [pendiente.id, buscando]);
+  }, [pendiente.id, buscando, preguntar]);
+
+  useEffect(() => {
+    const reloj = window.setInterval(() => setAhora(Date.now()), 1000);
+    return () => window.clearInterval(reloj);
+  }, []);
 
   // Lo que ya no pide atención se va solo.
   useEffect(() => {
@@ -1427,20 +1666,7 @@ function FilaPendiente({
         )}
       </div>
       {sinTaxi && puedeRelanzar ? (
-        <Button
-          size="lg"
-          variant="primary"
-          loading={relanzando}
-          onClick={() => {
-            setRelanzando(true);
-            void actions
-              .relaunch(pendiente.id)
-              .catch(() => undefined)
-              .finally(() => setRelanzando(false));
-          }}
-        >
-          Relanzar
-        </Button>
+        <BotonRelanzar rideId={pendiente.id} code={ride?.code ?? pendiente.code} size="lg" />
       ) : estado ? (
         <StatusPill tone={RIDE_STATUS_TONE[estado]} live={buscando}>
           {conTaxi ? 'Recién asignada' : RIDE_STATUS_LABEL[estado]}

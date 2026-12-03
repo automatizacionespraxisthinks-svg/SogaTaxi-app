@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import type { StatusTone } from '@tax/shared';
 import { BANDA_DE_ESTADO, TONE_CLASS, cn, spring } from '@tax/ui';
@@ -14,6 +14,12 @@ const TONO: Record<EstadoConBanda, StatusTone> = {
 };
 
 /**
+ * Cuánto tarda en aceptar un toque el botón de una etapa recién aparecida.
+ * El mismo tiempo que en la aplicación de Android (`PantallaCarrera.kt`).
+ */
+const GUARDA_DE_DOBLE_TOQUE_MS = 1_200;
+
+/**
  * El botón de cada etapa (29/11/2026): a todo el ancho, alto y con letra
  * grande, del mismo color que la franja de arriba y que la carrera en el
  * panel. Naranja «Aceptar», azul «Llegué», morado «Pasajero a bordo» y azul
@@ -21,6 +27,11 @@ const TONO: Record<EstadoConBanda, StatusTone> = {
  *
  * Bloqueado se queda gris, y por dentro se va llenando del color de la etapa
  * a medida que pasa el tiempo: se ve de lejos cuánto falta sin leer el número.
+ *
+ * `guardaDeDobleToque` (02/12/2026): el botón cambia de etapa en el mismo
+ * sitio, y un doble toque en un bache marcaba «Llegué» y «Pasajero a bordo» a
+ * la vez. Con ella, el botón no atiende toques durante 1,2 s desde que
+ * aparece o cambia de etapa, como en Android. No cambia cómo se ve.
  */
 export function BotonDeEtapa({
   estado,
@@ -29,6 +40,7 @@ export function BotonDeEtapa({
   onClick,
   disabled = false,
   progreso,
+  guardaDeDobleToque = false,
 }: {
   estado: EstadoConBanda;
   icon: ReactNode;
@@ -36,11 +48,23 @@ export function BotonDeEtapa({
   onClick?: () => void;
   disabled?: boolean;
   progreso?: number;
+  guardaDeDobleToque?: boolean;
 }) {
+  const [listo, setListo] = useState(!guardaDeDobleToque);
+  useEffect(() => {
+    if (!guardaDeDobleToque) {
+      setListo(true);
+      return;
+    }
+    setListo(false);
+    const espera = window.setTimeout(() => setListo(true), GUARDA_DE_DOBLE_TOQUE_MS);
+    return () => window.clearTimeout(espera);
+  }, [estado, guardaDeDobleToque]);
+
   return (
     <motion.button
       type="button"
-      onClick={onClick}
+      onClick={listo ? onClick : undefined}
       disabled={disabled}
       aria-disabled={disabled}
       whileTap={disabled ? undefined : { scale: 0.985 }}

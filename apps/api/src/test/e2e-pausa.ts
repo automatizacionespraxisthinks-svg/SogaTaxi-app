@@ -28,7 +28,7 @@ const APARTADOS = [
   { code: '103', plate: 'SVM903' },
 ];
 
-const PIN = '4821';
+const PIN = 'SG4821';
 
 interface Json {
   [key: string]: unknown;

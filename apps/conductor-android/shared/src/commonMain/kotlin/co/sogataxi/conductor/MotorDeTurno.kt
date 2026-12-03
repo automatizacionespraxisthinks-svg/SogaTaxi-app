@@ -76,6 +76,7 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
     private var ultimaLecturaEn = 0L
     private var lecturasEnModo = 0
     private var avisoSinGps = false
+    private var avisadoSinGpsEn = 0L
     private var modoActual: ModoGps? = null
 
     /** Segundos entre envíos, en carrera y en espera; los dicta la API (`rules.positionSeconds`). */
@@ -94,6 +95,8 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         Diagnostico.turnoIniciado()
         Diagnostico.evento(if (revivido) "Servicio revivido por el sistema" else "Servicio de turno iniciado")
         leerReglas()
+        socketConectado = false
+        intentoDeReconexion = 0
         conectarSocket()
         // Respaldo: cada 20 s, si quedó algo en la cola, se intenta otra vez.
         latido = escena.launch {
@@ -138,10 +141,16 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
      * minutos sin una sola lectura (fuera de la pausa), se le avisa una vez.
      */
     private fun vigilarGps() {
-        if (!activo || avisoSinGps || modoActual == ModoGps.PAUSA) return
-        val desde = maxOf(ultimaLecturaEn, iniciadoEn)
+        if (!activo || modoActual == ModoGps.PAUSA) return
+        // El conductor abrió la app (eso quita el aviso) y la ubicación sigue
+        // sin llegar: se le vuelve a avisar pasados otros dos minutos
+        // (02/12/2026). Antes el aviso salía una sola vez por turno.
+        if (avisoSinGps && Avisos.sinGpsQuitadoEn > avisadoSinGpsEn) avisoSinGps = false
+        if (avisoSinGps) return
+        val desde = maxOf(ultimaLecturaEn, iniciadoEn, Avisos.sinGpsQuitadoEn)
         if (ahoraMs() - desde < SIN_GPS_MS) return
         avisoSinGps = true
+        avisadoSinGpsEn = ahoraMs()
         Diagnostico.evento("Dos minutos sin lecturas de GPS con el turno abierto")
         plataforma.avisar(
             Avisos.SIN_GPS,
@@ -261,19 +270,75 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
 
     /* ------------------------------------------------- lo que llega del socket */
 
+    /**
+     * Reconexión propia del socket (03/12/2026). Si el servidor lo corta sin
+     * `session:closed` (por ejemplo, falló la identificación durante un
+     * despliegue y el gateway hizo `client.disconnect(true)`), socket.io no
+     * vuelve a conectar solo y el turno seguía abierto sin recibir ofertas.
+     * Si en unos segundos no reconectó por su cuenta, se pregunta a la API y,
+     * con la sesión viva, se vuelve a conectar con espera creciente. Un 401
+     * lo resuelve `refrescar` (pasa a ACCESO y el turno se detiene). Igual
+     * que la PWA (`socket.ts`).
+     */
+    private var reconexion: Job? = null
+    private var estable: Job? = null
+    private var intentoDeReconexion = 0
+    private var socketConectado = false
+
+    private fun programarReconexion() {
+        if (!activo || reconexion?.isActive == true) return
+        reconexion = escena.launch {
+            while (isActive && activo && !socketConectado) {
+                val espera = ESPERAS_DE_RECONEXION[intentoDeReconexion.coerceAtMost(ESPERAS_DE_RECONEXION.lastIndex)]
+                intentoDeReconexion += 1
+                delay(espera)
+                if (!activo || socketConectado) break
+                // Contestó la API (también con 401) o no hubo red.
+                val contesto = Sesion.refrescar()
+                if (!activo || socketConectado) break
+                if (contesto && Sesion.flujo.value.fase != Fase.ACCESO) {
+                    Diagnostico.evento("El socket no volvió solo: se vuelve a conectar")
+                    // `conectar` desconecta el anterior: nunca quedan dos sockets.
+                    conectarSocket()
+                }
+            }
+        }
+    }
+
+    private fun cancelarReconexion() {
+        reconexion?.cancel()
+        reconexion = null
+    }
+
     override fun conectado() {
         Diagnostico.socket(true)
         // Al reconectar: lo que quedó en la cola y el estado real.
         escena.launch {
+            socketConectado = true
+            cancelarReconexion()
+            // La espera vuelve a empezar solo si la conexión aguanta un rato:
+            // si el servidor la corta enseguida, no se reintenta sin fin.
+            estable?.cancel()
+            estable = escena.launch {
+                delay(60_000)
+                intentoDeReconexion = 0
+            }
             Sesion.enLinea(true)
             Cola.vaciar()
             Sesion.refrescar()
+            // Lo que la oficina escribió mientras no había conexión.
+            Mensajes.cargar()
         }
     }
 
     override fun desconectado() {
         Diagnostico.socket(false)
-        escena.launch { Sesion.enLinea(false) }
+        escena.launch {
+            socketConectado = false
+            estable?.cancel()
+            Sesion.enLinea(false)
+            programarReconexion()
+        }
     }
 
     override fun evento(nombre: String, json: String?) {
@@ -284,28 +349,77 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
             "ride:changed" -> escena.launch { Sesion.refrescar() }
             "ride:offer" -> {
                 val oferta = datos?.let { runCatching { OfertaDeCarrera.deJson(it) }.getOrNull() } ?: return
-                // Llegó al teléfono: se le confirma a la API aunque ya la
-                // hubiera contestado, que es lo que el panel quiere saber.
-                Ofertas.confirmarRecibida(oferta)
-                escena.launch { Ofertas.mostrar(oferta) }
+                // Solo se le confirma a la API la oferta que de verdad quedó en
+                // pantalla (03/12/2026), como la PWA: la que se descarta por
+                // haber otra delante o por estar ya contestada no cuenta como
+                // entregada, y así el panel puede volver a ofrecerla.
+                escena.launch { if (Ofertas.mostrar(oferta)) Ofertas.confirmarRecibida(oferta) }
             }
             "ride:offer_revoked" -> {
                 val rideId = datos?.texto("rideId") ?: return
-                escena.launch { Ofertas.retirar(rideId, "La oficina retiró la oferta") }
+                escena.launch {
+                    // El servidor lo manda a todos justo porque esta misma
+                    // carrera se está aceptando (03/12/2026): si es la propia,
+                    // la retira la respuesta de «aceptar». Como la PWA.
+                    if (Ofertas.aceptando.value == rideId) return@launch
+                    val enPantalla = Ofertas.flujo.value?.rideId == rideId
+                    Ofertas.retirar(rideId, "La oficina retiró la oferta")
+                    // Como al rechazar o vencer, y como la PWA (03/12/2026):
+                    // otra oferta viva que llegó mientras tanto se trae ahora.
+                    if (enPantalla) Sesion.refrescarLuego()
+                }
+            }
+            // Un aviso de su carrera (03/12/2026): cambió el medio de pago o se
+            // la soltaron por un cambio. Sin FCM, es el único camino.
+            "driver:aviso" -> {
+                val rideId = datos?.texto("rideId")
+                val texto = datos?.texto("texto")
+                val titulo = datos?.texto("titulo") ?: "Tu carrera cambió"
+                if (rideId != null && !texto.isNullOrBlank()) escena.launch {
+                    Sesion.avisoDeCarrera(rideId, titulo, texto, soltada = datos?.booleano("soltada") == true)
+                }
             }
             "shift:closed" -> {
                 val motivo = datos?.texto("motivo").orEmpty()
                 escena.launch {
-                    Diagnostico.evento("La oficina cerró el turno $motivo")
-                    Sesion.avisar("La oficina cerró tu turno. $motivo".trim())
+                    Diagnostico.evento("Turno cerrado desde el servidor: $motivo")
+                    // El motivo tal cual lo dice el servidor, como la PWA: no
+                    // siempre fue la oficina (otro conductor tomó el carro,
+                    // o se cerró solo por no enviar ubicación).
+                    val texto = motivo.trim().ifEmpty { "La oficina cerró tu turno." }
+                    Sesion.avisar(texto, if (Sesion.esSuspension(texto)) "Estás suspendido" else "Te cerraron el turno")
                     Sesion.refrescar()
                     detener()
                 }
             }
-            "session:closed" -> escena.launch {
-                Diagnostico.evento("Sesión cerrada desde otro celular o la oficina")
-                Sesion.sesionCerrada("Tu sesión se cerró: entraste en otro celular o la oficina la cerró.")
-                detener()
+            // Un mensaje de la oficina (02/12/2026). Si hay una oferta en
+            // pantalla no la tapa ni suena: eso lo decide `Mensajes`.
+            "message:new" -> datos?.let { escena.launch { Mensajes.alLlegar(it) } }
+            "session:closed" -> {
+                // El motivo del servidor, como la PWA («La oficina te generó
+                // un código nuevo…»); el texto fijo solo si no vino ninguno.
+                val motivo = datos?.texto("motivo")?.trim().orEmpty()
+                escena.launch {
+                    Diagnostico.evento("El servidor avisó que la sesión se cerró: se pregunta a la API")
+                    // El servidor lo manda al revocar este celular
+                    // (`cerrarSesionDe`) o en su revisión periódica de sockets
+                    // cuando el token ya no resuelve. Solo se detiene el turno
+                    // si la API lo confirma con un 401 (03/12/2026): ver
+                    // `Sesion.sesionCerrada`.
+                    val cerrada = Sesion.sesionCerrada(
+                        motivo.ifEmpty { "Tu sesión se cerró: entraste en otro celular o la oficina la cerró." },
+                    )
+                    if (cerrada) {
+                        detener()
+                    } else if (activo) {
+                        // `/me` contestó bien o no hubo red: la sesión sigue.
+                        // El servidor cortó el socket y socket.io no se
+                        // reconecta solo tras un corte del servidor; sin esto
+                        // el turno seguía abierto sin recibir ofertas.
+                        Diagnostico.evento("La sesión sigue: se vuelve a conectar el socket")
+                        conectarSocket()
+                    }
+                }
             }
         }
     }
@@ -320,8 +434,17 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         latido = null
         vigiaDeFase?.cancel()
         vigiaDeFase = null
+        // Sin turno no se vuelve a conectar nada.
+        cancelarReconexion()
+        estable?.cancel()
+        estable = null
+        socketConectado = false
         anfitrion.gps.detener()
         modoActual = null
+        // El aviso de «No llega tu ubicación» no sobrevive al turno
+        // (02/12/2026): quedaba puesto con el turno ya cerrado.
+        if (avisoSinGps) plataforma.quitarAviso(Avisos.SIN_GPS)
+        avisoSinGps = false
         anfitrion.tiempoReal.desconectar()
         Diagnostico.turnoTerminado()
         anfitrion.alDetener()
@@ -344,6 +467,7 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         }
         // Siempre, pase lo que pase antes: el GPS no sobrevive al turno.
         runCatching { anfitrion.gps.detener() }
+        runCatching { if (avisoSinGps) plataforma.quitarAviso(Avisos.SIN_GPS) }
         escena.cancel()
         return estaba
     }
@@ -353,7 +477,10 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         private const val SIN_GPS_MS = 120_000L
         private const val PAUSA_MS = 30_000L
 
+        /** Espera antes de cada reintento del socket: 3, 5, 10 y, de ahí en adelante, 30 s. */
+        private val ESPERAS_DE_RECONEXION = longArrayOf(3_000L, 5_000L, 10_000L, 30_000L)
+
         /** Los eventos del socket que le importan al conductor. */
-        val EVENTOS = listOf("ride:changed", "ride:offer", "ride:offer_revoked", "shift:closed", "session:closed")
+        val EVENTOS = listOf("ride:changed", "ride:offer", "ride:offer_revoked", "shift:closed", "session:closed", "message:new", "driver:aviso")
     }
 }

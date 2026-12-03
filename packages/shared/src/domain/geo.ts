@@ -173,6 +173,51 @@ export function zonaMasCercana<T extends { polygon: Point[]; kind: string }>(
   return { zona: mejor.zona, dentro: mejor.dentro, aKm: Math.round(mejor.aKm * 100) / 100 };
 }
 
+/**
+ * Casco urbano o vereda (03/12/2026). Toda carrera es de uno de los dos, y de
+ * uno solo: no hay «sin zona» para el despacho.
+ */
+export const AMBITOS = ['urbano', 'rural'] as const;
+export type Ambito = (typeof AMBITOS)[number];
+
+/**
+ * A cuál de los dos pertenece un punto que ya se sabe que es del municipio.
+ *
+ * La regla, en orden, para que ningún punto quede por fuera ni en los dos:
+ *
+ *  1. Dentro de una zona de casco urbano → urbano. Aunque también lo pise el
+ *     círculo de una vereda: el casco manda, porque ahí sí hay taxis cerca.
+ *  2. Dentro de una vereda → rural.
+ *  3. Pegado al casco (a `ZONA_CERCANA_MAX_KM.urbano` de su borde) → urbano:
+ *     las calles que quedan entre un barrio y el siguiente.
+ *  4. Todo lo demás → rural. El campo sin zona dibujada es vereda.
+ *
+ * Si es o no del municipio lo decide antes la cobertura
+ * (`GeocodingService.cobertura`); lo de fuera nunca llega aquí.
+ */
+export function ambitoDelPunto(point: Point, zonas: { polygon: Point[]; kind: string }[]): Ambito {
+  const urbanas = zonas.filter((z) => z.kind === 'urbano' && z.polygon.length > 0);
+  if (urbanas.some((z) => pointInPolygon(point, z.polygon))) return 'urbano';
+  if (zonas.some((z) => z.kind === 'rural' && z.polygon.length > 0 && pointInPolygon(point, z.polygon))) return 'rural';
+  const pegado = urbanas.some((z) => {
+    const { center, radiusKm } = centroYRadioDe(z.polygon);
+    return haversineKm(point, center) - radiusKm <= ZONA_CERCANA_MAX_KM.urbano;
+  });
+  return pegado ? 'urbano' : 'rural';
+}
+
+/**
+ * De una dirección que no se pudo ubicar en el mapa: si lo escrito habla de
+ * campo (vereda, finca, kilómetro, vía a…) es rural; si no, casco urbano, que
+ * es donde están casi todas las direcciones con nomenclatura.
+ */
+export function ambitoDelTexto(texto: string): Ambito {
+  const t = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return /\b(vereda|vda|finca|hacienda|parcela|parcelacion|kilometro|km|via a|via al|via hacia|sector rural|zona rural|corregimiento)\b/.test(t)
+    ? 'rural'
+    : 'urbano';
+}
+
 /** Punto en polígono (ray casting), equivalente al booleanPointInPolygon de Turf. */
 export function pointInPolygon(point: Point, polygon: Point[]): boolean {
   let inside = false;

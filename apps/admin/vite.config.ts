@@ -124,5 +124,9 @@ export default defineConfig({
   },
 
   server: { port: 5173 },
-  build: { target: 'es2022', sourcemap: true },
+  /*
+   * Sin mapas de código (03/12/2026): con ellos, cualquiera que abriera la
+   * página podía leer el código fuente completo, comentarios incluidos.
+   */
+  build: { target: 'es2022', sourcemap: false },
 });

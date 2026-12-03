@@ -1,5 +1,5 @@
 import { capacidadesValidas, esMedioElectronico, type Capacidad } from '@tax/shared';
-import { randomInt } from 'node:crypto';
+
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
@@ -25,7 +25,7 @@ import {
 } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { isUniqueViolation } from '../../common/pg-errors';
-import { decryptColumn, documentHash, encryptColumn, hashSecret } from '../../common/crypto';
+import { decryptColumn, documentHash, encryptColumn, generarCodigoDeAcceso, hashSecret } from '../../common/crypto';
 import { loadEnv } from '../../config/env';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
@@ -184,12 +184,12 @@ export class FleetAdminService {
   ): Promise<{ id: string; code: string; pin: string }> {
     const code = input.code.trim();
     if (!input.vehicleIds?.length && !input.plate?.trim()) {
-      throw new AppError('VALIDATION_FAILED', 'Elige al menos un vehículo que pueda manejar.');
+      throw new AppError('VALIDATION_FAILED', 'Elija al menos un vehículo que pueda manejar.');
     }
 
-    // Cuatro dígitos: se teclea con guantes a las cinco de la mañana. Lo que
-    // lo protege no es la longitud sino el bloqueo a los cinco intentos.
-    const pin = String(randomInt(1000, 10000));
+    // El código de acceso de seis caracteres (02/12/2026). El campo se sigue
+    // llamando `pin` hacia el panel.
+    const pin = generarCodigoDeAcceso();
     const id = uuidv7();
     // La cédula va cifrada, con su huella para no repetirla entre conductores.
     const clave = loadEnv().ENCRYPTION_KEY;
@@ -218,6 +218,8 @@ export class FleetAdminService {
           name: input.name.trim(),
           phone: input.phone.trim(),
           pinHash: await hashSecret(pin),
+          accessCodeAt: new Date(),
+          accessCodeBy: actor.name,
           ...documento,
         });
 
@@ -244,7 +246,7 @@ export class FleetAdminService {
         // esa persona en sus carreras pasadas y no se reasignan.
         throw new AppError(
           'VALIDATION_FAILED',
-          `El código ${code} ya está en uso o perteneció a un conductor eliminado. Usa otro.`,
+          `El código ${code} ya está en uso o perteneció a un conductor eliminado. Use otro.`,
         );
       }
       if (isUniqueViolation(error, 'drivers_document_hash_key')) {
@@ -439,12 +441,20 @@ export class FleetAdminService {
       );
     });
 
+    // La suspensión ya quedó guardada: si el cierre del turno falla o no
+    // aplica (tomó una carrera justo ahora), no es un error de la suspensión.
+    // Al terminar esa carrera se le cierra el turno (`releaseDriver`).
     if (!(await this.fleet.tieneCarreraActiva(driverId)) && (await this.hasOpenShift(driverId))) {
-      await this.fleet.closeShift(driverId);
-      this.realtime.turnoCerrado(
-        driverId,
-        `La oficina te suspendió hasta el ${finDeSuspension(hasta)}: tu turno quedó cerrado.`,
-      );
+      const cerro = await this.fleet.closeShift(driverId, undefined, 'suspension').catch((error: unknown) => {
+        this.logger.warn({ err: error, driverId }, 'No se pudo cerrar el turno al suspender');
+        return false;
+      });
+      if (cerro) {
+        this.realtime.turnoCerrado(
+          driverId,
+          `La oficina te suspendió hasta el ${finDeSuspension(hasta)}: tu turno quedó cerrado.`,
+        );
+      }
     }
 
     this.logger.log({ code: antes.code, dias, actor: actor.name }, 'Conductor suspendido');
@@ -460,11 +470,22 @@ export class FleetAdminService {
       .limit(1);
     if (!antes) throw new AppError('NOT_FOUND', 'El conductor no existe');
     if (!sigueSuspendido(antes.hasta)) return;
+    /*
+     * La sanción automática deja el turno en pausa (03/12/2026). Levantarla
+     * es darla por cumplida ya: se pone la hora de fin en este instante y la
+     * misma reactivación del trabajo de cada minuto lo deja disponible, sin
+     * que el conductor toque nada. La de la oficina cerró el turno: se borra.
+     */
+    const automatica = antes.motivo?.startsWith('Automática:') === true;
 
     await this.db.transaction(async (tx) => {
       await tx
         .update(drivers)
-        .set({ suspendidoHasta: null, motivoSuspension: null, updatedAt: new Date() })
+        .set(
+          automatica
+            ? { suspendidoHasta: new Date(), updatedAt: new Date() }
+            : { suspendidoHasta: null, motivoSuspension: null, updatedAt: new Date() },
+        )
         .where(eq(drivers.id, driverId));
 
       await this.audit.record(
@@ -481,10 +502,14 @@ export class FleetAdminService {
         tx as unknown as Database,
       );
     });
+    if (automatica) await this.fleet.reactivarSancionesCumplidas();
   }
 
   /**
-   * Genera un PIN nuevo. No existe «ver el actual»: solo vive su hash.
+   * Genera un código de acceso nuevo. No existe «ver el actual»: solo vive su
+   * hash. El anterior deja de servir y la sesión que el conductor tuviera
+   * abierta en su celular se cierra (02/12/2026): quien pidió otro código es
+   * porque el suyo se perdió o lo conoce alguien más.
    */
   async resetPin(driverId: string, actor: AdminActor): Promise<{ code: string; pin: string }> {
     await this.exigirVigente(driverId);
@@ -496,13 +521,16 @@ export class FleetAdminService {
 
     if (!conductor) throw new AppError('NOT_FOUND', 'El conductor no existe');
 
-    const pin = String(randomInt(1000, 10000));
+    const pin = generarCodigoDeAcceso();
+    let cerradas: { id: string }[] = [];
 
     await this.db.transaction(async (tx) => {
       await tx
         .update(drivers)
         .set({
           pinHash: await hashSecret(pin),
+          accessCodeAt: new Date(),
+          accessCodeBy: actor.name,
           // Un PIN nuevo levanta el bloqueo: si estaba bloqueado por intentos
           // fallidos, lo más probable es que lo hubiera olvidado.
           failedAttempts: 0,
@@ -516,14 +544,24 @@ export class FleetAdminService {
           actorId: actor.id,
           actorName: actor.name,
           role: actor.role,
-          action: 'Reinició el PIN de un conductor',
+          action: 'Generó un código de acceso nuevo para un conductor',
           entity: 'drivers',
           entityId: conductor.code,
           ip: actor.ip,
         },
         tx as unknown as Database,
       );
+
+      cerradas = await tx
+        .update(driverDevices)
+        .set({ revokedAt: new Date(), pushSubscription: null })
+        .where(and(eq(driverDevices.driverId, driverId), isNull(driverDevices.revokedAt)))
+        .returning({ id: driverDevices.id });
     });
+
+    for (const celular of cerradas) {
+      await this.realtime.cerrarSesionDe(driverId, celular.id, 'La oficina te generó un código nuevo. Entra con tu cédula y ese código.');
+    }
 
     return { code: conductor.code, pin };
   }
@@ -636,7 +674,7 @@ export class FleetAdminService {
       // La confirmación también se comprueba aquí: un botón en la interfaz no
       // protege de una llamada directa a la API ni de un id equivocado.
       if (confirmacion.trim() !== conductor.code) {
-        throw new AppError('VALIDATION_FAILED', `Para confirmar escribe el código del conductor (${conductor.code}).`);
+        throw new AppError('VALIDATION_FAILED', `Para confirmar escriba el código del conductor (${conductor.code}).`);
       }
 
       const [activa] = await tx
@@ -660,7 +698,7 @@ export class FleetAdminService {
       // Su turno abierto, si lo había, se cierra: sin conductor no hay turno.
       await tx
         .update(driverShifts)
-        .set({ endedAt: new Date() })
+        .set({ endedAt: new Date(), cierre: 'oficina' })
         .where(and(eq(driverShifts.driverId, driverId), isNull(driverShifts.endedAt)));
       const retiradas = await tx
         .update(rideOffers)
@@ -674,6 +712,12 @@ export class FleetAdminService {
         // Los vínculos con los móviles se van solos (en cascada); los
         // celulares no, porque guardan el historial de accesos.
         await tx.delete(driverDevices).where(eq(driverDevices.driverId, driverId));
+        // Sus papeles se van con él (03/12/2026). Un conductor recién dado de
+        // alta ya puede tener documentos cargados o recordatorios vistos, y
+        // la base no dejaba borrarlo: la oficina veía un error sin más.
+        await tx.execute(sql`delete from document_reminders where driver_id = ${driverId}`);
+        await tx.execute(sql`delete from document_exceptions where driver_id = ${driverId}`);
+        await tx.execute(sql`delete from documents where driver_id = ${driverId}`);
         await tx.delete(drivers).where(eq(drivers.id, driverId));
       } else {
         await tx
@@ -699,6 +743,8 @@ export class FleetAdminService {
             birthDate: null,
             emergencyName: null,
             emergencyPhone: null,
+            // Los campos que agregó la oficina también son datos de la persona.
+            extra: {},
             // No es un hash válido: ningún PIN puede coincidir con él.
             pinHash: '!eliminado',
             suspendidoHasta: null,
@@ -752,6 +798,9 @@ export class FleetAdminService {
           or exists(select 1 from ${rideOffers} where ${rideOffers.driverId} = ${driverId})
           or exists(select 1 from ${driverShifts} where ${driverShifts.driverId} = ${driverId})
           or exists(select 1 from ${driverPositions} where ${driverPositions.driverId} = ${driverId})
+          or exists(select 1 from driver_tracks where driver_id = ${driverId})
+          or exists(select 1 from driver_pauses where driver_id = ${driverId})
+          or exists(select 1 from ride_driver_cancellations where driver_id = ${driverId})
         as hay
     `).then((r) => r.rows);
     return Boolean(fila?.hay);
@@ -824,11 +873,16 @@ export class FleetAdminService {
     // que vaya en carrera (la termina y el siguiente turno ya no podrá).
     const placaDelTurno = await this.fleet.placaDelTurno(driverId);
     if (placaDelTurno && !placas.includes(placaDelTurno) && !(await this.fleet.tieneCarreraActiva(driverId))) {
-      await this.fleet.closeShift(driverId);
-      this.realtime.turnoCerrado(
-        driverId,
-        `La oficina ya no te permite el móvil ${placaDelTurno}: tu turno quedó cerrado. Abre turno en uno de tus vehículos.`,
-      );
+      const cerro = await this.fleet.closeShift(driverId, undefined, 'oficina').catch((error: unknown) => {
+        this.logger.warn({ err: error, driverId }, 'No se pudo cerrar el turno al cambiar los vehículos permitidos');
+        return false;
+      });
+      if (cerro) {
+        this.realtime.turnoCerrado(
+          driverId,
+          `La oficina ya no te permite el móvil ${placaDelTurno}: tu turno quedó cerrado. Abre turno en uno de tus vehículos.`,
+        );
+      }
     }
 
     this.logger.log({ code, antes, despues: placas, actor: actor.name }, 'Vehículos permitidos cambiados');
@@ -1196,22 +1250,35 @@ export class FleetAdminService {
    * cargados con el script SQL tienen la huella pero no la cédula cifrada:
    * para esos también es nula, y hay que volver a escribirla.
    */
-  async cedulaDe(driverId: string): Promise<string | null> {
+  async cedulaDe(driverId: string, actor: AdminActor): Promise<string | null> {
     const [fila] = await this.db
-      .select({ documentEncrypted: drivers.documentEncrypted })
+      .select({ documentEncrypted: drivers.documentEncrypted, code: drivers.code })
       .from(drivers)
       .where(eq(drivers.id, driverId))
       .limit(1);
     if (!fila) throw new AppError('NOT_FOUND', 'Ese conductor no existe.');
     if (!fila.documentEncrypted) return null;
+    let cedula: string;
     try {
-      return decryptColumn(loadEnv().ENCRYPTION_KEY, fila.documentEncrypted);
+      cedula = decryptColumn(loadEnv().ENCRYPTION_KEY, fila.documentEncrypted);
     } catch {
       // Cifrada con otra clave (una base copiada de otra instalación): no se
       // puede leer, pero la ficha no tiene por qué romperse.
       this.logger.warn({ driverId }, 'No se pudo descifrar la cédula');
       return null;
     }
+    // Quién vio la cédula y cuándo (03/12/2026): es un dato personal (Ley 1581).
+    // Si la bitácora falla, la cédula no se entrega.
+    await this.audit.record({
+      actorId: actor.id,
+      actorName: actor.name,
+      role: actor.role,
+      action: 'Vio la cédula de un conductor',
+      entity: 'drivers',
+      entityId: fila.code,
+      ip: actor.ip,
+    });
+    return cedula;
   }
 
   /** Si tiene turno abierto; la oficina lo necesita antes de desactivarlo. */

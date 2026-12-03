@@ -122,13 +122,17 @@ export function condicionesDelPeriodo(
   const condiciones: SQL[] = [
     sql`r.created_at >= ${limites.desde.toISOString()}::timestamptz`,
     sql`r.created_at < ${limites.hasta.toISOString()}::timestamptz`,
+    // Una reserva sin lanzar (esperando, o cancelada antes de su hora) no
+    // cuenta: todavía no se le ha pedido taxi a nadie (02/12/2026).
+    sql`not (r.scheduled_for is not null and r.reservada_en is null)`,
   ];
   const enLista = (valores: string[]) => sql.join(valores.map((v) => sql`${v}`), sql`, `);
 
   if (params.statuses?.length) condiciones.push(sql`r.status::text in (${enLista(params.statuses)})`);
   if (params.zoneId) condiciones.push(sql`r.zone_id = ${params.zoneId}::uuid`);
   if (params.zoneIds?.length) condiciones.push(sql`r.zone_id::text in (${enLista(params.zoneIds)})`);
-  if (params.zoneKind) condiciones.push(sql`z.kind::text = ${params.zoneKind}`);
+  // Por el ámbito de la carrera y no por el de su zona: las que no tienen zona dibujada también cuentan (03/12/2026).
+  if (params.zoneKind) condiciones.push(sql`r.ambito = ${params.zoneKind}`);
   if (params.lines?.length) condiciones.push(sql`r.line in (${enLista(params.lines)})`);
   if (params.query?.trim()) {
     // La misma búsqueda que el panel: código, cliente, teléfono o dirección.
@@ -193,7 +197,7 @@ export async function leerPeriodo(db: Database, params: ExportParams): Promise<P
            r.created_at as creada,
            r.status as estado,
            z.name as zona,
-           z.kind::text as zona_tipo,
+           r.ambito as zona_tipo,
            r.pickup_text as recogida,
            r.pickup_reference as referencia,
            r.dropoff_text as destino,
@@ -235,7 +239,12 @@ export async function leerPeriodo(db: Database, params: ExportParams): Promise<P
   const crudas = resultado.rows;
   const recortado = crudas.length > MAX_FILAS;
 
-  // Las que un conductor soltó por fuerza mayor, con los mismos filtros.
+  // Las que un conductor soltó por fuerza mayor, con los mismos filtros. El
+  // conductor del filtro es el que la soltó, no el que la terminó (03/12/2026):
+  // con `r.driver_id`, lo que X soltó y acabó otro no le salía a X.
+  const condicionesDeAbandonos = condicionesDelPeriodo(params, limites, { deOfertas: true });
+  if (params.driverId) condicionesDeAbandonos.push(sql`x.driver_id = ${params.driverId}::uuid`);
+  if (params.excludeTests) condicionesDeAbandonos.push(sql`not coalesce(d.es_prueba, false)`);
   const abandonos = await db.execute<{ codigo: string; conductor_id: string; conductor_codigo: string; conductor: string; motivo: string }>(sql`
     select r.code as codigo, x.driver_id as conductor_id, d.code as conductor_codigo, d.name as conductor, x.motivo
       from ride_driver_cancellations x
@@ -243,7 +252,7 @@ export async function leerPeriodo(db: Database, params: ExportParams): Promise<P
       join drivers d on d.id = x.driver_id
       left join zones z on z.id = r.zone_id
       left join customers c on c.id = r.customer_id
-     where ${sql.join(condiciones, sql` and `)}
+     where ${sql.join(condicionesDeAbandonos, sql` and `)}
   `);
 
   return {

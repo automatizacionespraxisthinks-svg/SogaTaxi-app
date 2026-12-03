@@ -1,6 +1,19 @@
-const TIME = new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false });
+import { ZONA_HORARIA_LOCAL } from './domain/informes';
+
+/*
+ * En hora de Colombia siempre (03/12/2026): sin `timeZone`, la hora salía en
+ * la del equipo que la mostraba, y un computador o un servidor con otra zona
+ * pintaba otra hora para la misma carrera.
+ */
+const TIME = new Intl.DateTimeFormat('es-CO', {
+  timeZone: ZONA_HORARIA_LOCAL,
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
 
 const DATE_TIME = new Intl.DateTimeFormat('es-CO', {
+  timeZone: ZONA_HORARIA_LOCAL,
   day: '2-digit',
   month: 'short',
   hour: '2-digit',

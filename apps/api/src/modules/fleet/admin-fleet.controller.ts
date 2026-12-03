@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { CAPACIDADES, VEHICLE_TYPES, fechaIsoValida, suspensionSchema, type Suspension } from '@tax/shared';
 import { zodBody } from '../../common/zod.pipe';
 import { RequierePermiso, SessionGuard } from '../identity/guards';
-import { FleetService } from './fleet.service';
+import { FleetService, soloParaOperacion } from './fleet.service';
 import { FleetAdminService, type AdminActor } from './fleet-admin.service';
 
 const nuevoConductorSchema = z.object({
@@ -32,7 +32,7 @@ const nuevoConductorSchema = z.object({
   plate: z.string().trim().min(5).max(10).optional(),
   vehicleType: z.enum(VEHICLE_TYPES).optional(),
 }).refine((v) => (v.vehicleIds?.length ?? 0) > 0 || Boolean(v.plate), {
-  message: 'Elige al menos un vehículo que pueda manejar',
+  message: 'Elija al menos un vehículo que pueda manejar',
   path: ['vehicleIds'],
 });
 
@@ -111,9 +111,9 @@ const cambiosCampoExtraSchema = z
   .refine((v) => Object.keys(v).length > 0, 'No hay nada que cambiar');
 
 const eliminarSchema = z.object({
-  motivo: z.string().trim().min(5, 'Escribe el motivo (al menos 5 letras)').max(300),
+  motivo: z.string().trim().min(5, 'Escriba el motivo (al menos 5 letras)').max(300),
   /** El código del conductor, escrito a mano por quien elimina. */
-  confirmacion: z.string().trim().min(1, 'Escribe el código del conductor para confirmar').max(10),
+  confirmacion: z.string().trim().min(1, 'Escriba el código del conductor para confirmar').max(10),
 });
 
 function actorDe(request: FastifyRequest): AdminActor {
@@ -139,9 +139,16 @@ export class AdminFleetController {
     private readonly admin: FleetAdminService,
   ) {}
 
+  /**
+   * La flota en vivo. La carga también Operación, para el mapa y para asignar
+   * a mano, así que no pide `flota.ver`; pero sin ese permiso no lleva los
+   * datos propios de Flota —teléfono, licencia, campos adicionales, motivo
+   * de suspensión, quién generó el código— (03/12/2026).
+   */
   @Get()
-  list() {
-    return this.fleet.listWithPositions();
+  async list(@Req() request: FastifyRequest) {
+    const filas = await this.fleet.listWithPositions();
+    return request.user!.permissions.includes('flota.ver') ? filas : filas.map(soloParaOperacion);
   }
 
   /**
@@ -155,7 +162,7 @@ export class AdminFleetController {
     @Body(zodBody(nuevoConductorSchema)) body: z.infer<typeof nuevoConductorSchema>,
   ) {
     const { id, code, pin } = await this.admin.createDriver(body, actorDe(request));
-    return { id, code, pin, aviso: 'Este PIN no se vuelve a mostrar. Entrégaselo al conductor ahora.' };
+    return { id, code, pin, aviso: 'Este código no se vuelve a mostrar. Entrégaselo al conductor ahora.' };
   }
 
   @Patch(':driverId')
@@ -197,7 +204,7 @@ export class AdminFleetController {
   @RequierePermiso('conductores.gestionar')
   async resetPin(@Req() request: FastifyRequest, @Param('driverId', ParseUUIDPipe) driverId: string) {
     const { code, pin } = await this.admin.resetPin(driverId, actorDe(request));
-    return { code, pin, aviso: 'Este PIN no se vuelve a mostrar.' };
+    return { code, pin, aviso: 'Este código no se vuelve a mostrar.' };
   }
 
   /**
@@ -221,14 +228,8 @@ export class AdminFleetController {
    */
   @Get(':driverId/cedula')
   @RequierePermiso('conductores.gestionar')
-  async cedula(@Param('driverId', ParseUUIDPipe) driverId: string) {
-    return { cedula: await this.admin.cedulaDe(driverId) };
-  }
-
-  /** Si tiene turno abierto: la oficina lo mira antes de desactivarlo. */
-  @Get(':driverId/shift')
-  async shift(@Param('driverId', ParseUUIDPipe) driverId: string) {
-    return { open: await this.admin.hasOpenShift(driverId) };
+  async cedula(@Req() request: FastifyRequest, @Param('driverId', ParseUUIDPipe) driverId: string) {
+    return { cedula: await this.admin.cedulaDe(driverId, actorDe(request)) };
   }
 
   @Get(':driverId/devices')
@@ -277,6 +278,7 @@ export class AdminVehiclesController {
   constructor(private readonly admin: FleetAdminService) {}
 
   @Get()
+  @RequierePermiso('flota.ver')
   list() {
     return this.admin.listVehicles();
   }
@@ -304,8 +306,8 @@ export class AdminVehiclesController {
 
 /**
  * Campos adicionales (26/11/2026): los datos que la oficina quiere guardar de
- * los conductores o de los vehículos y que el sistema no trae. Los ve
- * cualquiera; crearlos o cambiarlos es de quien gestiona conductores.
+ * los conductores o de los vehículos y que el sistema no trae. Los ve quien
+ * ve Flota; crearlos o cambiarlos es de quien gestiona conductores.
  */
 @Controller('v1/admin/campos-extra')
 @UseGuards(SessionGuard)
@@ -313,6 +315,7 @@ export class AdminCamposExtraController {
   constructor(private readonly admin: FleetAdminService) {}
 
   @Get()
+  @RequierePermiso('flota.ver')
   list() {
     return this.admin.listarCamposExtra();
   }

@@ -1,7 +1,6 @@
-import { randomInt } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { hashSecret } from '../common/crypto';
+import { generarCodigoDeAcceso, hashSecret } from '../common/crypto';
 import { leerListadoMaestro, type PersonaDelListado } from '../modules/fleet/listado-maestro';
 
 /**
@@ -73,7 +72,7 @@ async function main(): Promise<void> {
 
   const conPin: { cedula: string; pin: string; hash: string }[] = [];
   for (const cedula of personas.keys()) {
-    const pin = String(randomInt(1000, 10000));
+    const pin = generarCodigoDeAcceso();
     conPin.push({ cedula, pin, hash: await hashSecret(pin) });
   }
   const pinDe = new Map(conPin.map((p) => [p.cedula, p]));
@@ -255,8 +254,8 @@ libres as (
    where not exists (select 1 from drivers d where d.code = c::text)
 ),
 escritos as (
-  insert into drivers (id, code, name, phone, document_hash, license_expires_on, license_restriction, pin_hash)
-  select gen_random_uuid(), l.codigo, n.nombre, n.celular, n.huella, n.licencia, n.restriccion, n.pin_hash
+  insert into drivers (id, code, name, phone, document_hash, license_expires_on, license_restriction, pin_hash, access_code_at, access_code_by)
+  select gen_random_uuid(), l.codigo, n.nombre, n.celular, n.huella, n.licencia, n.restriccion, n.pin_hash, now(), 'Carga del listado'
     from nuevos n join libres l using (n)
   returning 1
 )
@@ -334,7 +333,7 @@ end $$;
 select concepto as "Qué", cantidad as "Cuántos" from carga_informe order by orden;
 
 -- 2. Los PIN de los conductores NUEVOS. No se vuelven a ver: expórtalos ahora.
---    Cada conductor entra a la PWA con su código, la placa de su móvil y su PIN.
+--    Cada conductor entra a la aplicación con su cédula y este código de acceso.
 select d.code as "Código", d.name as "Nombre",
        string_agg(c.interno || case when c.rol = 'relevador' then ' (relevador)' else '' end || ' · ' || m.placa, ' / '
                   order by c.interno) as "Móvil",

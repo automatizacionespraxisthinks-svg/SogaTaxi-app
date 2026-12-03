@@ -23,11 +23,11 @@ import { actions, useLive } from '../live/store';
 import { SelectorDePunto } from './SelectorDePunto';
 
 const mensajeDe = (error: unknown) =>
-  error instanceof ApiError ? error.message : 'No se pudo guardar. Revisa la conexión y vuelve a intentarlo.';
+  error instanceof ApiError ? error.message : 'No se pudo guardar. Revise la conexión y vuelva a intentarlo.';
 
 /** El primer problema que encuentra un esquema, para decirlo en una línea. */
 function primerError(resultado: { success: boolean; error?: { issues: { message: string }[] } }): string | null {
-  return resultado.success ? null : (resultado.error?.issues[0]?.message ?? 'Revisa los datos');
+  return resultado.success ? null : (resultado.error?.issues[0]?.message ?? 'Revise los datos');
 }
 
 /* --------------------------------------------------------------- zona --- */
@@ -77,7 +77,7 @@ export function FormularioZona({ open, onClose }: { open: boolean; onClose: () =
       : undefined;
 
   const entrada = { name: nombre, kind: tipo, center: centro, radiusKm: radio, tortuosity: tortuosidad };
-  const invalido = centro ? primerError(nuevaZonaSchema.safeParse(entrada)) : 'Toca el mapa para poner el centro';
+  const invalido = centro ? primerError(nuevaZonaSchema.safeParse(entrada)) : 'Toque el mapa para poner el centro';
 
   const crear = async () => {
     if (invalido || encima) return;
@@ -234,7 +234,7 @@ export function FormularioMoverZona({
   const cambios = { center: centro, radiusKm: radio };
   const invalido = centro
     ? primerError(cambiosZonaSchema.safeParse(cambios))
-    : 'Toca el mapa para poner el centro';
+    : 'Toque el mapa para poner el centro';
 
   const guardar = async () => {
     if (!zona || invalido || encima) return;
@@ -246,7 +246,9 @@ export function FormularioMoverZona({
       toast.push({
         tone: 'positive',
         title: 'Zona actualizada',
-        description: `${zona.name}: las carreras que entren de ahora en adelante se despachan con el círculo nuevo.`,
+        // El despacho es por cercanía, no por zona (03/12/2026): decir que usaba el
+        // círculo era falso. La zona solo agrupa las carreras en Reportes.
+        description: `${zona.name}: las carreras que entren de ahora en adelante quedan en el círculo nuevo. La zona sirve para agrupar las carreras en Reportes.`,
       });
       onClose();
     } catch (causa) {
@@ -293,7 +295,7 @@ export function FormularioMoverZona({
           </Field>
 
           <p className="text-caption text-ink-muted">
-            Toca el mapa, o pega un enlace de Google Maps, para mover el centro.
+            Toque el mapa, o pegue un enlace de Google Maps, para mover el centro.
           </p>
 
           {encima ? (
@@ -405,7 +407,7 @@ export function FormularioLugar({
   const zona = punto ? zonaMasCercana(punto, zonas)?.zona : undefined;
   const entrada = { name: nombre, aliases: palabras, point: punto };
   const invalido = !punto
-    ? 'Toca el mapa para poner el punto del lugar'
+    ? 'Toque el mapa para poner el punto del lugar'
     : ocupadas.get(nucleoDe(nombre))
         ? `«${nombre.trim()}» ya está en el catálogo como «${ocupadas.get(nucleoDe(nombre))}»`
         : primerError(nuevoLugarSchema.safeParse(entrada));
@@ -529,7 +531,7 @@ export function FormularioLugar({
                   setAvisoPalabra(null);
                 }}
                 onKeyDown={alTeclear}
-                placeholder="Escribe una y pulsa Enter"
+                placeholder="Escriba una y pulse Enter"
                 aria-label="Nueva palabra clave"
                 className="flex-1"
               />
@@ -561,7 +563,7 @@ export function FormularioLugar({
                 ) : (
                   <p className="flex items-center gap-1.5 text-caption text-ink-muted">
                     <AlertTriangle className="size-3.5" />
-                    No lo reconoce. Agrega la palabra que usó el cliente.
+                    No lo reconoce. Agregue la palabra que usó el cliente.
                   </p>
                 )
               ) : null}

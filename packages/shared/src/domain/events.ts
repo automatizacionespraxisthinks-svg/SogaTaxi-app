@@ -23,9 +23,15 @@ export type OutboxEventType = (typeof OUTBOX_EVENT_TYPES)[number];
 
 export type OutboxStatus = 'pending' | 'delivering' | 'delivered' | 'dead';
 
-/** Backoff exponencial 1 s → 15 min, 10 intentos (§7.1). */
+/**
+ * Espera antes del siguiente intento: 1, 2, 4… segundos y luego cada minuto
+ * (03/12/2026). Antes subía hasta 15 minutos y al décimo intento se rendía, de
+ * modo que una caída de n8n de 17 minutos perdía los avisos, y uno que
+ * volvía tras una caída larga podía esperar otros 15 minutos sin motivo.
+ * Cuánto se insiste lo decide el plazo del aviso, no la cantidad de intentos.
+ */
 export function nextBackoffSeconds(attempt: number): number {
-  return Math.min(900, 2 ** Math.max(0, attempt - 1));
+  return Math.min(60, 2 ** Math.max(0, attempt - 1));
 }
 
 /** Códigos de error estables que el agente sabe interpretar (RFC 9457, §7.1). */

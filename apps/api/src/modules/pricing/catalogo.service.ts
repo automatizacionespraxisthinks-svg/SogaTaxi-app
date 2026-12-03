@@ -130,6 +130,17 @@ export class CatalogoService {
     if (!zona) throw new AppError('NOT_FOUND', 'Esa zona ya no existe');
 
     const quedan = this.zonas.all().filter((z) => z.id !== zoneId);
+    /*
+     * El último casco urbano no se quita. Sin ninguno, toda carrera cuenta
+     * como de vereda y sale con las rondas largas del campo: un taxi del otro
+     * extremo de la ciudad recibiría el servicio de la plaza.
+     */
+    if (zona.kind === 'urbano' && !quedan.some((z) => z.kind === 'urbano')) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'Esta es la única zona de casco urbano y no se puede quitar: sin ella todas las carreras se repartirían como de vereda. Dibuje primero la nueva y después quite esta.',
+      );
+    }
     const heredera = zona.esReferencia ? (quedan.find((z) => z.kind === 'urbano') ?? quedan[0]) : undefined;
     const hoy = new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
 
@@ -169,8 +180,10 @@ export class CatalogoService {
   async cambiarAjustesDespacho(ajustes: AjustesDespacho, actor: ActorDelPanel) {
     const antes = this.zonas.ajustesDespacho();
     const rondas = [...ajustes.rondas].sort((a, b) => a.wave - b.wave);
+    const rondasRurales = [...ajustes.rondasRurales].sort((a, b) => a.wave - b.wave);
     const valores = {
       rondas,
+      rondasRurales,
       lejanosCandidatos: ajustes.lejanos.candidatos,
       lejanosKm: ajustes.lejanos.hastaKm,
       lejanosMargenKm: ajustes.lejanos.margenKm,
@@ -192,7 +205,7 @@ export class CatalogoService {
           entity: 'dispatch_settings',
           entityId: 'despacho',
           before: antes,
-          after: { rondas, lejanos: ajustes.lejanos, posicionMaximaMin: ajustes.posicionMaximaMin },
+          after: { rondas, rondasRurales, lejanos: ajustes.lejanos, posicionMaximaMin: ajustes.posicionMaximaMin },
           ip: actor.ip,
         },
         tx as unknown as Database,
@@ -408,6 +421,18 @@ export class CatalogoService {
    * panel.
    */
   async reconocer(texto: string): Promise<{ id: string; name: string; point: Point; palabra: string } | null> {
+    const lugar = await this.buscar(texto);
+    if (lugar) await this.contarUso(lugar.id);
+    return lugar;
+  }
+
+  /**
+   * Como `reconocer`, sin contar el uso (02/12/2026). Es para cuando todavía
+   * no se sabe si el lugar va a ubicar la carrera: con nomenclatura y un
+   * punto aproximado de Google, el lugar solo gana si queda cerca de ese
+   * punto. Si gana, quien llama le cuenta el uso con `contarUso`.
+   */
+  async buscar(texto: string): Promise<{ id: string; name: string; point: Point; palabra: string } | null> {
     if (!texto.trim()) return null;
     const activos = await this.db
       .select({
@@ -424,13 +449,17 @@ export class CatalogoService {
     const hallado = buscarLugar(texto, activos);
     if (!hallado) return null;
 
-    await this.db.update(places).set({ uses: sql`${places.uses} + 1` }).where(eq(places.id, hallado.lugar.id));
     return {
       id: hallado.lugar.id,
       name: hallado.lugar.name,
       point: { lat: hallado.lugar.lat, lng: hallado.lugar.lng },
       palabra: hallado.palabra,
     };
+  }
+
+  /** Un uso más del lugar que ubicó una carrera: los más usados ganan los empates. */
+  async contarUso(placeId: string): Promise<void> {
+    await this.db.update(places).set({ uses: sql`${places.uses} + 1` }).where(eq(places.id, placeId));
   }
 
   /**

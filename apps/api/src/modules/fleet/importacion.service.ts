@@ -1,10 +1,9 @@
-import { randomInt } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { DB, type Database } from '../../db/db.module';
 import { drivers, vehicleDrivers, vehicles } from '../../db/schema';
-import { decryptColumn, documentHash, encryptColumn, hashSecret } from '../../common/crypto';
+import { decryptColumn, documentHash, encryptColumn, generarCodigoDeAcceso, hashSecret } from '../../common/crypto';
 import { loadEnv } from '../../config/env';
 import { AuditService } from '../audit/audit.service';
 import type { ListadoLeido, PersonaDelListado } from './listado-maestro';
@@ -271,9 +270,8 @@ export class ImportacionService {
       if (!actual) {
         const id = uuidv7();
         const codigo = nuevoCodigo();
-        // Cuatro dígitos, como el alta desde el panel: lo que protege el PIN es
-        // el bloqueo a los cinco intentos, no su largo.
-        const pin = String(randomInt(1000, 10000));
+        // El código de acceso de seis caracteres, como el alta desde el panel.
+        const pin = generarCodigoDeAcceso();
         await tx.insert(drivers).values({
           id,
           code: codigo,
@@ -284,6 +282,8 @@ export class ImportacionService {
           licenseExpiresOn: datos.licenciaVence,
           licenseRestriction: datos.restriccion,
           pinHash: await hashSecret(pin),
+          accessCodeAt: new Date(),
+          accessCodeBy: 'Importación',
         });
         informe.conductores.nuevos.push({
           codigo,

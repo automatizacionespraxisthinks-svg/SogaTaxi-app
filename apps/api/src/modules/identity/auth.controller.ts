@@ -11,21 +11,33 @@ import {
   INTENTOS_POR_CELULAR,
   MENSAJE_ACCESO_CONDUCTOR,
   MINUTOS_DE_BLOQUEO,
+  claveDeAcceso,
 } from './identity.service';
 import { REDIS } from '../../redis/redis.module';
+import { normalizarCodigoDeAcceso } from '@tax/shared';
 import { AppError } from '../../common/problem';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { AllowWithTemporaryPassword, AllowWithoutTotp, SESSION_COOKIE, SessionGuard } from './guards';
 
 const driverLoginSchema = z.object({
-  code: z.string().min(1),
+  /**
+   * La cédula (02/12/2026). El nombre del campo se conserva de cuando era el
+   * código del conductor, que todavía sirve para quien no tiene la cédula
+   * cargada.
+   */
+  code: z.string().trim().min(1).max(40),
   /**
    * Ya no se usa (17/11/2026): el carro se elige al abrir el turno. Se acepta
    * para que una PWA vieja, que todavía la manda, pueda seguir entrando.
    */
   plate: z.string().optional(),
-  pin: z.string().min(4).max(6).regex(/^\d+$/, 'El PIN es numérico'),
+  /**
+   * El código de acceso de seis caracteres. Aquí no se juzga su forma: uno
+   * mal escrito (o un PIN viejo de cuatro dígitos) responde lo mismo que uno
+   * equivocado, y cuenta como intento.
+   */
+  pin: z.string().min(1).max(20).transform(normalizarCodigoDeAcceso),
   device: z.string().min(1).max(120).default('Dispositivo del conductor'),
   /**
    * Identificador que la aplicación se genera y guarda la primera vez, para
@@ -53,7 +65,7 @@ const userLoginSchema = z.object({
 });
 
 const cambioClaveSchema = z.object({
-  currentPassword: z.string().min(1, 'Escribe tu contraseña actual'),
+  currentPassword: z.string().min(1, 'Escriba su contraseña actual'),
   // El largo mínimo real lo juzga la política compartida; aquí solo se corta
   // lo absurdo antes de gastar un Argon2 en ello.
   newPassword: z.string().min(1).max(200),
@@ -84,17 +96,37 @@ export class AuthController {
      * probando cinco PIN por código. El tope de la cuenta, más alto, sigue en
      * `IdentityService` para un ataque desde muchas redes.
      */
-    const clave = `acceso:conductor:${createHash('sha256').update(`${body.code}|${request.ip}`).digest('hex').slice(0, 32)}`;
-    const fallos = Number(await this.redis.get(clave)) || 0;
-    if (fallos >= INTENTOS_POR_CELULAR) throw new AppError('UNAUTHORIZED', MENSAJE_ACCESO_CONDUCTOR);
+    const clave = `acceso:conductor:${createHash('sha256').update(`${claveDeAcceso(body.code)}|${request.ip}`).digest('hex').slice(0, 32)}`;
+    /*
+     * El intento se reserva con INCR antes de verificar (03/12/2026). Antes se
+     * leía el contador y se sumaba después del PIN: una ráfaga a la vez leía
+     * toda «cero fallos» y probaba N PIN. Ahora cada petición se lleva su
+     * número; la que pasa del tope devuelve el suyo y se rechaza, sin alargar
+     * la pausa.
+     */
+    // INCR y caducidad en un solo paso: si el proceso cayera entre los dos,
+    // la clave quedaba sin caducidad y ese celular bloqueado para siempre. La
+    // caducidad se pone solo al crearla: los intentos no alargan la pausa.
+    const intento = Number(
+      await this.redis.eval(
+        "local n = redis.call('incr', KEYS[1]) if redis.call('ttl', KEYS[1]) < 0 then redis.call('expire', KEYS[1], ARGV[1]) end return n",
+        1,
+        clave,
+        String(MINUTOS_DE_BLOQUEO * 60),
+      ),
+    );
+    if (intento > INTENTOS_POR_CELULAR) {
+      await this.devolverIntento(clave);
+      throw new AppError('UNAUTHORIZED', MENSAJE_ACCESO_CONDUCTOR);
+    }
 
     let acceso: Awaited<ReturnType<IdentityService['loginDriver']>>;
     try {
       acceso = await this.identity.loginDriver(body.code, body.pin, body.device, body.install, body.appVersion);
     } catch (error) {
-      if (error instanceof AppError && error.code === 'UNAUTHORIZED') {
-        await this.redis.multi().incr(clave).expire(clave, MINUTOS_DE_BLOQUEO * 60).exec();
-      }
+      // Un PIN malo ya quedó contado. Cualquier otra cosa (suspendido, una
+      // falla de la base) no es un intento fallido: se devuelve.
+      if (!(error instanceof AppError && error.code === 'UNAUTHORIZED')) await this.devolverIntento(clave);
       throw error;
     }
     await this.redis.del(clave);
@@ -229,5 +261,15 @@ export class AuthController {
     if (token) await this.identity.logout(token);
     void reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
+  }
+
+  /**
+   * Devuelve un intento reservado, solo si la clave sigue viva: si caducó
+   * entre el INCR y aquí, un DECR a secas la crearía en −1 y sin caducidad.
+   */
+  private async devolverIntento(clave: string): Promise<void> {
+    await this.redis
+      .eval("if redis.call('exists', KEYS[1]) == 1 then return redis.call('decr', KEYS[1]) end return 0", 1, clave)
+      .catch(() => undefined);
   }
 }

@@ -1,4 +1,5 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { ALFABETO_DEL_CODIGO, CODIGO_DE_ACCESO_LARGO } from '@tax/shared';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 
 /**
@@ -98,6 +99,23 @@ export function decryptColumn(keyHex: string, stored: string): string {
 }
 
 /* ------------------------------------------------------------- tokens --- */
+
+/**
+ * El código de acceso de un conductor (02/12/2026): seis caracteres, números
+ * y letras mayúsculas, sin los que se confunden al dictarlo (O, 0, I, 1).
+ * Siempre lleva al menos una letra y un número. Más de mil millones de
+ * combinaciones; lo que de verdad lo protege sigue siendo el bloqueo por
+ * intentos.
+ */
+export function generarCodigoDeAcceso(): string {
+  for (;;) {
+    let codigo = '';
+    for (let i = 0; i < CODIGO_DE_ACCESO_LARGO; i += 1) {
+      codigo += ALFABETO_DEL_CODIGO[randomInt(0, ALFABETO_DEL_CODIGO.length)];
+    }
+    if (/[A-Z]/.test(codigo) && /\d/.test(codigo)) return codigo;
+  }
+}
 
 export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString('base64url');

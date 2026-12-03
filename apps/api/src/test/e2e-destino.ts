@@ -34,7 +34,7 @@ const APARTADOS = [
   { code: '102', plate: 'TQR118' },
   { code: '103', plate: 'SVM903' },
 ];
-const PIN = '4821';
+const PIN = 'SG4821';
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
 
@@ -116,7 +116,7 @@ async function hastaABordo(token: string, dropoff?: unknown): Promise<string> {
   let ofrecida = false;
   for (let i = 0; i < 30; i++) {
     const d = await call(`/v1/rides/${rideId}`, { apiKey: true });
-    if (((d.body as { offers?: unknown[] }).offers ?? []).length > 0) { ofrecida = true; break; }
+    if ((d.body as { status?: string }).status === 'NOTIFIED' && ((d.body as { offers?: unknown[] }).offers ?? []).length > 0) { ofrecida = true; break; }
     await new Promise((r) => setTimeout(r, 200));
   }
   assert(ofrecida, 'la oleada se la ofrecio al conductor');

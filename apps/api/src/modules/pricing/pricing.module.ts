@@ -3,7 +3,7 @@ import { ZonesService } from './zones.service';
 import { TrayectosService } from './trayectos.service';
 import { GeocodingService } from './geocoding.service';
 import { CatalogoService } from './catalogo.service';
-import { AdminPricingController, PricingController } from './pricing.controller';
+import { AdminPricingController } from './pricing.controller';
 
 /**
  * Zonas y lugares.
@@ -15,7 +15,7 @@ import { AdminPricingController, PricingController } from './pricing.controller'
  */
 @Module({
   providers: [ZonesService, TrayectosService, GeocodingService, CatalogoService],
-  controllers: [PricingController, AdminPricingController],
+  controllers: [AdminPricingController],
   exports: [ZonesService, TrayectosService, GeocodingService, CatalogoService],
 })
 export class PricingModule {}

@@ -5,6 +5,7 @@ import { loadEnv } from '../../config/env';
 import { MAINTENANCE_QUEUE, PURGE_POSITIONS_JOB, RetentionService } from './retention.service';
 import { MaintenanceProcessor } from './maintenance.processor';
 import { MaintenanceController } from './maintenance.controller';
+import { EMPACAR_RECORRIDOS_JOB, EmpaqueService } from './empaque.service';
 
 /**
  * Mantenimiento: lo que hay que hacer periódicamente y nadie pide.
@@ -16,8 +17,8 @@ import { MaintenanceController } from './maintenance.controller';
 @Module({
   imports: [BullModule.registerQueue({ name: MAINTENANCE_QUEUE })],
   controllers: [MaintenanceController],
-  providers: [RetentionService, MaintenanceProcessor],
-  exports: [RetentionService],
+  providers: [RetentionService, EmpaqueService, MaintenanceProcessor],
+  exports: [RetentionService, EmpaqueService],
 })
 export class MaintenanceModule implements OnApplicationBootstrap {
   private readonly logger = new Logger(MaintenanceModule.name);
@@ -41,6 +42,13 @@ export class MaintenanceModule implements OnApplicationBootstrap {
         data: {},
         opts: { removeOnComplete: 30, removeOnFail: 30 },
       },
+    );
+
+    // El recorrido de los turnos cerrados se empaca cada diez minutos (03/12/2026).
+    await this.queue.upsertJobScheduler(
+      'empacar-recorridos',
+      { every: 10 * 60_000 },
+      { name: EMPACAR_RECORRIDOS_JOB, data: {}, opts: { removeOnComplete: 30, removeOnFail: 30 } },
     );
 
     this.logger.log(

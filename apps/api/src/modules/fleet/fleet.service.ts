@@ -14,6 +14,7 @@ import {
 import {
   ACTIVE_RIDE_STATUSES,
   estimateEtaMinutes,
+  haversineKm,
   ZONA_HORARIA_LOCAL,
   DIAS_DE_AVISO_POR_DEFECTO,
   avisosDeLosDocumentos,
@@ -32,6 +33,7 @@ import {
   recordatoriosDeDocumentos,
   tiposDeDocumento,
   driverDevices,
+  driverPauses,
   driverPositions,
   driverShifts,
   drivers,
@@ -45,6 +47,7 @@ import { loadEnv } from '../../config/env';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { ZonesService } from '../pricing/zones.service';
 import { isUniqueViolation } from '../../common/pg-errors';
+import { tocaGuardar } from './recorrido';
 
 /**
  * Sin suspensión en pie: nunca suspendido, o la suspensión ya se cumplió. Se
@@ -54,6 +57,12 @@ import { isUniqueViolation } from '../../common/pg-errors';
 export const noSuspendido = sql`(${drivers.suspendidoHasta} is null or ${drivers.suspendidoHasta} <= now())`;
 
 const HOY_EN_SOGAMOSO = sql`(now() at time zone 'America/Bogota')::date`;
+/** Cuánto se recuerda el turno abierto al recibir posiciones (ver `recordPosition`). */
+/** Sin ubicaciones por más de esto cuenta como hueco sin señal. */
+const HUECO_SIN_SENAL_MS = 30_000;
+/** Por cuánto tiempo, tras volver la señal, el hueco sigue sirviendo de piso. */
+const HUECO_RECIENTE_MS = 30 * 60_000;
+const TURNO_EN_CACHE_MS = 60_000;
 
 /** Una excepción en pie para este conductor: lo habilita aunque tenga algo vencido. */
 const conductorHabilitado = sql`exists (
@@ -145,6 +154,9 @@ export interface DriverWithPosition {
   licenseRestriction: string | null;
   /** Si tiene la cédula registrada; la cédula no sale de la API. */
   tieneCedula: boolean;
+  /** Cuándo y quién le generó el código de acceso de seis caracteres; nulo si aún tiene el PIN viejo. */
+  codigoDeAccesoEn: Date | null;
+  codigoDeAccesoPor: string | null;
   extra: Record<string, string>;
   moviles: MovilVinculado[];
   status: string;
@@ -164,6 +176,31 @@ export interface DriverWithPosition {
   vehicleActive: boolean | null;
   position?: { lat: number; lng: number };
   positionAgeSeconds?: number;
+}
+
+/**
+ * Un conductor del listado sin los datos propios de Flota, para quien no
+ * tiene `flota.ver` (03/12/2026). Queda lo que usa Operación: quién es, su
+ * código, estado, móvil y placa, posición, turno, y lo que sirve para asignar
+ * a mano (si está suspendido, qué medios de pago y servicios atiende). Se van
+ * el teléfono, la licencia, los campos adicionales, el motivo de la
+ * suspensión, quién y cuándo le generó el código, si tiene cédula, el
+ * vencimiento de papeles y la marca y modelo de sus móviles.
+ */
+export function soloParaOperacion(conductor: DriverWithPosition & { papelesVence?: string | null }): DriverWithPosition {
+  return {
+    ...conductor,
+    phone: null,
+    licenseExpiresOn: null,
+    licenseRestriction: null,
+    tieneCedula: false,
+    codigoDeAccesoEn: null,
+    codigoDeAccesoPor: null,
+    extra: {},
+    motivoSuspension: undefined,
+    ...(conductor.papelesVence !== undefined ? { papelesVence: null } : {}),
+    moviles: conductor.moviles.map((movil) => ({ ...movil, brand: null, modelYear: null })),
+  };
 }
 
 export interface Candidate {
@@ -239,6 +276,13 @@ export class FleetService {
     plate: string,
   ): Promise<{ shiftId: string; plate: string; fueraDeListado: boolean }> {
     await this.exigirNoSuspendido(driverId);
+    // La marca de una sanción automática ya cumplida se borra al abrir turno
+    // (03/12/2026): si quedaba, la reactivación de cada minuto confundía con
+    // ella cualquier pausa de este turno.
+    await this.db.execute(sql`
+      update drivers set suspendido_hasta = null, motivo_suspension = null
+       where id = ${driverId} and suspendido_hasta <= now() and motivo_suspension like 'Automática:%'
+    `);
     // Vuelve a abrir: el aviso del cierre automático anterior ya no aplica.
     await this.redis.del(`turno:cierre:${driverId}`);
 
@@ -276,6 +320,9 @@ export class FleetService {
       throw error;
     }
 
+    // Turno nuevo: si quedó guardado el anterior (ver `recordPosition`), se olvida.
+    await this.redis.hdel(redisKeys.driverMeta(driverId), 'shiftId', 'shiftAt').catch(() => undefined);
+    this.realtime.driverChanged(driverId);
     return { shiftId, plate: vehicle.plate, fueraDeListado };
   }
 
@@ -350,7 +397,10 @@ export class FleetService {
     // Quien tenga ahora ese carro lo suelta, salvo que vaya en carrera.
     await this.relevar(vehicle.id, vehicle.plate, driverId);
 
-    if (actual) await this.closeShift(driverId);
+    if (actual && !(await this.closeShift(driverId, undefined, 'cambio_de_carro'))) {
+      // Tomó una carrera entre la comprobación de arriba y el cierre.
+      throw new AppError('DRIVER_BUSY', 'Termina la carrera antes de cambiar de carro.');
+    }
     return this.openShift(driverId, vehicle.plate);
   }
 
@@ -376,7 +426,9 @@ export class FleetService {
     if (await this.tieneCarreraActiva(driverId)) {
       throw new AppError('DRIVER_BUSY', 'Termina la carrera antes de cambiar de conductor.');
     }
-    if (await this.openShiftOf(driverId)) await this.closeShift(driverId);
+    if ((await this.openShiftOf(driverId)) && !(await this.closeShift(driverId, undefined, 'cambio_de_conductor'))) {
+      throw new AppError('DRIVER_BUSY', 'Termina la carrera antes de cambiar de conductor.');
+    }
   }
 
   /**
@@ -407,7 +459,13 @@ export class FleetService {
       );
     }
 
-    await this.closeShift(otro.driverId);
+    if (!(await this.closeShift(otro.driverId, undefined, 'relevo'))) {
+      // Tomó una carrera entre la comprobación de arriba y el cierre.
+      throw new AppError(
+        'DRIVER_BUSY',
+        `El móvil ${plate} está en una carrera con ${otro.name}. Cuando la termine, vuelve a intentarlo.`,
+      );
+    }
     this.realtime.turnoCerrado(otro.driverId, `Otro conductor tomó el móvil ${plate}. Tu turno quedó cerrado.`);
   }
 
@@ -726,12 +784,37 @@ export class FleetService {
    * mandó, no veinte minutos después, para que las horas trabajadas sean
    * las reales.
    */
-  async closeShift(driverId: string, terminoEn?: Date): Promise<void> {
+  /**
+   * Devuelve si cerró (02/12/2026). Antes cerraba sin mirar: quien llamaba
+   * comprobaba «no tiene carrera» en una consulta aparte y cerraba después,
+   * y entre las dos el conductor podía aceptar una oferta (o la operadora
+   * asignarle una). Quedaba con una carrera tomada y fuera de turno, sin
+   * posición en el mapa. Ahora se bloquea al conductor y se vuelve a mirar
+   * aquí dentro: si tiene carrera, no se toca nada y se devuelve falso.
+   *
+   * Orden de los bloqueos, siempre el mismo para que no se traben entre sí:
+   * la aceptación bloquea la carrera y después al conductor; el cierre solo
+   * al conductor (la carrera la lee sin bloquear).
+   */
+  async closeShift(driverId: string, terminoEn?: Date, cierre?: CierreDeTurno): Promise<boolean> {
     const retiradas = await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select id from drivers where id = ${driverId} for update`);
+      const [activa] = await tx
+        .select({ id: rides.id })
+        .from(rides)
+        .where(and(eq(rides.driverId, driverId), inArray(rides.status, ACTIVE_RIDE_STATUSES)))
+        .limit(1);
+      if (activa) return null;
+
       await tx
         .update(driverShifts)
-        .set({ endedAt: terminoEn ?? new Date() })
+        .set({ endedAt: terminoEn ?? new Date(), cierre: cierre ?? null })
         .where(and(eq(driverShifts.driverId, driverId), isNull(driverShifts.endedAt)));
+      // Una pausa abierta termina con el turno.
+      await tx
+        .update(driverPauses)
+        .set({ endedAt: terminoEn ?? new Date() })
+        .where(and(eq(driverPauses.driverId, driverId), isNull(driverPauses.endedAt)));
 
       await tx.update(drivers).set({ status: 'OFF_SHIFT' }).where(eq(drivers.id, driverId));
 
@@ -746,10 +829,65 @@ export class FleetService {
         .where(and(eq(rideOffers.driverId, driverId), eq(rideOffers.response, 'pending')))
         .returning({ rideId: rideOffers.rideId });
     });
+    if (!retiradas) return false;
     for (const { rideId } of retiradas) this.realtime.retirarOfertaDe(driverId, rideId);
+    this.realtime.driverChanged(driverId);
 
     // Fuera de turno no se guarda posición: se borra la que hubiera (§9.2).
-    await this.olvidarPosicion(driverId);
+    // Si Redis falla aquí el turno ya quedó cerrado: se anota y no se
+    // propaga, para que quien suspendió no reciba un error con la suspensión
+    // ya guardada. La posición caduca sola.
+    await this.olvidarPosicion(driverId).catch((error: unknown) =>
+      this.logger.warn({ err: error, driverId }, 'No se borró la posición al cerrar el turno'),
+    );
+    return true;
+  }
+
+  /**
+   * Vuelve a «disponible» al terminar o cancelarse su carrera, solo si de
+   * verdad quedó libre (02/12/2026); sin turno abierto queda fuera de turno. Antes era un cambio de estado sin
+   * condiciones: una cancelación que llegaba tarde liberaba a un conductor
+   * que ya iba en otra carrera, y le empezaban a llegar ofertas.
+   */
+  async liberarSiQuedoLibre(driverId: string): Promise<boolean> {
+    const resultado = await this.db.execute(sql`
+      update drivers
+         set status = case
+           when exists (select 1 from driver_shifts s where s.driver_id = ${driverId} and s.ended_at is null)
+             then 'AVAILABLE'::driver_status
+           else 'OFF_SHIFT'::driver_status
+         end
+       where id = ${driverId}
+         and status = 'ON_RIDE'
+         and not exists (
+           select 1 from rides r
+            where r.driver_id = ${driverId}
+              and r.status in ('ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS')
+         )
+    `);
+    const cambio = (resultado.rowCount ?? 0) > 0;
+    if (cambio) this.realtime.driverChanged(driverId);
+    return cambio;
+  }
+
+  /**
+   * Los que quedaron «en carrera» sin tener carrera (02/12/2026): la API se
+   * cayó entre cerrar la carrera y liberarlos. No recibían ofertas ni podían
+   * pausar. `margenSeg` deja pasar la liberación normal, que va justo después
+   * de cerrar la carrera.
+   */
+  async enCarreraSinCarrera(margenSeg = 60): Promise<{ id: string; code: string }[]> {
+    const resultado = await this.db.execute<{ id: string; code: string }>(sql`
+      select d.id, d.code from drivers d
+       where d.status = 'ON_RIDE'
+         and not exists (
+           select 1 from rides r
+            where r.driver_id = d.id
+              and (r.status in ('ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS')
+                   or r.updated_at > now() - make_interval(secs => ${margenSeg}))
+         )
+    `);
+    return resultado.rows;
   }
 
   /**
@@ -789,7 +927,14 @@ export class FleetService {
    * toca nada.
    */
   async pauseShift(driverId: string): Promise<void> {
-    await this.cambiarEstadoDeTurno(driverId, 'AVAILABLE', 'PAUSED');
+    const cambio = await this.cambiarEstadoDeTurno(driverId, 'AVAILABLE', 'PAUSED');
+    // La pausa queda en la historia del turno (02/12/2026). Solo si de verdad
+    // empezó ahora: un segundo toque no abre otra.
+    if (cambio) {
+      await this.anotarPausa(driverId).catch((error: unknown) =>
+        this.logger.warn({ err: error, driverId }, 'No se anotó el inicio de la pausa'),
+      );
+    }
 
     /*
      * Las ofertas que tenía pendientes se le retiran (25/11/2026): antes
@@ -810,24 +955,97 @@ export class FleetService {
       .returning({ rideId: rideOffers.rideId });
     // Y se le quita de la pantalla, como al cerrar turno.
     for (const { rideId } of retiradas) this.realtime.retirarOfertaDe(driverId, rideId);
+    this.realtime.driverChanged(driverId);
+  }
+
+  /**
+   * Sanción automática por cancelar (03/12/2026): el turno sigue abierto y en
+   * pausa; vuelve solo a «disponible» al cumplirse la hora. Si no tenía turno
+   * abierto no hay nada que pausar.
+   */
+  async pausarPorSancion(driverId: string): Promise<void> {
+    await this.pauseShift(driverId).catch((error: unknown) =>
+      this.logger.warn({ err: error, driverId }, 'No se pausó el turno del sancionado'),
+    );
+  }
+
+  /**
+   * Cada minuto: los que cumplieron la sanción automática y siguen en pausa
+   * con el turno abierto vuelven a «disponible» sin tocar nada (03/12/2026).
+   * Se borra la suspensión cumplida para que una pausa suya de después no se
+   * confunda con esta. La de la oficina (por días) cierra el turno y no entra
+   * aquí.
+   */
+  async reactivarSancionesCumplidas(soloDe?: string): Promise<number> {
+    // Con `soloDe`, solo ese conductor: lo usa `/me` (03/12/2026) para que la
+    // app, que pregunta justo al cumplirse la hora, no lo vea todavía en
+    // pausa mientras el barrido de cada minuto llega.
+    const resultado = await this.db.execute<{ id: string; code: string }>(sql`
+      update drivers d
+         set status = 'AVAILABLE'::driver_status, suspendido_hasta = null, motivo_suspension = null, updated_at = now()
+       where d.status = 'PAUSED'
+         and d.suspendido_hasta is not null
+         and d.suspendido_hasta <= now()
+         and d.motivo_suspension like 'Automática:%'
+         and (${soloDe ?? null}::uuid is null or d.id = ${soloDe ?? null}::uuid)
+         and exists (select 1 from driver_shifts s where s.driver_id = d.id and s.ended_at is null)
+         -- Solo si la pausa abierta es la de la sanción (03/12/2026): una
+         -- marca vieja que quedó de otro día (turno cerrado antes de cumplirla)
+         -- le quitaba al conductor su pausa de almuerzo y le mandaba ofertas.
+         and exists (
+           select 1 from driver_pauses p
+            where p.driver_id = d.id and p.ended_at is null and p.started_at <= d.suspendido_hasta
+         )
+      returning d.id, d.code
+    `);
+    for (const { id, code } of resultado.rows) {
+      await this.cerrarPausa(id).catch((error: unknown) =>
+        this.logger.warn({ err: error, driverId: id }, 'No se anotó el fin de la pausa de la sanción'),
+      );
+      this.realtime.driverChanged(id);
+      this.logger.log({ code }, 'Sanción cumplida: vuelve a estar disponible');
+    }
+    return resultado.rows.length;
   }
 
   async resumeShift(driverId: string): Promise<void> {
+    // Suspendido con el turno abierto (sanción automática): espera la hora.
+    await this.exigirNoSuspendido(driverId);
     await this.cambiarEstadoDeTurno(driverId, 'PAUSED', 'AVAILABLE');
+    await this.cerrarPausa(driverId).catch((error: unknown) =>
+      this.logger.warn({ err: error, driverId }, 'No se anotó el fin de la pausa'),
+    );
+    this.realtime.driverChanged(driverId);
+  }
+
+  private async anotarPausa(driverId: string): Promise<void> {
+    const turno = await this.openShiftOf(driverId);
+    if (!turno) return;
+    // Si quedó alguna abierta (salió de la pausa por otro camino), se cierra aquí.
+    await this.cerrarPausa(driverId);
+    await this.db.insert(driverPauses).values({ id: uuidv7(), driverId, shiftId: turno.id });
+  }
+
+  /** Cierra la pausa abierta del conductor, si la hay. */
+  async cerrarPausa(driverId: string): Promise<void> {
+    await this.db
+      .update(driverPauses)
+      .set({ endedAt: new Date() })
+      .where(and(eq(driverPauses.driverId, driverId), isNull(driverPauses.endedAt)));
   }
 
   private async cambiarEstadoDeTurno(
     driverId: string,
     desde: 'AVAILABLE' | 'PAUSED',
     hasta: 'AVAILABLE' | 'PAUSED',
-  ): Promise<void> {
+  ): Promise<boolean> {
     const cambiadas = await this.db
       .update(drivers)
       .set({ status: hasta })
       .where(and(eq(drivers.id, driverId), eq(drivers.status, desde)))
       .returning({ id: drivers.id });
 
-    if (cambiadas.length > 0) return;
+    if (cambiadas.length > 0) return true;
 
     /*
      * No cambió nada. Puede ser que ya estuviera en el estado pedido —dos
@@ -841,7 +1059,7 @@ export class FleetService {
       .limit(1);
 
     if (!actual) throw new AppError('NOT_FOUND', 'El conductor no existe');
-    if (actual.status === hasta) return;
+    if (actual.status === hasta) return false;
 
     if (actual.status === 'ON_RIDE') {
       throw new AppError('DRIVER_BUSY', 'No se puede pausar con una carrera en curso');
@@ -898,6 +1116,11 @@ export class FleetService {
     return result.rows[0] ?? { rides: 0 };
   }
 
+  /** Si el conductor tiene un turno abierto. */
+  async tieneTurnoAbierto(driverId: string): Promise<boolean> {
+    return (await this.openShiftOf(driverId)) !== null;
+  }
+
   private async openShiftOf(driverId: string): Promise<{ id: string; vehicleId: string } | null> {
     const [shift] = await this.db
       .select({ id: driverShifts.id, vehicleId: driverShifts.vehicleId })
@@ -915,6 +1138,8 @@ export class FleetService {
    * Solo con turno abierto (§9.2). Redis guarda la última, que es la que
    * usan el panel y el despacho; a Postgres se muestrea a la cadencia de
    * `POSITION_SAMPLE_*`, que es la que fija el tamaño del histórico (§6).
+   * Andando se guarda además un punto cada `POSITION_SAMPLE_DISTANCE_METERS`
+   * (02/12/2026), para que la línea del rastreo siga la calle: ver `tocaGuardar`.
    *
    * El muestreo NO sigue a la cadencia de envío. La PWA manda cada dos
    * segundos para que el mapa de la oficina vaya en vivo, y si cada envío
@@ -926,16 +1151,51 @@ export class FleetService {
     point: Point,
     options: { rideId?: string; accuracyMeters?: number } = {},
   ): Promise<void> {
-    const shift = await this.openShiftOf(driverId);
-    if (!shift) throw new AppError('DRIVER_OFF_SHIFT', 'No se registra GPS sin turno abierto');
-
     const now = Date.now();
     const metaKey = redisKeys.driverMeta(driverId);
+
+    /*
+     * El turno abierto se recuerda un minuto en el mismo hash (03/12/2026).
+     * Antes se consultaba en Postgres en cada posición —unas 31 por segundo
+     * con la flota en turno— para un dato que cambia dos veces al día. Cerrar
+     * el turno borra el hash (`olvidarPosicion`) y abrirlo quita el turno
+     * guardado, así que no se cuela un punto en un turno que ya no es el suyo;
+     * el minuto es la red por si algo de eso fallara.
+     */
+    const [turnoGuardado, turnoLeidoEn, sampledAt, sampledLat, sampledLng, anterior] = await this.redis.hmget(
+      metaKey,
+      'shiftId',
+      'shiftAt',
+      'sampledAt',
+      'sampledLat',
+      'sampledLng',
+      'at',
+    );
+    let shiftId = turnoGuardado && now - Number(turnoLeidoEn ?? 0) < TURNO_EN_CACHE_MS ? turnoGuardado : null;
+    const turnoLeido = !shiftId;
+    if (!shiftId) {
+      const shift = await this.openShiftOf(driverId);
+      if (!shift) throw new AppError('DRIVER_OFF_SHIFT', 'No se registra GPS sin turno abierto');
+      shiftId = shift.id;
+    }
 
     await this.redis
       .multi()
       .geoadd(redisKeys.driverPositions, point.lng, point.lat, driverId)
-      .hset(metaKey, { at: String(now), rideId: options.rideId ?? '' })
+      // `lat` y `lng` tal como los mandó el teléfono (02/12/2026): Redis GEO
+      // redondea lo que guarda (unos 60 cm) y con eso un taxi parado en el
+      // borde del radio de una ronda entraba unas veces sí y otras no.
+      .hset(metaKey, {
+        at: String(now),
+        rideId: options.rideId ?? '',
+        lat: String(point.lat),
+        lng: String(point.lng),
+        ...(turnoLeido ? { shiftId, shiftAt: String(now) } : {}),
+        // El último hueco sin señal (03/12/2026): ver `pisoDeEtapa`.
+        ...(anterior && now - Number(anterior) > HUECO_SIN_SENAL_MS
+          ? { huecoDesde: anterior, huecoHasta: String(now) }
+          : {}),
+      })
       /*
        * La clave caduca sola, por si el proceso no se entera de que el turno
        * terminó. Eran 15 minutos, y eso hacía de tope escondido: pasado ese
@@ -951,20 +1211,57 @@ export class FleetService {
     const sampleEverySeconds = options.rideId
       ? this.env.POSITION_SAMPLE_RIDE_SECONDS
       : this.env.POSITION_SAMPLE_IDLE_SECONDS;
-    const lastSampled = Number((await this.redis.hget(metaKey, 'sampledAt')) ?? 0);
+    // Sin el punto guardado (una clave de antes del cambio) cuenta solo el tiempo, como antes.
+    const ultima =
+      sampledAt && sampledLat && sampledLng
+        ? { t: Number(sampledAt), lat: Number(sampledLat), lng: Number(sampledLng) }
+        : null;
 
-    if (now - lastSampled >= sampleEverySeconds * 1000) {
-      await this.redis.hset(metaKey, 'sampledAt', String(now));
+    if (
+      (!ultima && now - Number(sampledAt ?? 0) >= sampleEverySeconds * 1000) ||
+      (ultima &&
+        tocaGuardar({
+          ahora: now,
+          punto: point,
+          precision: options.accuracyMeters,
+          ultima,
+          cadaSegundos: sampleEverySeconds,
+          cadaMetros: this.env.POSITION_SAMPLE_DISTANCE_METERS,
+        }))
+    ) {
+      await this.redis.hset(metaKey, { sampledAt: String(now), sampledLat: String(point.lat), sampledLng: String(point.lng) });
       await this.db.insert(driverPositions).values({
         id: uuidv7(),
         driverId,
-        shiftId: shift.id,
+        shiftId,
         lat: point.lat,
         lng: point.lng,
         accuracyMeters: options.accuracyMeters,
         rideId: options.rideId,
       });
     }
+  }
+
+  /**
+   * Desde cuándo se puede fechar una etapa que llega con `haceSeg`
+   * (03/12/2026): desde la última ubicación que llegó de este conductor, o,
+   * si acaba de volver de un hueco sin señal, desde que empezó ese hueco. Al
+   * volver la señal la ubicación llega antes que las etapas guardadas; medir
+   * con esa ubicación recortaba justo las etapas hechas sin señal.
+   * `null` si no se sabe nada de su posición.
+   */
+  async pisoDeEtapa(driverId: string): Promise<number | null> {
+    const [at, huecoDesde, huecoHasta] = await this.redis.hmget(
+      redisKeys.driverMeta(driverId),
+      'at',
+      'huecoDesde',
+      'huecoHasta',
+    );
+    if (!at) return null;
+    if (huecoDesde && huecoHasta && Date.now() - Number(huecoHasta) <= HUECO_RECIENTE_MS) {
+      return Number(huecoDesde);
+    }
+    return Number(at);
   }
 
   /** Antigüedad en segundos de la última posición conocida. */
@@ -1010,7 +1307,9 @@ export class FleetService {
       pickup.lng,
       pickup.lat,
       'BYRADIUS',
-      radiusKm,
+      // Con diez metros de holgura: quién entra de verdad se decide abajo con
+      // las coordenadas exactas, no con el redondeo de Redis (02/12/2026).
+      radiusKm + 0.01,
       'km',
       'ASC',
       'WITHDIST',
@@ -1087,7 +1386,16 @@ export class FleetService {
     const conPosicionVieja: Candidate[] = [];
 
     for (const row of rows) {
-      const distanceKm = distanceByDriver.get(row.driverId) ?? 0;
+      // La distancia, con el punto exacto que mandó el teléfono. Si el
+      // conductor reportó antes de que se guardara (no trae lat/lng), vale
+      // la de Redis, como siempre.
+      const [latExacta, lngExacta] = await this.redis.hmget(redisKeys.driverMeta(row.driverId), 'lat', 'lng');
+      const exacta =
+        latExacta && lngExacta && Number.isFinite(Number(latExacta)) && Number.isFinite(Number(lngExacta))
+          ? haversineKm(pickup, { lat: Number(latExacta), lng: Number(lngExacta) })
+          : null;
+      const distanceKm = exacta ?? distanceByDriver.get(row.driverId) ?? 0;
+      if (distanceKm > radiusKm) continue;
       const candidate: Candidate = {
         driverId: row.driverId,
         name: row.name,
@@ -1138,6 +1446,8 @@ export class FleetService {
         licenseExpiresOn: drivers.licenseExpiresOn,
         licenseRestriction: drivers.licenseRestriction,
         tieneCedula: sql<boolean>`${drivers.documentHash} is not null`,
+        codigoDeAccesoEn: drivers.accessCodeAt,
+        codigoDeAccesoPor: drivers.accessCodeBy,
         extra: drivers.extra,
         status: drivers.status,
         active: drivers.active,
@@ -1269,3 +1579,5 @@ export class FleetService {
   }
 }
 
+/** Por qué se cerró un turno; queda en `driver_shifts.cierre`. */
+export type CierreDeTurno = import('@tax/shared').CierreDeTurno;

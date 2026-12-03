@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { AppError } from '../../common/problem';
+import { isUniqueViolation } from '../../common/pg-errors';
 import { zodBody } from '../../common/zod.pipe';
 import { DB, type Database } from '../../db/db.module';
 import {
@@ -263,8 +264,20 @@ export class DocumentosService {
         updatedBy: quien.id,
         updatedAt: new Date(),
       };
+      const delDueno = and(
+        eq(documentos.tipoId, tipo.id),
+        entrada.entidad === 'conductor' ? eq(documentos.driverId, entrada.de) : eq(documentos.vehicleId, entrada.de),
+      );
       if (ya) await this.db.update(documentos).set(valores).where(eq(documentos.id, ya.id));
-      else await this.db.insert(documentos).values({ id: uuidv7(), tipoId: tipo.id, ...dueno, ...valores });
+      else {
+        try {
+          await this.db.insert(documentos).values({ id: uuidv7(), tipoId: tipo.id, ...dueno, ...valores });
+        } catch (error) {
+          // Un doble clic: el otro guardado lo creó primero. Se actualiza ese.
+          if (!isUniqueViolation(error)) throw error;
+          await this.db.update(documentos).set(valores).where(delDueno);
+        }
+      }
     }
 
     await this.audit.record({
@@ -576,6 +589,7 @@ export class DocumentosController {
   constructor(private readonly servicio: DocumentosService) {}
 
   @Get('tipos')
+  @RequierePermiso('documentos.ver')
   tipos() {
     return this.servicio.tipos();
   }
@@ -598,6 +612,7 @@ export class DocumentosController {
   }
 
   @Get('reglas')
+  @RequierePermiso('documentos.ver')
   reglas() {
     return this.servicio.reglas();
   }
@@ -622,16 +637,20 @@ export class DocumentosController {
    * gestionar conductores.
    */
   @Get('ficha/conductor/:id')
+  // La ficha se abre desde Flota; los documentos también se ven en Documentos.
+  @RequierePermiso('flota.ver', 'documentos.ver')
   fichaDeConductor(@Req() request: FastifyRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.servicio.fichaDeConductor(id, request.user!.permissions.includes('conductores.gestionar'));
   }
 
   @Get('ficha/vehiculo/:id')
+  @RequierePermiso('flota.ver', 'documentos.ver')
   fichaDeVehiculo(@Req() request: FastifyRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.servicio.fichaDeVehiculo(id, request.user!.permissions.includes('conductores.gestionar'));
   }
 
   @Get('excepciones')
+  @RequierePermiso('documentos.ver')
   excepciones() {
     return this.servicio.excepciones();
   }

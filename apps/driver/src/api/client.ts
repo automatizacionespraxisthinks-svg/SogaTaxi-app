@@ -18,7 +18,12 @@
  */
 const TIEMPO_MAXIMO_MS = 12_000;
 
-export const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:3000';
+/*
+ * Con `||` y no `??` (03/12/2026): una `VITE_API_BASE` definida pero vacía
+ * contaba como dirección y la PWA le hablaba a su propio dominio. El
+ * Dockerfile además no deja construir la imagen sin ella.
+ */
+export const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:3000';
 
 const TOKEN_KEY = 'tax.driver.token';
 const INSTALL_KEY = 'tax.driver.install';
@@ -121,10 +126,10 @@ async function request<T>(
     // Sin red o sin respuesta a tiempo: para el conductor es lo mismo. El
     // texto del navegador («Failed to fetch») no se le muestra.
     throw new ApiError({
-      title: 'Sin conexión',
+      title: 'Sin señal',
       status: 0,
       code: 'NETWORK',
-      detail: 'Sin señal o el servidor no responde.',
+      detail: 'Sin señal: no se pudo hablar con la oficina.',
     });
   }
 

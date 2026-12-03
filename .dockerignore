@@ -40,3 +40,14 @@ packages/tiles/.cache
 !README.md
 .vscode
 .idea
+
+# La app Android no se construye en ninguna imagen (03/12/2026). Su carpeta
+# trae `keystore.properties` (las claves de firma del APK), `local.properties`
+# y cientos de megas de compilaciones de Gradle: un `docker build` desde este
+# equipo los metía en la imagen de la API. El APK que se reparte vive en
+# apps/driver/public y ese sí entra (lo sirve la imagen del conductor).
+apps/conductor-android
+**/keystore.properties
+**/local.properties
+**/*.jks
+**/*.keystore

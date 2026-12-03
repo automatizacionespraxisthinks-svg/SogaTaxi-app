@@ -21,7 +21,7 @@ import { CENTRO } from './coordenadas';
 
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const API_KEY = process.argv[2] ?? process.env.TAX_API_KEY;
-const PIN = '4821';
+const PIN = 'SG4821';
 
 const UNO = { code: '101', plate: 'UBP472' };
 const DOS = { code: '102', plate: 'TQR118' };

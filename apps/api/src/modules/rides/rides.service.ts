@@ -1,10 +1,14 @@
 import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
-import { and, desc, eq, gt, gte, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, gt, gte, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
-import type { CreateRideInput, MedioDePago, Point, RideStatus, TransitionActor } from '@tax/shared';
+import type { CreateRideInput, MedioDePago, Point, RideStatus, TransitionActor, WaveLogEntry } from '@tax/shared';
+import { RIDE_STATUS_LABEL } from '@tax/shared';
 import {
   MAX_CARRERAS_ACTIVAS,
   OPEN_RIDE_STATUSES,
+  RESERVA_MAX_DIAS,
+  ambitoDelTexto,
+  RESERVA_TOLERANCIA_MIN,
   canTransition,
   enlaceDeMapaValido,
   formatRideCode,
@@ -37,10 +41,34 @@ import { TrayectosService } from '../pricing/trayectos.service';
 import { GeocodingService, MUNICIPIO, type MotivoGeocodificacion } from '../pricing/geocoding.service';
 import { ZonesService } from '../pricing/zones.service';
 import { CatalogoService } from '../pricing/catalogo.service';
-import { DispatchService } from '../dispatch/dispatch.service';
+import { DispatchService, type RevisionDeCambio } from '../dispatch/dispatch.service';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { FotosService } from './fotos.service';
+import { ubicarRecogida } from './ubicar-recogida';
+
+/**
+ * Con qué estados se puede cambiar el medio de pago (03/12/2026). Las
+ * reservas sin lanzar también: todavía no se le ofrecieron a nadie.
+ */
+const MEDIO_DE_PAGO_CAMBIABLE: RideStatus[] = ['SCHEDULED', 'PENDING', 'NOTIFIED', 'UNASSIGNED', 'ASSIGNED'];
+
+/**
+ * La carrera para el listado, con solo las rondas del intento en curso
+ * (03/12/2026). El listado trae hasta cientos de carreras y el panel solo usa
+ * del registro de rondas la última y cuántas van en el intento («3 rondas,
+ * nadie aceptó»); el registro entero, que con BUSCAR_HASTA_CANCELAR llegaba
+ * a cientos de entradas por carrera, va en el detalle. Las entradas viejas
+ * sin intento se dejan, que son de antes de que existiera.
+ */
+const CARRERA_CON_RONDAS_DEL_INTENTO = {
+  ...getTableColumns(rides),
+  waveLog: sql<WaveLogEntry[]>`(
+    select coalesce(jsonb_agg(t.e order by t.i), '[]'::jsonb)
+      from jsonb_array_elements(${rides.waveLog}) with ordinality as t(e, i)
+     where coalesce((t.e->>'intento')::int, ${rides.intentoDespacho}) = ${rides.intentoDespacho}
+  )`.as('wave_log'),
+};
 
 /** Cómo se dice en el registro de dónde salió el punto de recogida. */
 const ORIGEN_EN_PALABRAS = {
@@ -159,7 +187,74 @@ export class RidesService {
 
   /* ------------------------------------------------------------- creación */
 
-  async create(input: CreateRideInput, actor: Actor) {
+  /**
+   * El código legible de la carrera: R-año-consecutivo, y el consecutivo
+   * vuelve a 000001 cada año (02/12/2026). Antes salía de una sola secuencia
+   * para siempre, y el año se leía del reloj del servidor, que corre en UTC:
+   * las carreras del 31 de diciembre por la noche habrían salido con el año
+   * siguiente. Ahora el año es el de Colombia y el contador va por año.
+   *
+   * La fila del año se bloquea al actualizarla, así que dos peticiones
+   * simultáneas no obtienen el mismo número. La primera carrera de un año
+   * crea la fila partiendo del último código ya usado ese año, por si hubiera
+   * alguno: nunca se entrega un número menor.
+   */
+  private async siguienteCodigo(tx: Tx): Promise<string> {
+    const anio = sql`extract(year from now() at time zone 'America/Bogota')::int`;
+    const siguiente = await tx.execute<{ year: number; last: number }>(sql`
+      update ride_code_counters set last = last + 1
+       where year = ${anio}
+      returning year, last
+    `);
+    let fila = siguiente.rows[0];
+    if (!fila) {
+      const primera = await tx.execute<{ year: number; last: number }>(sql`
+        insert into ride_code_counters (year, last)
+        select a.anio,
+               coalesce((
+                 select max(substring(r.code from 8)::int) from rides r
+                  where r.code ~ ('^R-' || a.anio || '-[0-9]{1,9}$')
+               ), 0) + 1
+          from (select ${anio} as anio) a
+        on conflict (year) do update set last = ride_code_counters.last + 1
+        returning year, last
+      `);
+      fila = primera.rows[0];
+    }
+    if (!fila) throw new AppError('INTERNAL', 'No se pudo generar el código de la carrera');
+    let codigo = formatRideCode(Number(fila.year), Number(fila.last));
+
+    /*
+     * Si el número ya está usado, el contador se pone al día con el mayor
+     * código del año (03/12/2026). Pasa si la API vieja siguió creando
+     * carreras mientras la nueva aplicaba la migración que creó el contador:
+     * sin esto, cada carrera chocaba con el código repetido y no entraba
+     * ninguna. La comprobación normal es una búsqueda por índice; el recuento
+     * caro solo corre ese día.
+     */
+    const usado = await tx.execute<{ hay: boolean }>(sql`select exists(select 1 from rides where code = ${codigo}) as hay`);
+    if (usado.rows[0]?.hay) {
+      const alDia = await tx.execute<{ year: number; last: number }>(sql`
+        update ride_code_counters
+           set last = greatest(last, coalesce((
+                 select max(substring(r.code from 8)::int) from rides r
+                  where r.code ~ ('^R-' || ${fila.year}::int || '-[0-9]{1,9}$')
+               ), 0)) + 1
+         where year = ${fila.year}::int
+        returning year, last
+      `);
+      const nueva = alDia.rows[0];
+      if (!nueva) throw new AppError('INTERNAL', 'No se pudo generar el código de la carrera');
+      codigo = formatRideCode(Number(nueva.year), Number(nueva.last));
+    }
+    return codigo;
+  }
+
+  async create(input: CreateRideInput, actor: Actor, opciones: { reserva?: Reserva } = {}) {
+    // Una reserva (02/12/2026) se guarda igual que cualquier carrera, pero
+    // queda en «Reservada»: no busca taxi ni le avisa a nadie hasta su hora.
+    const reserva = opciones.reserva;
+    if (reserva) validarReserva(reserva);
     /*
      * El punto de recogida, por orden de confianza.
      *
@@ -183,7 +278,7 @@ export class RidesService {
     if (!point && recogidaSinSentido(input.pickup.text) && recogidaSinSentido(input.pickup.reference)) {
       throw new AppError(
         'MISSING_LOCATION',
-        `«${input.pickup.text}» no es una dirección: pídele al cliente la dirección exacta o que comparta su ubicación por WhatsApp`,
+        `«${input.pickup.text}» no es una dirección: pídale al cliente la dirección exacta o que comparta su ubicación por WhatsApp`,
       );
     }
     if (input.nombreObligatorio && !nombreClaro(input.customerName)) {
@@ -199,40 +294,22 @@ export class RidesService {
     let pickupText = input.pickup.text;
 
     /*
-     * Sin ubicación compartida hay dos ayudas, y el orden depende de cómo lo
-     * dijo el cliente. Con nomenclatura («Calle 25 #18-40») manda el
-     * geocodificador, que llega a la puerta. Sin ella («frente a la
-     * terminal») manda el catálogo de lugares: sus palabras clave son como
-     * la gente de Paipa nombra los sitios, y el geocodificador no las conoce.
-     * La referencia también cuenta, porque es donde el cliente suele nombrar
-     * el lugar.
+     * Sin ubicación compartida hay dos ayudas, Google y el catálogo de
+     * lugares, y quién manda depende de cómo lo dijo el cliente: está todo
+     * en `ubicarRecogida`, que es la misma función con que se corrige una
+     * dirección (02/12/2026). Solo mueve el punto: `pickupText`, lo que lee
+     * el conductor, sigue siendo lo que escribió el cliente.
      */
-    type Hallazgo = { point: Point; source: 'catalogo' | 'geocodificada'; direccion: string };
     // Para el registro: por qué Google no la ubicó, si no la ubicó.
     let motivoDeGoogle: MotivoGeocodificacion | undefined;
-    const delCatalogo = async (): Promise<Hallazgo | null> => {
-      const texto = [input.pickup.text, input.pickup.reference].filter(Boolean).join('. ');
-      const lugar = await this.catalogo.reconocer(texto);
-      return lugar ? { point: lugar.point, source: 'catalogo', direccion: lugar.name } : null;
-    };
-    const delGeocodificador = async (): Promise<Hallazgo | null> => {
-      const { resuelta: hallada, motivo } = await this.geocoding.resolverConMotivo(input.pickup.text);
-      motivoDeGoogle = motivo;
-      return hallada ? { point: hallada.point, source: 'geocodificada', direccion: hallada.formatted } : null;
-    };
 
     if (!point) {
-      const ayudas = tieneNomenclatura(input.pickup.text)
-        ? [delGeocodificador, delCatalogo]
-        : [delCatalogo, delGeocodificador];
-      for (const ayuda of ayudas) {
-        const hallazgo = await ayuda();
-        if (hallazgo) {
-          point = hallazgo.point;
-          pickupSource = hallazgo.source;
-          direccionResuelta = hallazgo.direccion;
-          break;
-        }
+      const ubicada = await this.ubicarTexto(input.pickup.text, input.pickup.reference);
+      motivoDeGoogle = ubicada.motivoDeGoogle;
+      if (ubicada.hallazgo) {
+        point = ubicada.hallazgo.point;
+        pickupSource = ubicada.hallazgo.source;
+        direccionResuelta = ubicada.hallazgo.direccion;
       }
     }
 
@@ -251,6 +328,7 @@ export class RidesService {
      * del pueblo y no el del cliente.
      */
     if (!point) {
+      this.exigirVeredaUbicada(input.pickup.text, input.pickup.reference);
       point = this.zones.puntoDeReferencia();
       pickupSource = 'sin_ubicar';
     }
@@ -320,16 +398,25 @@ export class RidesService {
          * Un pedido de varios que no cabe entero no se crea a medias: el
          * agente recibe cuántos caben y le pregunta al cliente.
          */
+        // Las reservas se cuentan entre ellas: no ocupan al cliente hasta
+        // que se lanzan, pero un teléfono tampoco reserva sin tope.
         const [activas] = await tx
           .select({ n: sql<number>`count(*)::int` })
           .from(rides)
-          .where(and(eq(rides.customerId, customerId), inArray(rides.status, OPEN_RIDE_STATUSES)));
+          .where(
+            and(
+              eq(rides.customerId, customerId),
+              reserva ? eq(rides.status, 'SCHEDULED') : inArray(rides.status, OPEN_RIDE_STATUSES),
+            ),
+          );
 
         const cupo = Math.max(0, MAX_CARRERAS_ACTIVAS - (activas?.n ?? 0));
         if (cantidad > cupo) {
           throw new AppError(
             'MAX_ACTIVE_RIDES',
-            cupo === 0
+            reserva
+              ? `Este teléfono ya tiene ${MAX_CARRERAS_ACTIVAS - cupo} taxis reservados: el tope es ${MAX_CARRERAS_ACTIVAS}`
+              : cupo === 0
               ? `Este teléfono ya tiene ${MAX_CARRERAS_ACTIVAS} taxis activos`
               : `Este teléfono tiene cupo para ${cupo} taxi${cupo === 1 ? '' : 's'} más, no para ${cantidad}`,
             [{ path: 'cantidad', message: `cupo: ${cupo}` }],
@@ -340,23 +427,16 @@ export class RidesService {
         for (const numero of numeros) {
           const rideId = uuidv7();
 
-          // El código legible sale de una secuencia de la base: dos peticiones
-          // simultáneas no pueden obtener el mismo número.
-          // `execute` devuelve el QueryResult de pg, no un array de filas.
-          const sequence = await tx.execute<{ next: string }>(
-            sql`select nextval('ride_code_seq') as next`,
-          );
-          const code = formatRideCode(
-            new Date().getFullYear(),
-            Number(sequence.rows[0]?.next ?? 0),
-          );
+          const code = await this.siguienteCodigo(tx);
 
           const [ride] = await tx
             .insert(rides)
             .values({
               id: rideId,
               code,
-              status: 'PENDING',
+              status: reserva ? 'SCHEDULED' : 'PENDING',
+              scheduledFor: reserva?.para,
+              scheduledLeadMinutes: reserva?.anticipacionMin,
               version: 1,
               customerId,
               pickupText,
@@ -374,6 +454,8 @@ export class RidesService {
               // destino en palabras no sirve para medir nada.
               dropoffSource: input.dropoff?.point ? 'cliente' : undefined,
               zoneId: trayecto.originZoneId,
+              // Sin ubicar, el punto es el del pueblo y no dice nada: decide lo escrito.
+              ambito: pickupSource === 'sin_ubicar' ? ambitoDelTexto(pickupText) : this.zones.ambito(point),
               line,
               vehicleType: input.vehicleType,
               passengers: input.passengers,
@@ -384,7 +466,9 @@ export class RidesService {
                * lleva la marca: por eso un cliente que repite el pedido sigue
                * chocando contra el índice y recibe «ya tiene taxi pedido».
                */
-              allowsConcurrent: numero > 1,
+              // Una reserva siempre la lleva: se lanza sola, y a esa hora el
+              // cliente puede tener otra carrera sin que eso la tumbe.
+              allowsConcurrent: reserva ? true : numero > 1,
               pagoElectronico: medioPago !== 'efectivo',
               medioPago,
               servicio: input.servicio ?? null,
@@ -401,13 +485,15 @@ export class RidesService {
             id: uuidv7(),
             rideId,
             fromStatus: null,
-            toStatus: 'PENDING',
+            toStatus: reserva ? 'SCHEDULED' : 'PENDING',
             actor: actor.kind,
             actorName: actor.name,
             actorId: actor.id,
+            note: reserva ? `Reservada para ${horaDeSogamoso(reserva.para)}` : undefined,
           });
 
-          pendingEvents.push(
+          // De una reserva no sale nada hacia n8n hasta que se lance.
+          if (!reserva) pendingEvents.push(
             await this.outbox.enqueue(tx, {
               type: 'ride.created',
               rideId,
@@ -435,10 +521,15 @@ export class RidesService {
               actorId: actor.id,
               actorName: actor.name,
               role: actor.role ?? actor.kind,
-              action: 'Creó carrera',
+              action: reserva ? 'Reservó carrera' : 'Creó carrera',
               entity: 'rides',
               entityId: code,
-              after: { code, status: 'PENDING', ...(cantidad > 1 ? { pedido: `${numero - input.numeroEnPedido + 1} de ${cantidad}` } : {}) },
+              after: {
+                code,
+                status: reserva ? 'SCHEDULED' : 'PENDING',
+                ...(reserva ? { para: reserva.para.toISOString(), anticipacionMin: reserva.anticipacionMin } : {}),
+                ...(cantidad > 1 ? { pedido: `${numero - input.numeroEnPedido + 1} de ${cantidad}` } : {}),
+              },
               ip: actor.ip,
             },
             tx as unknown as Database,
@@ -472,7 +563,9 @@ export class RidesService {
         ...(motivoDeGoogle ? { google: motivoDeGoogle } : {}),
         ...(direccionResuelta ? { ubicadaComo: direccionResuelta } : {}),
       },
-      pickupSource === 'sin_ubicar'
+      reserva
+        ? `Carrera reservada para ${horaDeSogamoso(reserva.para)}`
+        : pickupSource === 'sin_ubicar'
         ? 'Carrera creada sin ubicar: se despacha desde el punto de partida'
         : `Carrera creada con la recogida ${ORIGEN_EN_PALABRAS[pickupSource]}`,
     );
@@ -487,6 +580,9 @@ export class RidesService {
       if (input.pickupPhotoUrl) {
         this.fotos.enSegundoPlano(ride.id, input.pickupPhotoUrl, actor, (r) => this.realtime.rideChanged(r));
       }
+
+      // Una reserva no se despacha ahora: la lanza la pasada de cada minuto.
+      if (reserva) continue;
 
       // El despacho arranca en segundo plano; crear la carrera no debe esperar
       // a que se resuelva la primera oleada (objetivo: oferta visible < 3 s).
@@ -662,7 +758,12 @@ export class RidesService {
       if (!canTransition(current.status, to, actor.kind)) {
         throw new AppError(
           'INVALID_TRANSITION',
-          `${actor.kind} no puede pasar de ${current.status} a ${to}`,
+          // Al conductor le sale en la pantalla: con sus palabras, no con las del programa.
+          actor.kind === 'driver'
+            ? 'Esta carrera ya cambió y ese paso no se puede dar. Revisa la pantalla o llama a la oficina.'
+            : actor.kind === 'operator'
+              ? 'La carrera ya cambió y ese paso no se puede dar. Vuelva a abrir la ficha para ver cómo está.'
+              : `${actor.kind} no puede pasar de ${current.status} a ${to}`,
         );
       }
 
@@ -721,6 +822,167 @@ export class RidesService {
     return updated;
   }
 
+  /* ------------------------------------------------------------- reservas */
+
+  /**
+   * Lanza una reserva: pasa a `PENDING` y empieza a buscar taxi, igual que
+   * una carrera recién pedida. La llama la pasada de cada minuto cuando llega
+   * la hora, y la oficina con «Buscar taxi ya».
+   *
+   * `created_at` pasa a ser este momento y la hora en que se reservó queda
+   * en `reservada_en`: así la espera, los vencimientos y los reportes la
+   * cuentan desde ahora, que es cuando de verdad empezó a pedirse.
+   */
+  async lanzarReserva(rideId: string, actor: Actor) {
+    const ride = await this.byId(rideId);
+    if (ride.status !== 'SCHEDULED') {
+      throw new AppError('INVALID_TRANSITION', 'Esta reserva ya se lanzó o se canceló');
+    }
+    const ahora = new Date();
+    const lanzar = (sola: boolean) =>
+      this.transition(rideId, 'PENDING', actor, {
+        note:
+          actor.kind === 'system'
+            ? `Reserva para ${horaDeSogamoso(ride.scheduledFor ?? ahora)}: llegó la hora de buscar el taxi`
+            : `Reserva para ${horaDeSogamoso(ride.scheduledFor ?? ahora)}: la oficina la lanzó antes de la hora`,
+        patch: { createdAt: ahora, reservadaEn: ride.createdAt, allowsConcurrent: !sola },
+        event: {
+          type: 'ride.created',
+          payload: {
+            pickup: {
+              text: ride.pickupText,
+              reference: ride.pickupReference ?? undefined,
+              point: { lat: ride.pickupLat!, lng: ride.pickupLng! },
+            },
+            pickupSource: ride.pickupSource,
+            pagoElectronico: ride.pagoElectronico,
+            medioPago: ride.medioPago,
+            servicio: ride.servicio,
+            reservadaPara: ride.scheduledFor?.toISOString(),
+          },
+        },
+      });
+
+    /*
+     * Si a esta hora el cliente no tiene otra carrera, esta queda como su
+     * carrera corriente: un pedido repetido por WhatsApp choca con ella
+     * («ya tiene taxi pedido»), como con cualquier otra. Si tiene otra, se
+     * lanza al lado, que para eso es una reserva.
+     */
+    const [otras] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(rides)
+      .where(
+        and(
+          eq(rides.customerId, ride.customerId),
+          inArray(rides.status, OPEN_RIDE_STATUSES),
+          eq(rides.allowsConcurrent, false),
+        ),
+      );
+    let lanzada: Awaited<ReturnType<typeof lanzar>>;
+    try {
+      lanzada = await lanzar((otras?.n ?? 0) === 0);
+    } catch (error) {
+      // Pidió otra en ese instante: se lanza al lado.
+      if (!isUniqueViolation(error, 'one_active_ride_per_customer')) throw error;
+      lanzada = await lanzar(false);
+    }
+
+    void this.dispatch.startWave(rideId, 1).catch((error: unknown) => {
+      this.logger.error({ err: error, rideId }, 'No se pudo lanzar la oleada 1 de una reserva');
+    });
+    return lanzada;
+  }
+
+  /**
+   * Las reservas a las que ya les llegó la hora, para la pasada de cada
+   * minuto. Mira la base y no un temporizador: si la API se reinicia, la
+   * siguiente pasada las encuentra igual. Una a la que se le pasó la hora
+   * por más de la tolerancia NO se lanza sola —un taxi que llega una hora
+   * tarde no le sirve a nadie—: queda en Reservas, marcada, para la oficina.
+   */
+  async lanzarReservasDeAhora(actor: Actor): Promise<number> {
+    /*
+     * Toda reserva a la que le llegó la hora se lanza, aunque vaya tarde
+     * (decisión del 03/12/2026). Antes, pasados RESERVA_TOLERANCIA_MIN de su
+     * hora (la API estuvo caída), se quedaba quieta esperando a la oficina sin
+     * avisar a nadie; ahora sale a buscar taxi en el primer barrido y queda
+     * en el registro que salió tarde.
+     */
+    const listas = await this.db
+      .select({ id: rides.id, code: rides.code, para: rides.scheduledFor })
+      .from(rides)
+      .where(
+        and(
+          eq(rides.status, 'SCHEDULED'),
+          sql`${rides.scheduledFor} - make_interval(mins => coalesce(${rides.scheduledLeadMinutes}, 0)) <= now()`,
+        ),
+      )
+      .orderBy(rides.scheduledFor)
+      .limit(50);
+
+    let lanzadas = 0;
+    for (const { id, code, para } of listas) {
+      try {
+        await this.lanzarReserva(id, actor);
+        lanzadas += 1;
+        const tarde = para ? Math.round((Date.now() - para.getTime()) / 60_000) : 0;
+        if (tarde > RESERVA_TOLERANCIA_MIN) {
+          this.logger.warn({ code, minutosTarde: tarde }, 'Reserva lanzada con retraso');
+          this.realtime.alertOffice({
+            kind: 'reserva_tarde',
+            rideId: id,
+            code,
+            message: `Reserva ${code} lanzada con ${tarde} min de retraso: el sistema estuvo sin servicio a esa hora. Ya está buscando taxi; conviene llamar al cliente.`,
+          });
+        }
+      } catch (error) {
+        this.logger.warn({ err: error, code }, 'No se pudo lanzar una reserva');
+      }
+    }
+    if (lanzadas) this.logger.log({ lanzadas }, 'Reservas lanzadas');
+    return lanzadas;
+  }
+
+  /** Cambia la hora (o la anticipación) de una reserva que no se ha lanzado. */
+  async cambiarReserva(rideId: string, reserva: Reserva, actor: Actor) {
+    validarReserva(reserva);
+    const updated = await this.db.transaction(async (tx) => {
+      const [ride] = await tx.select().from(rides).where(eq(rides.id, rideId)).for('update').limit(1);
+      if (!ride) throw new AppError('NOT_FOUND', `No existe la carrera ${rideId}`);
+      if (ride.status !== 'SCHEDULED') {
+        throw new AppError('INVALID_TRANSITION', 'Esta reserva ya se lanzó o se canceló: la hora no se puede cambiar');
+      }
+      const [next] = await tx
+        .update(rides)
+        .set({
+          scheduledFor: reserva.para,
+          scheduledLeadMinutes: reserva.anticipacionMin,
+          version: ride.version + 1,
+          updatedAt: new Date(),
+        })
+        .where(eq(rides.id, rideId))
+        .returning();
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role ?? actor.kind,
+          action: 'Cambió la hora de una reserva',
+          entity: 'rides',
+          entityId: ride.code,
+          before: { para: ride.scheduledFor?.toISOString(), anticipacionMin: ride.scheduledLeadMinutes },
+          after: { para: reserva.para.toISOString(), anticipacionMin: reserva.anticipacionMin },
+          ip: actor.ip,
+        },
+        tx as unknown as Database,
+      );
+      return next!;
+    });
+    this.realtime.rideChanged(updated);
+    return updated;
+  }
+
   /* ------------------------------------------------------------ consultas */
 
   async byId(rideId: string) {
@@ -736,10 +998,10 @@ export class RidesService {
    * el cliente de cada carrera por separado, que con doscientas filas son
    * doscientas peticiones.
    */
-  private withCustomer() {
+  private withCustomer(opciones: { rondasDelIntento?: boolean } = {}) {
     return this.db
       .select({
-        ride: rides,
+        ride: opciones.rondasDelIntento ? CARRERA_CON_RONDAS_DEL_INTENTO : rides,
         customerName: customers.name,
         customerPhone: customers.phone,
         customerEsPrueba: customers.esPrueba,
@@ -880,10 +1142,15 @@ export class RidesService {
    * consulta que hará la creación, y queda en la caché: no se le paga dos
    * veces a Google. Los lugares del catálogo no pasan por aquí —el panel ya
    * los tiene, y `reconocer()` les cuenta un uso que aún no ocurrió—.
+   *
+   * Aquí NO se consultan las esquinas de la cuadra (02/12/2026): el panel
+   * pregunta cada vez que la operadora deja de escribir 0,7 s, y cada
+   * dirección a medio escribir que Google no conozca costaría hasta cuatro
+   * consultas más. Al crear la carrera sí se intentan.
    */
   async ubicarParaLaOficina(texto: string): Promise<{ point: Point; direccion: string } | null> {
     if (!tieneNomenclatura(texto)) return null;
-    const { resuelta } = await this.geocoding.resolverConMotivo(texto);
+    const { resuelta } = await this.geocoding.resolverConMotivo(texto, { esquinas: false });
     return resuelta ? { point: resuelta.point, direccion: resuelta.formatted } : null;
   }
 
@@ -905,6 +1172,8 @@ export class RidesService {
    */
   async clienteParaLaOficina(telefono: string): Promise<{
     nombre: string | null;
+    /** La nota de la oficina sobre este cliente; nulo si no tiene. */
+    nota: NotaDelCliente | null;
     recogidas: { texto: string; referencia: string | null; punto: Point | null; veces: number }[];
     /** Cuántas carreras ha pedido y cuántas se cancelaron: una línea para la operadora. */
     carreras: number;
@@ -923,9 +1192,17 @@ export class RidesService {
       etaMinutes: number | null;
       creada: string;
     }[];
+    /** Las reservas que tiene esperando su hora (02/12/2026). */
+    reservas: { id: string; code: string; recogida: string; para: string }[];
   } | null> {
     const [cliente] = await this.db
-      .select({ id: customers.id, name: customers.name })
+      .select({
+        id: customers.id,
+        name: customers.name,
+        nota: customers.notaOperadora,
+        notaPor: customers.notaPor,
+        notaEn: customers.notaEn,
+      })
       .from(customers)
       .where(and(eq(customers.phone, telefono), isNull(customers.suprimidoAt)))
       .limit(1);
@@ -982,13 +1259,79 @@ export class RidesService {
       .orderBy(desc(rides.createdAt))
       .limit(MAX_CARRERAS_ACTIVAS);
 
+    const reservas = await this.db
+      .select({ id: rides.id, code: rides.code, recogida: rides.pickupText, para: rides.scheduledFor })
+      .from(rides)
+      .where(and(eq(rides.customerId, cliente.id), eq(rides.status, 'SCHEDULED')))
+      .orderBy(rides.scheduledFor)
+      .limit(MAX_CARRERAS_ACTIVAS);
+
     return {
       nombre: cliente.name,
+      nota: notaDe(cliente),
+      reservas: reservas.map((r) => ({ ...r, para: (r.para ?? new Date()).toISOString() })),
       recogidas: [...porTexto.values()].slice(0, 4),
       carreras: cuenta?.carreras ?? 0,
       canceladas: cuenta?.canceladas ?? 0,
       activas: activas.map((a) => ({ ...a, creada: a.creada.toISOString() })),
     };
+  }
+
+  /**
+   * Guarda la nota de la oficina sobre un cliente (02/12/2026), por su
+   * celular. Si el cliente todavía no existe —la operadora la escribe antes
+   * de crearle la primera carrera— se crea la fila: la carrera que venga
+   * después la encuentra. Vacía, la nota se borra.
+   *
+   * En la bitácora queda quién la cambió y cuánto medía, no el texto: es un
+   * dato del cliente, y la bitácora no se puede borrar cuando él lo pida.
+   */
+  async guardarNotaDelCliente(telefono: string, texto: string, actor: Actor): Promise<{ nota: NotaDelCliente | null }> {
+    const nota = texto.trim() || null;
+    return this.db.transaction(async (tx) => {
+      await tx.insert(customers).values({ id: uuidv7(), phone: telefono }).onConflictDoNothing({ target: customers.phone });
+      const [cliente] = await tx
+        .select({ id: customers.id, nota: customers.notaOperadora, notaPor: customers.notaPor, notaEn: customers.notaEn })
+        .from(customers)
+        .where(and(eq(customers.phone, telefono), isNull(customers.suprimidoAt)))
+        .for('update')
+        .limit(1);
+      if (!cliente) throw new AppError('NOT_FOUND', 'Ese cliente no existe');
+      if ((cliente.nota ?? null) === nota) return { nota: notaDe(cliente) };
+
+      const cambios = { notaOperadora: nota, notaPor: nota ? actor.name : null, notaEn: nota ? new Date() : null };
+      await tx.update(customers).set(cambios).where(eq(customers.id, cliente.id));
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role ?? actor.kind,
+          action: nota ? 'Cambió la nota de un cliente' : 'Borró la nota de un cliente',
+          entity: 'customers',
+          entityId: cliente.id,
+          before: { caracteres: cliente.nota?.length ?? 0 },
+          after: { caracteres: nota?.length ?? 0 },
+          ip: actor.ip,
+        },
+        tx as unknown as Database,
+      );
+      return { nota: notaDe({ nota: cambios.notaOperadora, notaPor: cambios.notaPor, notaEn: cambios.notaEn }) };
+    });
+  }
+
+  /**
+   * La nota del cliente de una carrera, para la ficha del panel. Va aparte
+   * de `detail` a propósito: `detail` también lo responde la API pública, y
+   * la nota no puede salir de la oficina.
+   */
+  async notaDelClienteDeLaCarrera(rideId: string): Promise<NotaDelCliente | null> {
+    const [fila] = await this.db
+      .select({ nota: customers.notaOperadora, notaPor: customers.notaPor, notaEn: customers.notaEn })
+      .from(rides)
+      .innerJoin(customers, eq(customers.id, rides.customerId))
+      .where(eq(rides.id, rideId))
+      .limit(1);
+    return fila ? notaDe(fila) : null;
   }
 
   /**
@@ -1023,7 +1366,8 @@ export class RidesService {
       );
       if (busqueda) condiciones.push(busqueda);
     }
-    const query = this.withCustomer().orderBy(desc(rides.createdAt)).limit(limit);
+    // Sin el registro entero de rondas (03/12/2026): ver `CARRERA_CON_RONDAS_DEL_INTENTO`.
+    const query = this.withCustomer({ rondasDelIntento: true }).orderBy(desc(rides.createdAt)).limit(limit);
     const rows = await (condiciones.length ? query.where(and(...condiciones)) : query);
     return rows.map(RidesService.flatten);
   }
@@ -1137,9 +1481,9 @@ export class RidesService {
     update: { text?: string; reference?: string; point?: Point; link?: string },
     actor: Actor,
   ) {
-    const ride = await this.byId(rideId);
+    const leida = await this.byId(rideId);
 
-    if (ride.status === 'COMPLETED' || ride.status === 'CANCELLED') {
+    if (leida.status === 'COMPLETED' || leida.status === 'CANCELLED') {
       throw new AppError('INVALID_TRANSITION', 'La carrera ya terminó');
     }
     if (!update.text?.trim() && !update.reference?.trim() && !update.point && !update.link) {
@@ -1164,53 +1508,85 @@ export class RidesService {
      *    la dirección nueva y el mapa lo llevaba a la vieja. Si no se puede
      *    ubicar, queda «sin ubicar» —el conductor lee la dirección— y nunca
      *    con el punto equivocado. La referencia de antes ya no aplica.
+     *
+     * Lo lento (Google, la cobertura) va ANTES de la transacción, sin
+     * bloquear la carrera; las cuentas, DENTRO, con la fila bloqueada y
+     * releída (03/12/2026). Antes se leía sin bloqueo, se esperaba a Google
+     * y se escribía `version + 1` de lo leído: dos correcciones a la vez
+     * repetían versión, y una que llegaba tarde editaba una carrera ya
+     * cerrada.
      */
-    const anterior = { lat: ride.pickupLat!, lng: ride.pickupLng! };
     const link = enlaceDeMapaValido(update.link);
     const puntoNuevo = update.point ?? puntoDeEnlace(link) ?? undefined;
     const textoNuevo = update.text?.trim() || '';
 
-    let point = anterior;
-    let pickupText = ride.pickupText;
-    let pickupReference: string | null = ride.pickupReference;
-    let ubicacion: { pickupSource?: 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar'; pickupLink?: string | null } = {};
-    // Qué le avisa la app al conductor (30/11/2026): otro sitio, o una
-    // indicación nueva del mismo sitio. Null si para él no cambió nada.
-    let cambio: 'direccion' | 'indicacion' | null = null;
-
+    type Ubicado = { point: Point; source: 'catalogo' | 'geocodificada' } | null;
+    let ubicado: Ubicado | undefined;
     if (puntoNuevo) {
       await this.exigirMunicipio(puntoNuevo);
-      const mismoSitio = ride.pickupSource !== 'sin_ubicar' && haversineKm(puntoNuevo, anterior) <= 0.08;
-      point = puntoNuevo;
-      ubicacion = { pickupSource: 'compartida', pickupLink: link };
-      if (textoNuevo) pickupText = textoNuevo;
-      pickupReference = mismoSitio ? unirIndicaciones(ride.pickupReference, update.reference) : (update.reference?.trim() || null);
-      cambio = !mismoSitio ? 'direccion' : pickupReference !== ride.pickupReference ? 'indicacion' : null;
-    } else if (!textoNuevo || mismoSitioEscrito(textoNuevo, ride.pickupText)) {
-      pickupText = textoMasCompleto(ride.pickupText, textoNuevo);
-      pickupReference = unirIndicaciones(ride.pickupReference, update.reference);
-      cambio = pickupReference !== ride.pickupReference ? 'indicacion' : null;
-    } else {
-      const hallado = await this.ubicarTexto(textoNuevo, update.reference);
-      pickupText = textoNuevo;
-      pickupReference = update.reference?.trim() || null;
-      cambio = 'direccion';
-      if (hallado) {
-        point = hallado.point;
-        ubicacion = { pickupSource: hallado.source, pickupLink: null };
-      } else {
-        point = this.zones.puntoDeReferencia() ?? anterior;
-        ubicacion = { pickupSource: 'sin_ubicar', pickupLink: null };
-      }
+    } else if (textoNuevo && !mismoSitioEscrito(textoNuevo, leida.pickupText)) {
+      const { hallazgo } = await this.ubicarTexto(textoNuevo, update.reference);
+      ubicado = hallazgo ? { point: hallazgo.point, source: hallazgo.source } : null;
+      if (!hallazgo) this.exigirVeredaUbicada(textoNuevo, update.reference);
     }
-    const trayecto = this.trayectos.medir(
-      point,
-      ride.dropoffLat && ride.dropoffLng ? { lat: ride.dropoffLat, lng: ride.dropoffLng } : undefined,
-    );
 
     const eventIds: string[] = [];
+    // En un objeto: lo llena la transacción y se usa después del commit.
+    const tras: { revision: RevisionDeCambio | null } = { revision: null };
 
     const updated = await this.db.transaction(async (tx) => {
+      const [ride] = await tx.select().from(rides).where(eq(rides.id, rideId)).for('update').limit(1);
+      if (!ride) throw new AppError('NOT_FOUND', `No existe la carrera ${rideId}`);
+      // Pudo terminar mientras se esperaba a Google.
+      if (ride.status === 'COMPLETED' || ride.status === 'CANCELLED') {
+        throw new AppError('INVALID_TRANSITION', 'La carrera ya terminó');
+      }
+
+      const anterior = { lat: ride.pickupLat!, lng: ride.pickupLng! };
+      let point = anterior;
+      let pickupText = ride.pickupText;
+      let pickupReference: string | null = ride.pickupReference;
+      let ubicacion: { pickupSource?: 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar'; pickupLink?: string | null } = {};
+      // Qué le avisa la app al conductor (30/11/2026): otro sitio, o una
+      // indicación nueva del mismo sitio. Null si para él no cambió nada.
+      let cambio: 'direccion' | 'indicacion' | null = null;
+
+      if (puntoNuevo) {
+        const mismoSitio = ride.pickupSource !== 'sin_ubicar' && haversineKm(puntoNuevo, anterior) <= 0.08;
+        point = puntoNuevo;
+        ubicacion = { pickupSource: 'compartida', pickupLink: link };
+        if (textoNuevo) pickupText = textoNuevo;
+        pickupReference = mismoSitio ? unirIndicaciones(ride.pickupReference, update.reference) : (update.reference?.trim() || null);
+        cambio = !mismoSitio ? 'direccion' : pickupReference !== ride.pickupReference ? 'indicacion' : null;
+      } else if (!textoNuevo || mismoSitioEscrito(textoNuevo, ride.pickupText)) {
+        pickupText = textoMasCompleto(ride.pickupText, textoNuevo);
+        pickupReference = unirIndicaciones(ride.pickupReference, update.reference);
+        cambio = pickupReference !== ride.pickupReference ? 'indicacion' : null;
+      } else {
+        // Otra corrección cambió el texto mientras se esperaba: lo ubicado ya
+        // no corresponde a la carrera que hay.
+        if (ubicado === undefined) {
+          throw new AppError(
+            'INVALID_TRANSITION',
+            'La dirección cambió mientras se guardaba esta corrección: vuelva a abrir la carrera e inténtelo otra vez.',
+          );
+        }
+        pickupText = textoNuevo;
+        pickupReference = update.reference?.trim() || null;
+        cambio = 'direccion';
+        if (ubicado) {
+          point = ubicado.point;
+          ubicacion = { pickupSource: ubicado.source, pickupLink: null };
+        } else {
+          point = this.zones.puntoDeReferencia() ?? anterior;
+          ubicacion = { pickupSource: 'sin_ubicar', pickupLink: null };
+        }
+      }
+      const trayecto = this.trayectos.medir(
+        point,
+        ride.dropoffLat && ride.dropoffLng ? { lat: ride.dropoffLat, lng: ride.dropoffLng } : undefined,
+      );
+
       const [next] = await tx
         .update(rides)
         .set({
@@ -1220,8 +1596,10 @@ export class RidesService {
           pickupLng: point.lng,
           ...ubicacion,
           zoneId: trayecto.originZoneId,
+          ambito: (ubicacion.pickupSource ?? ride.pickupSource) === 'sin_ubicar' ? ambitoDelTexto(pickupText) : this.zones.ambito(point),
           etaMinutes: trayecto.etaMinutes,
-          version: ride.version + 1,
+          // En la propia sentencia (03/12/2026): nunca dos cambios con la misma versión.
+          version: sql`${rides.version} + 1`,
           updatedAt: new Date(),
         })
         .where(eq(rides.id, rideId))
@@ -1243,12 +1621,12 @@ export class RidesService {
         actorName: actor.name,
       });
 
-      eventIds.push(
+      if (ride.status !== 'SCHEDULED') eventIds.push(
         await this.outbox.enqueue(tx, {
           type: 'ride.eta_updated',
           rideId,
           rideCode: ride.code,
-          rideVersion: ride.version + 1,
+          rideVersion: next!.version,
           payload: {
             code: ride.code,
             pickup: { text: pickupText, reference: pickupReference ?? undefined, point },
@@ -1257,109 +1635,184 @@ export class RidesService {
         }),
       );
 
-      await this.audit.record(
-        {
-          actorId: actor.id,
-          actorName: actor.name,
-          role: actor.role ?? actor.kind,
-          action: 'Editó dirección de recogida',
-          entity: 'rides',
-          entityId: ride.code,
-          before: { pickupText: ride.pickupText, pickupReference: ride.pickupReference },
-          after: { pickupText, pickupReference },
-          ip: actor.ip,
-        },
-        tx as unknown as Database,
-      );
+      /*
+       * La bitácora va al final (03/12/2026): toma un cerrojo de toda la
+       * base, y antes se quedaba tomado mientras se revisaban posiciones y
+       * candidatos en Redis, frenando cada aceptación de la ciudad.
+       */
+      const anotar = () =>
+        this.audit.record(
+          {
+            actorId: actor.id,
+            actorName: actor.name,
+            role: actor.role ?? actor.kind,
+            action: 'Editó dirección de recogida',
+            entity: 'rides',
+            entityId: ride.code,
+            before: { pickupText: ride.pickupText, pickupReference: ride.pickupReference },
+            after: { pickupText, pickupReference },
+            ip: actor.ip,
+          },
+          tx as unknown as Database,
+        );
 
-      return next;
+      /*
+       * Con la carrera viva, el punto nuevo puede dejar fuera al conductor o
+       * a quienes tienen la oferta (03/12/2026, decisión del dueño): ver
+       * `DispatchService.revisarTrasCambioEnTx`. Solo si el punto se movió de
+       * verdad: una indicación nueva del mismo sitio no relanza nada.
+       */
+      const puntoMovido = cambio === 'direccion' && (point.lat !== anterior.lat || point.lng !== anterior.lng);
+      if (puntoMovido && ['PENDING', 'NOTIFIED', 'ASSIGNED', 'DRIVER_ARRIVED'].includes(ride.status)) {
+        const revision = await this.dispatch.revisarTrasCambioEnTx(
+          tx,
+          next!,
+          { punto: true, pago: false, antes: 'Cambió la dirección de recogida' },
+          actor,
+        );
+        eventIds.push(...revision.eventIds);
+        tras.revision = revision;
+        await anotar();
+        return revision.ride;
+      }
+      await anotar();
+      return next!;
     });
 
     await this.outbox.notify(eventIds);
     this.realtime.rideChanged(updated);
+    if (tras.revision) {
+      await this.dispatch.aplicarTrasCambio(tras.revision);
+      // La ronda nueva pudo cambiar la carrera otra vez.
+      return this.byId(rideId);
+    }
     return updated;
   }
 
   /**
-   * Ubica una dirección escrita como al crear la carrera: con nomenclatura
-   * primero Google, que llega a la puerta; sin ella, primero el catálogo de
-   * lugares. Null si ninguno la ubica.
+   * Ubica una dirección escrita, al crear la carrera y al corregirle la
+   * dirección: las dos pasan por aquí (02/12/2026) y las reglas están en
+   * `ubicarRecogida`. `hallazgo` nulo si ni Google ni el catálogo la ubican.
    */
-  private async ubicarTexto(
-    texto: string,
-    referencia?: string,
-  ): Promise<{ point: Point; source: 'catalogo' | 'geocodificada' } | null> {
-    const delCatalogo = async () => {
-      const lugar = await this.catalogo.reconocer([texto, referencia].filter(Boolean).join('. '));
-      return lugar ? { point: lugar.point, source: 'catalogo' as const } : null;
-    };
-    const deGoogle = async () => {
-      const { resuelta } = await this.geocoding.resolverConMotivo(texto);
-      return resuelta ? { point: resuelta.point, source: 'geocodificada' as const } : null;
-    };
-    for (const ayuda of tieneNomenclatura(texto) ? [deGoogle, delCatalogo] : [delCatalogo, deGoogle]) {
-      const hallado = await ayuda();
-      if (hallado) return hallado;
-    }
-    return null;
+  /**
+   * Una vereda que no se pudo ubicar no sale desde la plaza (decisión del
+   * 03/12/2026). Si es una de las del catálogo, la carrera ya salió desde su
+   * centro; si no, desde la plaza se le ofrecería con las rondas largas del
+   * campo a casi toda la flota del casco, para un punto que puede quedar a
+   * media hora. Mejor pedir la ubicación: el agente, con MISSING_LOCATION, le
+   * pide al cliente el botón de ubicación de WhatsApp. Una dirección urbana
+   * sin ubicar sí sale desde la plaza, como siempre: allí el conductor la lee
+   * y llega.
+   */
+  private exigirVeredaUbicada(texto: string, referencia?: string | null) {
+    if (ambitoDelTexto([texto, referencia].filter(Boolean).join('. ')) !== 'rural') return;
+    throw new AppError(
+      'MISSING_LOCATION',
+      `No se encontró dónde queda «${texto}»: pídale al cliente que comparta su ubicación por WhatsApp, o márquela en el mapa`,
+    );
+  }
+
+  private ubicarTexto(texto: string, referencia?: string | null) {
+    return ubicarRecogida(texto, referencia, {
+      google: (t) => this.geocoding.resolverConMotivo(t),
+      lugar: (t) => this.catalogo.buscar(t),
+      contarUso: (id) => this.catalogo.contarUso(id),
+    });
   }
 
   /* ------------------------------------------------- medio de pago */
 
   /**
-   * Cambia el medio de pago de una carrera sin asignar.
+   * Cambia el medio de pago de una carrera.
    *
-   * El caso que lo pide: nadie con pago electrónico la tomó, se le pregunta
+   * El caso de siempre: nadie con pago electrónico la tomó, se le pregunta
    * al cliente si puede pagar en efectivo, y si dice que sí se cambia y se
-   * relanza. Solo sin asignar a propósito: con ofertas ya repartidas, o con
-   * conductor, cambiarlo dejaría la carrera en manos de alguien que no se
-   * eligió con esta regla.
+   * relanza.
+   *
+   * Desde el 03/12/2026 también con la carrera buscando taxi o ya asignada
+   * (decisión del dueño): si el conductor —o quien tiene la oferta— recibe
+   * el medio nuevo, sigue con ella; si no, se le suelta o se le retira y se
+   * vuelve a buscar. Ver `DispatchService.revisarTrasCambioEnTx`. Con el
+   * conductor ya en el sitio o la carrera en curso, no: eso se arregla con
+   * él en persona.
    */
   async cambiarMedioDePago(rideId: string, pedido: MedioDePago, actor: Actor) {
-    const ride = await this.byId(rideId);
-    /*
-     * Un cliente sin actualizar solo sabe decir «pago electrónico». Si la
-     * carrera ya tiene su medio exacto (Nequi), eso no lo cambia: volverlo
-     * genérico se la ofrecería a quien solo recibe Daviplata.
-     */
-    const medioPago: MedioDePago =
-      pedido === 'electronico' && ride.medioPago !== 'efectivo' ? ride.medioPago : pedido;
-    const pagoElectronico = medioPago !== 'efectivo';
-
-    if (ride.status !== 'UNASSIGNED') {
-      throw new AppError(
-        'INVALID_TRANSITION',
-        `El medio de pago solo se cambia con la carrera sin asignar; esta está en ${ride.status}`,
-      );
-    }
-    if (ride.medioPago === medioPago) return ride;
+    const eventIds: string[] = [];
+    const tras: { revision: RevisionDeCambio | null; sinCambio: boolean } = { revision: null, sinCambio: false };
 
     const updated = await this.db.transaction(async (tx) => {
+      // Con la fila bloqueada (03/12/2026): ver `updateAddress`.
+      const [ride] = await tx.select().from(rides).where(eq(rides.id, rideId)).for('update').limit(1);
+      if (!ride) throw new AppError('NOT_FOUND', `No existe la carrera ${rideId}`);
+
+      /*
+       * Un cliente sin actualizar solo sabe decir «pago electrónico». Si la
+       * carrera ya tiene su medio exacto (Nequi), eso no lo cambia: volverlo
+       * genérico se la ofrecería a quien solo recibe Daviplata.
+       */
+      const medioPago: MedioDePago =
+        pedido === 'electronico' && ride.medioPago !== 'efectivo' ? ride.medioPago : pedido;
+      const pagoElectronico = medioPago !== 'efectivo';
+
+      if (!MEDIO_DE_PAGO_CAMBIABLE.includes(ride.status)) {
+        throw new AppError(
+          'INVALID_TRANSITION',
+          ride.status === 'DRIVER_ARRIVED' || ride.status === 'IN_PROGRESS'
+            ? 'El conductor ya está con el cliente: el medio de pago se acuerda con él directamente.'
+            : `El medio de pago ya no se puede cambiar: la carrera está «${RIDE_STATUS_LABEL[ride.status]}»`,
+        );
+      }
+      if (ride.medioPago === medioPago) {
+        tras.sinCambio = true;
+        return ride;
+      }
+
       const [next] = await tx
         .update(rides)
-        .set({ pagoElectronico, medioPago, version: ride.version + 1, updatedAt: new Date() })
+        .set({ pagoElectronico, medioPago, version: sql`${rides.version} + 1`, updatedAt: new Date() })
         .where(eq(rides.id, rideId))
         .returning();
 
-      await this.audit.record(
-        {
-          actorId: actor.id,
-          actorName: actor.name,
-          role: actor.role ?? actor.kind,
-          action: 'Cambió el medio de pago',
-          entity: 'rides',
-          entityId: ride.code,
-          before: { medioPago: ride.medioPago },
-          after: { medioPago },
-          ip: actor.ip,
-        },
-        tx as unknown as Database,
-      );
+      // La bitácora al final, como en `updateAddress` (03/12/2026).
+      const anotar = () =>
+        this.audit.record(
+          {
+            actorId: actor.id,
+            actorName: actor.name,
+            role: actor.role ?? actor.kind,
+            action: 'Cambió el medio de pago',
+            entity: 'rides',
+            entityId: ride.code,
+            before: { medioPago: ride.medioPago },
+            after: { medioPago },
+            ip: actor.ip,
+          },
+          tx as unknown as Database,
+        );
 
+      if (ride.status === 'PENDING' || ride.status === 'NOTIFIED' || ride.status === 'ASSIGNED') {
+        const revision = await this.dispatch.revisarTrasCambioEnTx(
+          tx,
+          next!,
+          { punto: false, pago: true, antes: 'Cambió el medio de pago' },
+          actor,
+        );
+        eventIds.push(...revision.eventIds);
+        tras.revision = revision;
+        await anotar();
+        return revision.ride;
+      }
+      await anotar();
       return next!;
     });
 
+    if (tras.sinCambio) return updated;
+    await this.outbox.notify(eventIds);
     this.realtime.rideChanged(updated);
+    if (tras.revision) {
+      await this.dispatch.aplicarTrasCambio(tras.revision);
+      return this.byId(rideId);
+    }
     return updated;
   }
 
@@ -1380,7 +1833,10 @@ export class RidesService {
      */
     opciones: { code?: string; at?: Point; cierre?: string } = {},
   ) {
-    const ride = await this.byId(rideId);
+    const antes = await this.byId(rideId);
+    // Una reserva que no se ha lanzado se pidió por teléfono y no le ha
+    // llegado nada al cliente: cancelarla tampoco le escribe (02/12/2026).
+    const eraReserva = antes.status === 'SCHEDULED';
 
     const updated = await this.transition(rideId, 'CANCELLED', actor, {
       note: reason,
@@ -1393,21 +1849,48 @@ export class RidesService {
         cancelCode: opciones.code ?? opciones.cierre ?? null,
         finishedAt: new Date(),
       },
-      event: {
-        type: 'ride.cancelled',
-        payload: {
-          reason,
-          cancelledBy: actor.kind,
-          ...(opciones.code ? { code: opciones.code } : {}),
-          ...(opciones.cierre ? { cierre: opciones.cierre } : {}),
-        },
-      },
+      event: eraReserva
+        ? undefined
+        : {
+            type: 'ride.cancelled',
+            payload: {
+              reason,
+              cancelledBy: actor.kind,
+              ...(opciones.code ? { code: opciones.code } : {}),
+              ...(opciones.cierre ? { cierre: opciones.cierre } : {}),
+            },
+          },
     });
 
     // Las ofertas vivas dejan de tener sentido y el conductor queda libre.
     await this.dispatch.revokeOffers(rideId);
-    if (ride.driverId) await this.dispatch.releaseDriver(ride.driverId);
+    // El conductor de la fila ya bloqueada, no el de la lectura de antes
+    // (02/12/2026): entre las dos pudo soltar la carrera y tomar otra.
+    if (updated.driverId) await this.dispatch.releaseDriver(updated.driverId);
 
+    return updated;
+  }
+
+  /**
+   * La oficina finaliza una carrera en curso (03/12/2026): el conductor no
+   * pudo hacerlo (se le apagó o dañó el celular, se le olvidó) y el taxi se
+   * quedaba «en carrera» para siempre. Con motivo, que queda en la historia
+   * de la carrera; la auditoría la anota `transition`. El destino y la
+   * distancia salen de la última posición conocida del conductor, si la hay.
+   */
+  async finalizarPorLaOficina(rideId: string, motivo: string, actor: Actor) {
+    const [fila] = await this.db.select().from(rides).where(eq(rides.id, rideId)).limit(1);
+    if (!fila) throw new AppError('NOT_FOUND', `No existe la carrera ${rideId}`);
+    if (fila.status !== 'IN_PROGRESS') {
+      throw new AppError('INVALID_TRANSITION', 'Solo se puede finalizar una carrera que está en curso.');
+    }
+    const cierre = await this.cierreDeCarrera(fila, undefined);
+    const updated = await this.transition(rideId, 'COMPLETED', actor, {
+      note: `Finalizada por la oficina (${actor.name ?? 'operadora'}): ${motivo}${cierre.note ? `. ${cierre.note}` : ''}`,
+      patch: { finishedAt: new Date(), ...cierre.patch },
+      event: { type: 'ride.completed', payload: { distanceKm: cierre.patch.distanceKm, porLaOficina: true } },
+    });
+    if (updated.driverId) await this.dispatch.releaseDriver(updated.driverId);
     return updated;
   }
 }
@@ -1456,4 +1939,62 @@ export function unirIndicaciones(anterior: string | null | undefined, nueva: str
   if (v.includes(o)) return vieja;
   if (o.includes(v)) return otra;
   return `${vieja.replace(/[.\s]+$/, '')}. ${otra}`.slice(0, 500);
+}
+
+/** La nota de la oficina sobre un cliente, con quién la cambió y cuándo. */
+export interface NotaDelCliente {
+  texto: string;
+  por: string | null;
+  en: string | null;
+}
+
+function notaDe(fila: { nota: string | null; notaPor: string | null; notaEn: Date | null }): NotaDelCliente | null {
+  if (!fila.nota) return null;
+  return { texto: fila.nota, por: fila.notaPor, en: fila.notaEn ? fila.notaEn.toISOString() : null };
+}
+
+/** Una reserva: para cuándo es el servicio y con cuánta anticipación se busca el taxi. */
+export interface Reserva {
+  para: Date;
+  anticipacionMin: number;
+}
+
+const HORA_DE_SOGAMOSO = new Intl.DateTimeFormat('es-CO', {
+  timeZone: 'America/Bogota',
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+});
+
+/** «mié, 3 dic, 6:30 a. m.», en la hora de Sogamoso. */
+export function horaDeSogamoso(fecha: Date): string {
+  return HORA_DE_SOGAMOSO.format(fecha);
+}
+
+/**
+ * Una reserva tiene que dejar tiempo para buscar el taxi —si no, es una
+ * carrera para ya— y no puede ir más allá del tope de días.
+ */
+export function validarReserva(reserva: Reserva, ahora = new Date()): void {
+  if (Number.isNaN(reserva.para.getTime())) {
+    throw new AppError('VALIDATION_FAILED', 'Falta la fecha y la hora de la reserva');
+  }
+  const minimo = ahora.getTime() + (reserva.anticipacionMin + 1) * 60_000;
+  if (reserva.para.getTime() < minimo) {
+    throw new AppError(
+      'VALIDATION_FAILED',
+      `Esa hora ya está muy cerca: con ${reserva.anticipacionMin} minutos de anticipación el taxi tendría que estarse buscando ya. Créela como carrera para ahora, o baje la anticipación.`,
+      [{ path: 'reserva.para', message: 'muy cerca' }],
+    );
+  }
+  if (reserva.para.getTime() > ahora.getTime() + RESERVA_MAX_DIAS * 86_400_000) {
+    throw new AppError(
+      'VALIDATION_FAILED',
+      `Se puede reservar hasta con ${RESERVA_MAX_DIAS} días de anticipación`,
+      [{ path: 'reserva.para', message: 'muy lejos' }],
+    );
+  }
 }

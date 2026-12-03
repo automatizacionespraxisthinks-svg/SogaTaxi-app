@@ -313,7 +313,7 @@ async function main(): Promise<void> {
         method: 'POST',
         body: { name: 'Intento Prueba', login: `${PREFIJO}.intento${i}`, role: ROL, codigo: maloOper },
       });
-      if (i < 5) assert(code(ultimo.body) === 'SECOND_FACTOR_INVALID', `intento ${i}: código incorrecto`);
+      if (i < 5) assert(code(ultimo.body) === 'SECOND_FACTOR_INVALID', `intento ${i}: código incorrecto`, ultimo.body);
     }
     assert(ultimo.status === 401, 'al quinto, 401', ultimo.body);
     assert((await oper.sesion.call('/v1/auth/me')).status === 401, 'y su sesión quedó cerrada');

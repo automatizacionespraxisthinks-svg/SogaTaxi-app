@@ -4,10 +4,8 @@ import {
   Delete,
   Get,
   Inject,
-  NotFoundException,
   Param,
   Req,
-  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
@@ -16,7 +14,6 @@ import { DB, type Database } from '../../db/db.module';
 import { wahaSessions } from '../../db/schema';
 import { RequierePermiso, SessionGuard } from '../identity/guards';
 import { AuditService } from '../audit/audit.service';
-import { WahaMonitorService } from './waha-monitor.service';
 
 /**
  * Estado de las tres líneas de WhatsApp (§9.1, §10.4).
@@ -30,33 +27,12 @@ import { WahaMonitorService } from './waha-monitor.service';
 export class WahaController {
   constructor(
     @Inject(DB) private readonly db: Database,
-    private readonly monitor: WahaMonitorService,
     private readonly audit: AuditService,
   ) {}
 
   @Get()
   list() {
     return this.db.select().from(wahaSessions).orderBy(wahaSessions.label);
-  }
-
-  /** El QR para volver a vincular una línea, como imagen en `data:`. */
-  // Solo técnicos (17/11/2026): antes bastaba con tener sesión.
-  // Con el QR cualquiera vinculaba su propio WhatsApp en una línea de la empresa.
-  @Get(':id/qr')
-  @RequierePermiso('sistema.tecnico')
-  async qr(@Param('id') id: string) {
-    // Solo líneas que el monitor conoce: no se le pregunta a WAHA por
-    // cualquier nombre que llegue en la URL.
-    const [linea] = await this.db
-      .select({ id: wahaSessions.id })
-      .from(wahaSessions)
-      .where(eq(wahaSessions.id, id))
-      .limit(1);
-    if (!linea) throw new NotFoundException('Esa línea no existe');
-
-    const qr = await this.monitor.codigoQr(linea.id);
-    if (!qr.ok) throw new ServiceUnavailableException(qr.error);
-    return { image: qr.imagen };
   }
 
   /**

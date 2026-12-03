@@ -38,7 +38,7 @@ import { CENTRO_DEL_MAPA } from '../map/style';
 import { movilDe } from '../map/taxis';
 import { PastillaDePapeles, estadoDeFecha } from '../components/Papeles';
 
-type Filter = 'turno' | 'disponibles' | 'carrera' | 'pausa' | 'problema' | 'sin-entrar' | 'todos';
+type Filter = 'turno' | 'disponibles' | 'carrera' | 'pausa' | 'problema' | 'sin-entrar' | 'sin-cedula' | 'sin-codigo' | 'todos';
 
 /**
  * Lo que la oficina tiene que atender: suspendido, papeles vencidos, sin
@@ -63,6 +63,11 @@ const FILTERS: { value: Filter; label: string; match: (d: Driver) => boolean }[]
   { value: 'pausa', label: 'En pausa', match: (d) => d.status === 'PAUSED' },
   { value: 'problema', label: 'Con problema', match: (d) => d.active !== false && tieneProblema(d) },
   { value: 'sin-entrar', label: 'Sin entrar', match: (d) => d.active !== false && !d.deviceRegistered },
+  // El acceso es con cédula y código de seis caracteres (02/12/2026): a quién
+  // le falta la cédula (entra con su código de conductor mientras tanto) y a
+  // quién no se le ha generado el código nuevo (no puede entrar).
+  { value: 'sin-cedula', label: 'Sin cédula', match: (d) => d.active !== false && !d.tieneCedula },
+  { value: 'sin-codigo', label: 'Sin código nuevo', match: (d) => d.active !== false && !d.codigoDeAccesoEn },
   // Los desactivados no cuentan: se ven con su propio buscador.
   { value: 'todos', label: 'Todos', match: (d) => d.active !== false },
 ];
@@ -494,7 +499,10 @@ export function DriverDetail({
         <SectionLabel>Seguridad</SectionLabel>
         <div className="mt-2 space-y-1.5 rounded-md border border-line p-3 text-base">
           <Row label="Dispositivo registrado">{driver.deviceRegistered ? 'Sí' : 'No'}</Row>
-          <Row label="Acceso">Código + PIN personal · un celular a la vez</Row>
+          <Row label="Acceso">
+            {driver.tieneCedula ? 'Cédula' : 'Código de conductor (falta la cédula)'} + código de 6 caracteres · un celular a
+            la vez
+          </Row>
         </div>
       </div>
     </div>

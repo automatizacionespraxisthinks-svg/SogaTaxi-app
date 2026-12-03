@@ -7,6 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -29,6 +30,12 @@ data class OfertaDeCarrera(
     /** Para confirmarle a la API que la oferta llegó (30/11/2026); una API vieja no los manda. */
     val offerId: String? = null,
     val firma: String? = null,
+    /** Como en la PWA (03/12/2026): la carrera ya dio una vuelta sin taxi. */
+    val urgente: Boolean = false,
+    /** La ronda del despacho; la 4 es la final. */
+    val ronda: Int = 1,
+    /** Solo llegan al recuperar una oferta viva: el aviso de la oferta no las trae. */
+    val notas: String? = null,
 ) {
     companion object {
         fun deJson(json: JsonObject) = OfertaDeCarrera(
@@ -45,6 +52,8 @@ data class OfertaDeCarrera(
             venceEn = instanteMs(json.texto("expiresAt")) ?: (ahoraMs() + 45_000),
             offerId = json.texto("offerId"),
             firma = json.texto("firma"),
+            urgente = json.booleano("urgente"),
+            ronda = (json.entero("wave") ?: 1).coerceIn(1, 4),
         )
 
         /** Una oferta inventada para probar la alerta sin la oficina. */
@@ -79,6 +88,18 @@ object Ofertas {
 
     private var vencimiento: Job? = null
 
+    /**
+     * Cuántas veces se puso o se renovó una oferta en pantalla (03/12/2026).
+     * `Sesion.refrescar` lo anota antes del GET `/me`: si cambió al contestar,
+     * la oferta llegó durante la consulta y la respuesta vieja no la quita.
+     * Un contador y no la hora del reloj, que puede saltar.
+     */
+    var serie = 0L
+        private set
+
+    /** El mismo texto que la PWA cuando «Aceptar» se queda sin respuesta. */
+    const val ACEPTAR_SIN_SENAL = "Sin señal: no sabemos si quedó aceptada. Toca Aceptar otra vez antes de que venza."
+
     /** La carrera cuyo «aceptar» está en vuelo: los botones se apagan. */
     private val aceptandoFlujo = MutableStateFlow<String?>(null)
     val aceptando: StateFlow<String?> = aceptandoFlujo
@@ -90,11 +111,26 @@ object Ofertas {
      */
     private val contestadas = ArrayDeque<String>()
 
-    private fun marcarContestada(rideId: String) {
-        if (rideId in contestadas) return
-        contestadas.addLast(rideId)
+    private fun marcarContestada(clave: String) {
+        if (clave in contestadas) return
+        contestadas.addLast(clave)
         while (contestadas.size > 50) contestadas.removeFirst()
     }
+
+    /**
+     * La oferta en su ronda e intento de despacho (03/12/2026). La oferta no
+     * trae el número de intento, pero sí `urgente`, que se enciende desde el
+     * segundo. Un «Aceptar» que falló con un 4xx marca solo esta: si la
+     * carrera se vuelve a lanzar (otra ronda u otro intento), se le muestra.
+     */
+    // Con `offerId`, que cambia en cada intento: «urgente» sigue encendido del
+    // segundo intento en adelante, y sin el id un relanzamiento en el tercero
+    // se escondía como si ya la hubiera contestado (la PWA sí la mostraba).
+    private fun claveDeRonda(oferta: OfertaDeCarrera) =
+        "${oferta.rideId}#${oferta.offerId ?: ""}#${oferta.ronda}#${oferta.urgente}"
+
+    private fun contestada(oferta: OfertaDeCarrera) =
+        oferta.rideId in contestadas || claveDeRonda(oferta) in contestadas
 
     /**
      * Le dice a la API que la oferta llegó a este teléfono (30/11/2026), como
@@ -122,18 +158,50 @@ object Ofertas {
         }
     }
 
-    fun mostrar(oferta: OfertaDeCarrera) {
-        if (oferta.rideId in contestadas) return
-        actual.value = oferta
-        Diagnostico.evento("Oferta ${oferta.codigo}: ${oferta.recogida}")
-        plataforma.sonarAlarma()
-        plataforma.presentarOferta(oferta)
+    /**
+     * Pone la oferta en pantalla. Devuelve si quedó en pantalla (nueva, o la
+     * misma carrera en otra ronda): solo esa se le confirma a la API
+     * (03/12/2026). Antes se confirmaban también las que se descartaban, y el
+     * panel las daba por entregadas sin que el conductor las viera.
+     */
+    fun mostrar(oferta: OfertaDeCarrera): Boolean {
+        if (contestada(oferta)) return false
+        val antes = actual.value
+        // Otra carrera mientras hay una en pantalla: se queda la primera, como
+        // en la PWA. Antes la segunda la tapaba sin que el conductor la viera irse.
+        if (antes != null && antes.rideId != oferta.rideId) return false
+        serie++
+        if (antes != null) {
+            // La misma carrera en la ronda siguiente: se alarga el plazo sin
+            // volver a sonar ni a abrir la pantalla, y sin perder las notas,
+            // que el aviso de la ronda no trae.
+            actual.value = oferta.copy(notas = oferta.notas ?: antes.notas)
+            // La notificación se vuelve a presentar con el plazo nuevo
+            // (03/12/2026): su tiempo de vida era el de la primera ronda y
+            // desaparecía antes de que venciera la oferta. Sin sonar otra vez.
+            plataforma.actualizarOferta(oferta)
+        } else {
+            actual.value = oferta
+            Diagnostico.evento("Oferta ${oferta.codigo}: ${oferta.recogida}")
+            plataforma.sonarAlarma()
+            plataforma.presentarOferta(oferta)
+        }
 
         vencimiento?.cancel()
         vencimiento = escena.launch {
             delay(maxOf(1_000, oferta.venceEn - ahoraMs()))
+            // Con «aceptar» en vuelo no se quita (03/12/2026), como en la
+            // PWA: si la API lo aceptó, la respuesta la retira; si no, se
+            // retira en cuanto termine. Antes la pantalla se cerraba en medio
+            // y el conductor no sabía si la carrera era suya.
+            aceptandoFlujo.first { it != oferta.rideId }
+            if (actual.value?.rideId != oferta.rideId) return@launch
             retirar(oferta.rideId, "La oferta venció")
+            // Como la PWA al vencer (03/12/2026): puede haber otra oferta viva
+            // que llegó mientras esta estaba en pantalla y se descartó.
+            if (!oferta.prueba) Sesion.refrescarLuego()
         }
+        return true
     }
 
     /** Quita la oferta de la pantalla: la retiró la oficina, venció o ya se contestó. */
@@ -164,11 +232,45 @@ object Ofertas {
         escena.launch {
             try {
                 Api.post("/v1/driver/rides/$rideId/accept", idempotencia = Api.nuevaClave())
-                marcarContestada(rideId)
+                // La ronda de este intento, no la carrera entera (03/12/2026):
+                // si se la sueltan por un cambio y se vuelve a lanzar, se le
+                // puede ofrecer otra vez, como en la PWA.
+                marcarContestada(claveDeRonda(oferta))
                 retirar(rideId, "Aceptó la carrera ${oferta.codigo}")
-                Sesion.refrescar()
+                // La carrera ya es suya: si `/me` no contesta, se pasa a ella
+                // con los datos de la oferta y se sigue preguntando
+                // (03/12/2026). Antes se quedaba en «Esperando carrera».
+                val contesto = runCatching { Sesion.refrescar() }.getOrDefault(false)
+                if (!contesto) Sesion.carreraAceptada(oferta)
                 alTerminar(null)
             } catch (e: Exception) {
+                /*
+                 * Sin señal o el servidor sin contestar (02/12/2026): la
+                 * oferta se queda en pantalla y puede tocar «Aceptar» otra
+                 * vez mientras no venza, como en la PWA. Antes se quitaba y
+                 * la carrera se perdía por un túnel de diez segundos. Aparte
+                 * se pregunta a la API: si la petición sí llegó, la carrera
+                 * ya es suya y la oferta se retira sola.
+                 */
+                if ((e as? ApiError)?.pasajero == true && actual.value?.rideId == rideId) {
+                    Diagnostico.evento("Aceptar sin respuesta: ${e.message}")
+                    aceptandoFlujo.value = null
+                    alTerminar(if (e.porElReloj) e.message else ACEPTAR_SIN_SENAL)
+                    escena.launch {
+                        runCatching { Sesion.refrescar() }
+                        if (Sesion.flujo.value.carrera?.rideId == rideId) {
+                            marcarContestada(claveDeRonda(oferta))
+                            retirar(rideId, "Aceptó la carrera ${oferta.codigo} (la respuesta se había perdido)")
+                        }
+                    }
+                    return@launch
+                }
+                // Un 4xx (03/12/2026): la oferta ya no existe o la tomó otro.
+                // Queda contestada esta ronda de este intento: si no, el
+                // siguiente `refrescar` podía leerla todavía en `pendingOffer`
+                // y volvía con la alarma. Si la carrera se relanza con otra
+                // ronda u otro intento, sí se muestra.
+                if (e is ApiError && e.status in 400..499) marcarContestada(claveDeRonda(oferta))
                 retirar(rideId, "No se pudo aceptar: ${e.message}")
                 // Si se agotó el tiempo pero llegó al servidor, el conductor
                 // puede estar asignado: se pregunta a la API en vez de dejar
@@ -188,7 +290,12 @@ object Ofertas {
         marcarContestada(rideId)
         retirar(rideId, "Rechazó la oferta ${oferta.codigo}")
         if (oferta.prueba) return
-        escena.launch { runCatching { Api.post("/v1/driver/rides/$rideId/reject") } }
+        escena.launch {
+            runCatching { Api.post("/v1/driver/rides/$rideId/reject") }
+            // Como la PWA (03/12/2026): otra oferta viva que llegó mientras
+            // esta estaba en pantalla se descartó; se trae ahora.
+            Sesion.refrescarLuego()
+        }
     }
 
     /** Para el piloto: una oferta de mentira dentro de un rato, a tiempo de bloquear el teléfono. */

@@ -31,7 +31,7 @@ import { CENTRO } from './coordenadas';
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const API_KEY = process.argv[2] ?? process.env.TAX_API_KEY;
 const ADMIN = { email: 'prueba-pago@sogataxi.local', pass: 'clave-de-prueba-suficientemente-larga' };
-const PIN = '4821';
+const PIN = 'SG4821';
 
 /** Solo efectivo. */
 const EFECTIVO = { code: '101', plate: 'UBP472' };
@@ -296,6 +296,9 @@ async function main(): Promise<void> {
     assert(fuera.status === 401, 'su sesión deja de valer de inmediato', fuera.status);
     const [estado101] = await db.select({ status: schema.drivers.status }).from(schema.drivers).where(eq(schema.drivers.id, idDe(EFECTIVO)));
     assert(estado101?.status === 'OFF_SHIFT', 'y su turno quedó cerrado', estado101);
+    const porSuspension = (await pool.query<{ cierre: string | null }>(
+      'select cierre from driver_shifts where driver_id = $1 and ended_at is not null order by ended_at desc limit 1', [idDe(EFECTIVO)])).rows[0];
+    assert(porSuspension?.cierre === 'suspension', 'y el cierre dice que fue por la suspensión', porSuspension);
 
     const reingreso = await entrar(EFECTIVO);
     assert(reingreso.status === 403 && codigo(reingreso.body) === 'DRIVER_SUSPENDED', 'al entrar le dicen que está suspendido', reingreso.body);
@@ -324,6 +327,9 @@ async function main(): Promise<void> {
     assert(relevo.status < 400, '103 abre turno con la placa de 101, que lo dejó abierto', relevo.body);
     const de101 = await call('/v1/driver/rides/me', { token: tokens.get(EFECTIVO.code) });
     assert((de101.body as { shift: unknown }).shift === null, 'a 101 se le cerró el turno', de101.body);
+    const porRelevo = (await pool.query<{ cierre: string | null }>(
+      'select cierre from driver_shifts where driver_id = $1 and ended_at is not null order by ended_at desc limit 1', [idDe(EFECTIVO)])).rows[0];
+    assert(porRelevo?.cierre === 'relevo', 'y el cierre dice que otro conductor tomó el carro', porRelevo);
 
     // 103 toma una carrera con el carro: ahí ya no se le puede quitar.
     await call('/v1/driver/position', {

@@ -126,6 +126,8 @@ async function main(): Promise<void> {
         select count(*)::int as total,
                count(*) filter (where status = 'CANCELLED')::int as canceladas
           from rides where created_at >= now() - interval '30 days'
+           -- Una reserva que no se ha lanzado no cuenta como carrera pedida (02/12/2026).
+           and not (scheduled_for is not null and reservada_en is null)
       `)
     ).rows as [{ total: number; canceladas: number }];
     console.log(`(en la base: ${total} carreras de los últimos 30 días, ${canceladas} canceladas)\n`);

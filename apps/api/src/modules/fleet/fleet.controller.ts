@@ -11,7 +11,11 @@ import { FleetService } from './fleet.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 
 const positionSchema = z.object({
-  point: pointSchema,
+  // 0,0 no es una posición: es lo que entrega un GPS que todavía no tiene
+  // señal (02/12/2026). Antes se aceptaba, mandaba el taxi al golfo de Guinea
+  // y renovaba su «última ubicación», así que ni el panel lo marcaba sin
+  // señal ni se le cerraba el turno por inactividad. Se rechaza sin tocar nada.
+  point: pointSchema.refine((p) => !(p.lat === 0 && p.lng === 0), { message: 'Posición 0,0 no válida' }),
   accuracyMeters: z.number().int().min(0).max(5000).optional(),
   rideId: z.string().uuid().optional(),
 });
@@ -139,7 +143,10 @@ export class FleetController {
       throw new AppError('DRIVER_BUSY', 'Termina la carrera antes de cerrar el turno.');
     }
     const placa = await this.fleet.placaDelTurno(driver.id);
-    await this.fleet.closeShift(driver.id);
+    // Tomó una carrera entre la comprobación de arriba y el cierre.
+    if (!(await this.fleet.closeShift(driver.id, undefined, 'conductor'))) {
+      throw new AppError('DRIVER_BUSY', 'Termina la carrera antes de cerrar el turno.');
+    }
     // Cerrar sin turno abierto (un reintento de la cola) no se anota dos veces.
     if (placa) await this.anotar(request, `Cerró turno en el móvil ${placa}`, { movil: placa });
     return { ok: true };

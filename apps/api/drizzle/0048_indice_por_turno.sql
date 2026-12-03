@@ -1,0 +1,1 @@
+CREATE INDEX "driver_positions_shift_idx" ON "driver_positions" USING btree ("shift_id","recorded_at");

@@ -31,7 +31,7 @@ import * as schema from '../db/schema';
 
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const API_KEY = process.argv[2] ?? process.env.TAX_API_KEY;
-const PIN = '4821';
+const PIN = 'SG4821';
 const CONDUCTORES = [
   { code: '101', plate: 'UBP472' },
   { code: '102', plate: 'TQR118' },

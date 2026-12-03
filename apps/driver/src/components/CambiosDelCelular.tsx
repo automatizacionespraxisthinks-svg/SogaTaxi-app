@@ -14,7 +14,7 @@ import { PlacasPermitidas } from './PlacasPermitidas';
  *   móvil. Solo con el turno abierto (sin turno, la placa se escribe al
  *   iniciarlo).
  * - **Cambiar de conductor**: quien tiene el celular sale de él —se cierra su
- *   turno y su sesión— y el compañero entra con su código y su PIN.
+ *   turno y su sesión— y el compañero entra con su cédula y su código.
  *
  * Los dos piden confirmar en una hoja, como «Cancelar carrera»: un toque
  * accidental no le cierra el turno a nadie.
@@ -130,7 +130,7 @@ export function CambiosDelCelular({
               ) : (
                 'Se cierra tu turno y tu sesión en este celular.'
               )}{' '}
-              El otro conductor entra con su propio código y su PIN.
+              El otro conductor entra con su propia cédula y su código.
             </p>
           </>
         )}

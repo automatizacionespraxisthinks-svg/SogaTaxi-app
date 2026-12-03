@@ -202,8 +202,8 @@ export function SelectorDePunto({
       <p className="flex items-center gap-1.5 text-micro text-ink-muted">
         <Crosshair className="size-3.5 shrink-0" />
         {valor
-          ? `Punto: ${valor.lat.toFixed(5)}, ${valor.lng.toFixed(5)} · toca el mapa para moverlo`
-          : 'Toca el mapa para poner el punto'}
+          ? `Punto: ${valor.lat.toFixed(5)}, ${valor.lng.toFixed(5)} · toque el mapa para moverlo`
+          : 'Toque el mapa para poner el punto'}
       </p>
       <div className="flex gap-2">
         <Input

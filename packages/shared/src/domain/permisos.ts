@@ -4,9 +4,10 @@ import { z } from 'zod';
  * Roles y permisos de la oficina (RBAC, §8.1).
  *
  * Un rol es un nombre con una lista de permisos, y cada usuario del panel
- * tiene uno. Ver la operación —tablero, carreras, flota, mapa, zonas— es la
- * base de cualquier cuenta; los permisos son lo que se puede **cambiar** o
- * lo que se ve aparte (reportes, bitácora).
+ * tiene uno. Ver la operación —tablero, carreras y mapa— es la base de
+ * cualquier cuenta; los permisos son lo que se puede **cambiar** o lo que se
+ * ve aparte. Desde el 03/12/2026 cada quien ve solo las secciones que su rol
+ * tiene: Flota, Despacho y zonas, y Documentos piden su permiso de «ver».
  *
  * Hay dos roles de base que no se pueden borrar:
  *
@@ -42,7 +43,7 @@ export const PERMISOS = [
     clave: 'carreras.corregir',
     area: 'Operación',
     nombre: 'Corregir carreras',
-    descripcion: 'Cambiar la dirección de recogida y el medio de pago.',
+    descripcion: 'Cambiar el medio de pago.',
   },
   {
     clave: 'carreras.cancelar',
@@ -51,23 +52,37 @@ export const PERMISOS = [
     descripcion: 'Cancelar una carrera en nombre de la oficina.',
   },
   {
+    clave: 'mensajes.conductores',
+    area: 'Operación',
+    nombre: 'Mensajes con conductores',
+    descripcion: 'Leer y enviar mensajes a los conductores, uno a uno o a todos los que están en turno.',
+  },
+  {
     clave: 'clientes.marcar',
     area: 'Operación',
     nombre: 'Marcar clientes de prueba',
     descripcion: 'Para que Reportes deje fuera sus carreras.',
   },
   {
+    clave: 'flota.ver',
+    area: 'Flota',
+    nombre: 'Ver Flota',
+    descripcion: 'La sección Flota: conductores, vehículos y la ficha de cada uno.',
+  },
+  {
     clave: 'conductores.gestionar',
     area: 'Flota',
     nombre: 'Gestionar conductores',
     descripcion:
-      'Dar de alta, activar o desactivar, pago electrónico, cuentas de prueba, PIN nuevo, teléfonos registrados, vehículos y los vehículos que cada conductor puede manejar.',
+      'Dar de alta, activar o desactivar, pago electrónico, cuentas de prueba, código de acceso nuevo, teléfonos registrados, vehículos y los vehículos que cada conductor puede manejar.',
+    requiere: 'flota.ver',
   },
   {
     clave: 'conductores.suspender',
     area: 'Flota',
     nombre: 'Suspender conductores',
     descripcion: 'Suspender por días con un motivo, y levantar la suspensión antes de tiempo.',
+    requiere: 'flota.ver',
   },
   {
     clave: 'conductores.eliminar',
@@ -75,6 +90,27 @@ export const PERMISOS = [
     nombre: 'Eliminar conductores',
     descripcion:
       'Dar de baja definitiva a un conductor y borrar sus datos personales. No se puede deshacer; queda en la auditoría.',
+    requiere: 'flota.ver',
+  },
+  {
+    clave: 'recorridos.ver',
+    area: 'Flota',
+    nombre: 'Ver recorridos',
+    descripcion:
+      'Ver por dónde pasó un servicio y el recorrido de un conductor en su turno: mapa, kilómetros, paradas y ratos sin señal. Cada consulta queda en la auditoría.',
+  },
+  {
+    clave: 'moviles.ubicar',
+    area: 'Flota',
+    nombre: 'Ubicar móviles',
+    descripcion:
+      'Buscar por número, placa o código dónde está un móvil, en turno o fuera de él. Cada consulta queda en la auditoría.',
+  },
+  {
+    clave: 'documentos.ver',
+    area: 'Flota',
+    nombre: 'Ver Documentos',
+    descripcion: 'La sección Documentos: qué vence, las fechas de cada uno, las excepciones y qué se exige.',
   },
   {
     clave: 'documentos.excepcion',
@@ -89,12 +125,20 @@ export const PERMISOS = [
     nombre: 'Configurar documentos',
     descripcion:
       'Decidir qué documentos se exigen, cuáles avisan y cuáles bloquean, con cuántos días se recuerda, y activar el bloqueo.',
+    requiere: 'documentos.ver',
+  },
+  {
+    clave: 'zonas.ver',
+    area: 'Zonas',
+    nombre: 'Ver Despacho y zonas',
+    descripcion: 'La sección Despacho y zonas: las rondas del despacho, las zonas y el catálogo de lugares.',
   },
   {
     clave: 'zonas.gestionar',
     area: 'Zonas',
-    nombre: 'Gestionar zonas y oleadas',
-    descripcion: 'Crear zonas y cambiar sus oleadas: cambia a quién se le ofrece cada carrera.',
+    nombre: 'Gestionar zonas y rondas',
+    descripcion: 'Crear zonas y cambiar las rondas del despacho: cambia a quién se le ofrece cada carrera.',
+    requiere: 'zonas.ver',
   },
   {
     clave: 'lugares.gestionar',
@@ -152,8 +196,9 @@ export const PERMISOS = [
     clave: 'sistema.tecnico',
     area: 'Sistema',
     nombre: 'Tareas técnicas',
+    // Antes decía «Hoy solo desde la API»; el panel ya tiene Conexiones (03/12/2026).
     descripcion:
-      'Reintentar avisos a n8n, quitar líneas de WhatsApp y purgar el histórico de GPS. Hoy solo desde la API.',
+      'Ver Sistema › Conexiones (WhatsApp, Google, n8n), revisar las líneas y reintentar avisos a n8n. Quitar líneas y purgar el histórico de GPS siguen solo por la API.',
   },
 ] as const satisfies readonly {
   clave: string;
@@ -177,10 +222,15 @@ export function esPermiso(valor: string): valor is Permiso {
  * eso, así que nadie pierde nada) más `carreras.crear`, que le da la 0028.
  */
 export const PERMISOS_DEL_OPERADOR: Permiso[] = [
+  // Lo que veía antes de que cada sección pidiera su permiso (0052).
+  'flota.ver',
+  'zonas.ver',
+  'documentos.ver',
   'carreras.crear',
   'carreras.despachar',
   'carreras.corregir',
   'carreras.cancelar',
+  'mensajes.conductores',
   'clientes.marcar',
   'lugares.gestionar',
   'reportes.ver',
@@ -215,7 +265,7 @@ export function cabeEn(a: readonly string[], b: readonly string[]): boolean {
 }
 
 export const rolSchema = z.object({
-  name: z.string().trim().min(3, 'Ponle un nombre de al menos 3 letras').max(40),
+  name: z.string().trim().min(3, 'Póngale un nombre de al menos 3 letras').max(40),
   description: z.string().trim().max(200).optional(),
   permissions: z.array(z.string()).max(CLAVES_DE_PERMISO.length * 2),
 });

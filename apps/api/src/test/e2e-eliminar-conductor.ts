@@ -188,6 +188,7 @@ async function main(): Promise<void> {
 
     const turnos = await db.select().from(schema.driverShifts).where(eq(schema.driverShifts.driverId, idConHistorial));
     assert(turnos.length === 1 && turnos[0]!.endedAt !== null, 'su turno se conserva, ya cerrado');
+    assert(turnos[0]!.cierre === 'oficina', 'y dice que lo cerró la oficina', turnos[0]);
 
     const vivos = await db
       .select({ id: schema.driverDevices.id, revokedAt: schema.driverDevices.revokedAt })

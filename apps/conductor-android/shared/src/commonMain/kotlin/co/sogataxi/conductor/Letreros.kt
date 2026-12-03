@@ -127,7 +127,7 @@ fun Letrero(
 
 /**
  * Los documentos (29/11/2026):
- *  - lo que lo bloquea, en una franja roja «No puede iniciar turno», sin X;
+ *  - lo que lo bloquea, en una franja roja «No puedes iniciar turno», sin X;
  *  - la excepción de la oficina, en negro: «Habilitado hasta…»;
  *  - cada recordatorio en dorado, más fuerte a una semana o menos, con una X
  *    para cerrarlo cuando lo lea: la oficina ve que se enteró.
@@ -147,12 +147,12 @@ fun LetreroDeDocumentos(
         ) {
             Text(
                 // Si solo son papeles de un carro, con otro carro sí puede trabajar.
-                if (bloqueos.any { it.placa == null }) "No puede iniciar turno" else "Con este vehículo no puede iniciar turno",
+                if (bloqueos.any { it.placa == null }) "No puedes iniciar turno" else "Con este vehículo no puedes iniciar turno",
                 color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold,
             )
             bloqueos.forEach { Text(it.texto, color = Color.White, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold) }
             Text(
-                "Lleve el documento renovado a la oficina para que actualicen la fecha.",
+                "Lleva el documento renovado a la oficina para que actualicen la fecha.",
                 color = Color.White.copy(alpha = 0.9f), fontSize = 15.sp, lineHeight = 20.sp,
             )
         }
@@ -161,7 +161,7 @@ fun LetreroDeDocumentos(
         Text(
             "Habilitado por la oficina hasta el ${fechaCorta(e.hasta)}" +
                 (if (e.deVehiculo && e.placa != null) " (vehículo ${e.placa})" else "") +
-                ". Ponga al día el documento antes.",
+                ". Pon al día el documento antes.",
             color = Marca.sobreTinta, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.fillMaxWidth().background(Marca.tinta, RoundedCornerShape(14.dp)).padding(14.dp),
         )

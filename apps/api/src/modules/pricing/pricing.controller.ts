@@ -16,7 +16,6 @@ import {
 import { DB, type Database } from '../../db/db.module';
 import { places } from '../../db/schema';
 import { zodBody } from '../../common/zod.pipe';
-import { ApiKeyGuard, Scopes } from '../identity/api-key.guard';
 import { RequierePermiso, SessionGuard } from '../identity/guards';
 import { ZonesService } from './zones.service';
 import { CatalogoService, type ActorDelPanel } from './catalogo.service';
@@ -24,32 +23,6 @@ import { CatalogoService, type ActorDelPanel } from './catalogo.service';
 function actorDe(request: FastifyRequest): ActorDelPanel {
   const user = request.user!;
   return { id: user.id, name: user.name, role: user.role, ip: request.ip };
-}
-
-/**
- * Zonas para las integraciones.
- *
- * Aquí estaba `POST /v1/quotes`, con el que el agente de n8n cotizaba la
- * tarifa. Se quitó con las tarifas: la empresa no maneja precios desde el
- * sistema y el agente no debe prometer ninguno.
- */
-@Controller('v1')
-@UseGuards(ApiKeyGuard)
-export class PricingController {
-  constructor(private readonly zonesService: ZonesService) {}
-
-  /** Las zonas con su configuración de oleadas, para el panel. */
-  @Get('zones')
-  @Scopes('rides:read')
-  listZones() {
-    return this.zonesService.all().map((zone) => ({
-      id: zone.id,
-      name: zone.name,
-      kind: zone.kind,
-      tortuosity: zone.tortuosity,
-      waves: zone.waves,
-    }));
-  }
 }
 
 /**
@@ -123,6 +96,7 @@ export class AdminPricingController {
 
   /** Los ajustes del despacho de toda la ciudad, para la tarjeta del panel. */
   @Get('dispatch')
+  @RequierePermiso('zonas.ver')
   dispatchSettings() {
     return this.zonesService.ajustesDespacho();
   }

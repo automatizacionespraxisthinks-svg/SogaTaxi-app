@@ -2,6 +2,7 @@ package co.sogataxi.conductor
 
 import android.annotation.SuppressLint
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -23,6 +24,14 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import io.socket.client.IO
 import io.socket.client.Socket
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * El turno abierto, como servicio en primer plano de tipo `location`.
@@ -48,6 +57,8 @@ class TurnoService : Service(), AnfitrionDeTurno {
     private val motor = MotorDeTurno(this)
     private var candado: PowerManager.WakeLock? = null
     private var redRegistrada = false
+    private val escena = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var vigiaDePlaca: Job? = null
 
     /** Al volver la red (wifi o datos), se reenvía la cola sin esperar al socket. */
     private val alVolverLaRed = object : ConnectivityManager.NetworkCallback() {
@@ -149,6 +160,7 @@ class TurnoService : Service(), AnfitrionDeTurno {
         }
         if (!motor.activo && !entrarEnPrimerPlano()) return START_NOT_STICKY
         if (!motor.activo) {
+            vigilarPlaca()
             tomarCandado()
             motor.iniciar(revivido = intent == null)
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(alVolverLaRed)
@@ -176,14 +188,30 @@ class TurnoService : Service(), AnfitrionDeTurno {
         false
     }
 
-    private fun notificacionDeTurno(): Notification {
+    /**
+     * Tras «Cambiar de carro» la notificación fija seguía con la placa del
+     * carro anterior (03/12/2026): se armaba una sola vez, al entrar en primer
+     * plano. Ahora se rehace cada vez que cambia la placa del turno.
+     */
+    private fun vigilarPlaca() {
+        vigiaDePlaca?.cancel()
+        vigiaDePlaca = escena.launch {
+            Sesion.flujo.map { it.placa ?: Prefs.placa }.distinctUntilChanged().drop(1).collect { placa ->
+                runCatching {
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICACION, notificacionDeTurno(placa))
+                }
+            }
+        }
+    }
+
+    private fun notificacionDeTurno(placa: String? = Sesion.flujo.value.placa ?: Prefs.placa): Notification {
         val abrir = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Builder(this, App.CANAL_TURNO)
             .setSmallIcon(R.drawable.ic_notificacion)
-            .setContentTitle("En turno · ${Prefs.placa ?: ""}")
+            .setContentTitle("En turno · ${placa.orEmpty()}")
             .setContentText("Enviando tu ubicación a la oficina")
             .setOngoing(true)
             .setContentIntent(abrir)
@@ -210,6 +238,8 @@ class TurnoService : Service(), AnfitrionDeTurno {
     }
 
     private fun soltar() {
+        vigiaDePlaca?.cancel()
+        vigiaDePlaca = null
         if (redRegistrada) {
             runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(alVolverLaRed) }
             redRegistrada = false

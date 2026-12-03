@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { zodBody } from '../../common/zod.pipe';
 import { RequierePermiso, SessionGuard } from '../identity/guards';
@@ -29,10 +29,18 @@ export class OutboxController {
     return this.outbox.list(query.status, query.limit);
   }
 
+  /** Avisos al cliente que no salieron en las últimas 24 h (03/12/2026). */
+  @Get('fallidos')
+  @RequierePermiso('sistema.tecnico')
+  fallidos() {
+    return this.outbox.fallidos();
+  }
+
+  /** Solo si todavía le sirve al cliente (03/12/2026): ver `avisoReenviable`. */
   @Post(':eventId/retry')
   @RequierePermiso('sistema.tecnico')
-  async retry(@Param('eventId') eventId: string) {
-    await this.outbox.revive(eventId);
+  async retry(@Param('eventId', ParseUUIDPipe) eventId: string) {
+    await this.outbox.reenviar(eventId);
     return { ok: true };
   }
 }

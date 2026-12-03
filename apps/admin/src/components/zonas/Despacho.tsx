@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, Minus, Plus } from 'lucide-react';
-import type { AjustesDespacho, Zone } from '@tax/shared';
+import type { AjustesDespacho, Ambito, Zone } from '@tax/shared';
 import { AJUSTES_DESPACHO_DE_FABRICA, ajustesDespachoSchema, centroYRadioDe, haversineKm, poligonoCircular } from '@tax/shared';
-import { Input, cn, useToast } from '@tax/ui';
+import { Button, Input, Skeleton, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../../api/client';
 import { useLive } from '../../live/store';
 import { CENTRO_DEL_MAPA } from '../../map/style';
@@ -90,10 +90,26 @@ export function Despacho({ editable }: { editable: boolean }) {
   const [ajustes, setAjustes] = useState<AjustesDespacho>(AJUSTES_DESPACHO_DE_FABRICA);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /*
+   * Si no se pudieron leer los ajustes (03/12/2026): antes se quedaban a la
+   * vista los de fábrica como si fueran los reales. Ahora no se muestra nada
+   * hasta que lleguen, y si fallan, se dice y se deja reintentar.
+   */
+  const [cargaFallida, setCargaFallida] = useState<string | null>(null);
+  const [intento, setIntento] = useState(0);
   const [especiales, setEspeciales] = useState(false);
+  /*
+   * Casco urbano o veredas (03/12/2026): dos juegos de rondas, y esta
+   * pantalla muestra uno a la vez. Toda carrera es de uno de los dos
+   * (`ambitoDelPunto` en @tax/shared): lo que no es casco es vereda.
+   */
+  const [ambito, setAmbito] = useState<Ambito>('urbano');
+  const clave = ambito === 'rural' ? 'rondasRurales' : 'rondas';
+  const rural = ambito === 'rural';
 
   useEffect(() => {
     let vivo = true;
+    setCargaFallida(null);
     api
       .get<AjustesDespacho>('/v1/admin/dispatch')
       .then((datos) => {
@@ -102,15 +118,15 @@ export function Despacho({ editable }: { editable: boolean }) {
         setAjustes(datos);
       })
       .catch((causa: unknown) => {
-        if (vivo) setError(causa instanceof ApiError ? causa.message : 'No se pudieron leer los ajustes.');
+        if (vivo) setCargaFallida(causa instanceof ApiError ? causa.message : 'Revise la conexión.');
       });
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [intento]);
 
   const ronda = (wave: 1 | 2 | 3, cambio: { radiusKm?: number; timeoutSeconds?: number }) =>
-    setAjustes((a) => ({ ...a, rondas: a.rondas.map((r) => (r.wave === wave ? { ...r, ...cambio } : r)) }));
+    setAjustes((a) => ({ ...a, [clave]: a[clave].map((r) => (r.wave === wave ? { ...r, ...cambio } : r)) }));
   const lejanos = (cambio: Partial<AjustesDespacho['lejanos']>) => setAjustes((a) => ({ ...a, lejanos: { ...a.lejanos, ...cambio } }));
 
   // El cliente de ejemplo: el punto de partida de la ciudad, o el centro del mapa.
@@ -122,7 +138,7 @@ export function Despacho({ editable }: { editable: boolean }) {
   // Las rondas, como anillos en el mapa.
   const anillos = useMemo<Zone[]>(
     () =>
-      ajustes.rondas.map((r) => ({
+      ajustes[clave].map((r) => ({
         id: `ronda-${r.wave}`,
         name: `Ronda ${r.wave}`,
         kind: 'urbano',
@@ -130,7 +146,7 @@ export function Despacho({ editable }: { editable: boolean }) {
         tortuosity: 1,
         waves: [],
       })),
-    [ajustes.rondas, centro],
+    [ajustes, clave, centro],
   );
 
   /** A cuántos taxis libres les llegaría el aviso en cada ronda, con la flota de este momento. */
@@ -143,11 +159,13 @@ export function Despacho({ editable }: { editable: boolean }) {
   const cambios = useMemo(() => {
     if (!guardados) return [] as string[];
     const lista: string[] = [];
-    for (const r of ajustes.rondas) {
-      const antes = guardados.rondas.find((g) => g.wave === r.wave);
-      if (!antes) continue;
-      if (antes.radiusKm !== r.radiusKm) lista.push(`Rango de la ronda ${r.wave}`);
-      if (antes.timeoutSeconds !== r.timeoutSeconds) lista.push(`Espera de la ronda ${r.wave}`);
+    for (const [donde, juego] of [['casco urbano', 'rondas'], ['veredas', 'rondasRurales']] as const) {
+      for (const r of ajustes[juego]) {
+        const antes = guardados[juego].find((g) => g.wave === r.wave);
+        if (!antes) continue;
+        if (antes.radiusKm !== r.radiusKm) lista.push(`Rango de la ronda ${r.wave} (${donde})`);
+        if (antes.timeoutSeconds !== r.timeoutSeconds) lista.push(`Espera de la ronda ${r.wave} (${donde})`);
+      }
     }
     if (JSON.stringify(guardados.lejanos) !== JSON.stringify(ajustes.lejanos)) lista.push('Sin taxis en el rango');
     if (guardados.posicionMaximaMin !== ajustes.posicionMaximaMin) lista.push('Sin ubicación');
@@ -166,7 +184,7 @@ export function Despacho({ editable }: { editable: boolean }) {
       const datos = await api.patch<AjustesDespacho>('/v1/admin/dispatch', validacion.data);
       setGuardados(datos);
       setAjustes(datos);
-      push({ tone: 'positive', title: 'Despacho actualizado', description: 'Las próximas carreras se despachan con los valores nuevos, en toda la ciudad.' });
+      push({ tone: 'positive', title: 'Despacho actualizado', description: 'Las próximas carreras se despachan con los valores nuevos, en el casco urbano y en las veredas.' });
     } catch (causa) {
       setError(causa instanceof ApiError ? causa.message : 'No se pudo guardar.');
     } finally {
@@ -174,9 +192,39 @@ export function Despacho({ editable }: { editable: boolean }) {
     }
   };
 
-  const mayor = Math.max(...ajustes.rondas.map((r) => r.radiusKm));
-  const esperaTotal = ajustes.rondas.reduce((s, r) => s + r.timeoutSeconds, 0);
-  const sinNadieEnLaPrimera = cuantos(ajustes.rondas[0]?.radiusKm ?? 0) === 0 && libres.length > 0;
+  if (cargaFallida) {
+    return (
+      <div className="tone-critical rounded-lg border-2 border-[var(--danger-fill)] bg-surface p-5 shadow-sm">
+        <p className="flex items-center gap-2 text-lg font-semibold text-danger">
+          <AlertTriangle className="size-5 shrink-0" />
+          No se pudieron leer los ajustes de despacho
+        </p>
+        <p className="mt-1 text-base text-ink-secondary">
+          El despacho sigue funcionando con lo que estaba guardado. Aquí no se muestra nada para no confundir. {cargaFallida}
+        </p>
+        <Button className="mt-3" onClick={() => setIntento((n) => n + 1)}>
+          Intentar de nuevo
+        </Button>
+      </div>
+    );
+  }
+
+  if (!guardados) {
+    return (
+      <div className="space-y-3 rounded-lg border border-line bg-surface p-5 shadow-sm" aria-busy="true">
+        <p className="text-base text-ink-secondary">Cargando los ajustes…</p>
+        <Skeleton className="h-5 w-4/5" />
+        <Skeleton className="h-5 w-2/3" />
+        <Skeleton className="h-5 w-3/4" />
+        <Skeleton className="h-64" />
+      </div>
+    );
+  }
+
+  const rondas = ajustes[clave];
+  const mayor = Math.max(...rondas.map((r) => r.radiusKm));
+  const esperaTotal = rondas.reduce((s, r) => s + r.timeoutSeconds, 0);
+  const sinNadieEnLaPrimera = !rural && cuantos(rondas[0]?.radiusKm ?? 0) === 0 && libres.length > 0;
 
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
@@ -186,11 +234,11 @@ export function Despacho({ editable }: { editable: boolean }) {
             <MapaDeCarrera punto={centro} zonas={anillos} drivers={drivers} abarcarKm={mayor} className="size-full rounded-none border-0" />
           </div>
           <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg bg-ink px-4 py-3 text-on-ink shadow-lg">
-            <p className="text-caption text-on-ink-muted">Taxis libres que recibirían el aviso ahora, para un cliente en el centro</p>
+            <p className="text-caption text-on-ink-muted">{rural ? 'Taxis libres que recibirían el aviso ahora, con estos rangos medidos desde el centro' : 'Taxis libres que recibirían el aviso ahora, para un cliente en el centro'}</p>
             <p className="mt-0.5 flex flex-wrap gap-x-4 text-lg font-semibold">
-              {ajustes.rondas.map((r) => {
+              {rondas.map((r) => {
                 const ahora = cuantos(r.radiusKm);
-                const antes = guardados ? cuantos(guardados.rondas.find((g) => g.wave === r.wave)?.radiusKm ?? r.radiusKm) : ahora;
+                const antes = guardados ? cuantos(guardados[clave].find((g) => g.wave === r.wave)?.radiusKm ?? r.radiusKm) : ahora;
                 return (
                   <span key={r.wave} className="tnum">
                     Ronda {r.wave}:{' '}
@@ -205,14 +253,40 @@ export function Despacho({ editable }: { editable: boolean }) {
 
         <div>
           <div className="border-b border-line px-4 py-3">
-            <h2 className="text-lg font-semibold text-ink">Así se le busca taxi a cada carrera</h2>
-            <p className="text-base text-ink-muted">
-              Una sola regla para toda la ciudad. Cada ronda avisa a todos los taxis libres dentro de su rango, y se la lleva el primero que acepta.
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold text-ink">Así se le busca taxi a cada carrera</h2>
+              <div role="tablist" aria-label="Casco urbano o veredas" className="inline-flex rounded-md border border-line-strong bg-surface-sunk p-0.5">
+                {(
+                  [
+                    ['urbano', 'Casco urbano'],
+                    ['rural', 'Veredas'],
+                  ] as const
+                ).map(([valor, texto]) => (
+                  <button
+                    key={valor}
+                    type="button"
+                    role="tab"
+                    aria-selected={ambito === valor}
+                    onClick={() => setAmbito(valor)}
+                    className={cn(
+                      'rounded px-3 py-1.5 text-base',
+                      ambito === valor ? 'bg-surface font-semibold text-ink shadow-sm' : 'text-ink-secondary hover:text-ink',
+                    )}
+                  >
+                    {texto}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="mt-1 text-base text-ink-muted">
+              {rural
+                ? 'Para las carreras de las veredas: todo lo que queda fuera del casco urbano y dentro de Sogamoso. Cada ronda avisa a todos los taxis libres dentro de su rango, y se la lleva el primero que acepta.'
+                : 'Para las carreras del casco urbano. Cada ronda avisa a todos los taxis libres dentro de su rango, y se la lleva el primero que acepta.'}
             </p>
           </div>
 
-          {ajustes.rondas.map((r) => {
-            const antes = guardados?.rondas.find((g) => g.wave === r.wave);
+          {rondas.map((r) => {
+            const antes = guardados?.[clave].find((g) => g.wave === r.wave);
             const cambioRango = Boolean(antes && antes.radiusKm !== r.radiusKm);
             const cambioEspera = Boolean(antes && antes.timeoutSeconds !== r.timeoutSeconds);
             return (
@@ -228,9 +302,9 @@ export function Despacho({ editable }: { editable: boolean }) {
                     ) : null}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <Paso valor={r.radiusKm} unidad="km" paso={pasoDeKm} minimo={0.1} maximo={15} cambiado={cambioRango} deshabilitado={!editable} onCambiar={(v) => ronda(r.wave, { radiusKm: v })} etiqueta={`rango de la ronda ${r.wave}`} />
+                    <Paso valor={r.radiusKm} unidad="km" paso={pasoDeKm} minimo={0.1} maximo={rural ? 40 : 15} cambiado={cambioRango} deshabilitado={!editable} onCambiar={(v) => ronda(r.wave, { radiusKm: v })} etiqueta={`rango de la ronda ${r.wave}`} />
                     <span className="text-base text-ink-muted">y esperar</span>
-                    <Paso valor={r.timeoutSeconds} unidad="s" paso={5} minimo={5} maximo={120} cambiado={cambioEspera} deshabilitado={!editable} onCambiar={(v) => ronda(r.wave, { timeoutSeconds: v })} etiqueta={`espera de la ronda ${r.wave}`} />
+                    <Paso valor={r.timeoutSeconds} unidad="s" paso={5} minimo={5} maximo={rural ? 300 : 120} cambiado={cambioEspera} deshabilitado={!editable} onCambiar={(v) => ronda(r.wave, { timeoutSeconds: v })} etiqueta={`espera de la ronda ${r.wave}`} />
                   </div>
                 </div>
               </div>
@@ -311,7 +385,7 @@ export function Despacho({ editable }: { editable: boolean }) {
           </p>
         )
       ) : (
-        <p className="border-t border-line px-4 py-2.5 text-caption text-ink-muted">Para cambiar el despacho hace falta el permiso «Gestionar zonas y oleadas».</p>
+        <p className="border-t border-line px-4 py-2.5 text-caption text-ink-muted">Para cambiar el despacho hace falta el permiso «Gestionar zonas y rondas».</p>
       )}
     </div>
   );

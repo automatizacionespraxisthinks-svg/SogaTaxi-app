@@ -245,7 +245,8 @@ PHOTO_RETENTION_DAYS=30
 
 POSITION_MAX_AGE_SECONDS=60
 ARRIVAL_RADIUS_METERS=150
-OUTBOX_MAX_ATTEMPTS=10
+# Minutos que se insiste con un aviso al cliente (reemplaza a OUTBOX_MAX_ATTEMPTS).
+OUTBOX_MAX_AGE_MINUTES=30
 
 # Cada cuánto manda la PWA su posición (el ritmo del mapa del panel) y cada
 # cuánto se guarda en el histórico. Son dos cosas distintas: acelerar el envío
@@ -254,14 +255,19 @@ POSITION_REPORT_RIDE_SECONDS=2
 POSITION_REPORT_IDLE_SECONDS=2
 POSITION_SAMPLE_RIDE_SECONDS=10
 POSITION_SAMPLE_IDLE_SECONDS=30
+POSITION_SAMPLE_DISTANCE_METERS=20
 
-POSITION_RETENTION_DAYS=180
+POSITION_RETENTION_DAYS=3650
 POSITION_PURGE_BATCH=5000
 POSITION_PURGE_PAUSE_MS=2000
 POSITION_PURGE_MAX_ROWS=2000000
 POSITION_PURGE_CRON=0 4 * * *
 PURGE_TIMEZONE=America/Bogota
 ```
+
+Las que no salen aquí (búsqueda hasta que el cliente cancele, reenvío de
+avisos, n8n, mensajes, versión del APK, `TRUST_PROXY`…) están con su valor de
+fábrica y su explicación en `PUESTA-EN-MARCHA.md`, Paso 3.
 
 Tres cosas que se equivocan siempre:
 
@@ -441,8 +447,8 @@ las cambia sola al desplegar; solo toca las que siguen siendo el rectángulo de
 la siembra.
 
 > **No ejecutes `dist/db/seed.js` aquí.** Ese es el sembrado de desarrollo y
-> además de las zonas crea cinco conductores de mentira **con el PIN
-> `4821`**, un usuario de oficina con la contraseña
+> además de las zonas crea cinco conductores de mentira **con el código de acceso
+> `SG4821`**, un usuario de oficina con la contraseña
 > `desarrollo-no-usar-en-produccion` y tres líneas de WhatsApp inventadas.
 > Cualquiera que haya leído el repositorio podría entrar como conductor y
 > aceptar carreras. Los dos comparten las zonas (`db/datos-base.ts`),
@@ -634,13 +640,15 @@ node dist/cli/crear-conductor.js 101 "Jairo Pérez" +573118889900 UBP472 sedan
 ```
 
 El último argumento es `sedan`, `hatchback`, `camioneta` o `van`. Crea también el vehículo
-si esa placa no existía. Imprime un PIN de cuatro dígitos **una sola vez**.
+si esa placa no existía. Imprime un código de acceso de seis caracteres **una sola vez**.
 
 Dáselo al conductor por un canal distinto del que usa para su código: el
-código circula entre compañeros y la placa es pública, así que el PIN es lo
-único que de verdad autentica (§8.1). Lo que lo protege no es su longitud
-—cuatro dígitos se teclean con guantes a las cinco de la mañana— sino el
-bloqueo a los cinco intentos fallidos.
+código circula entre compañeros y la placa es pública, así que el código de
+acceso es lo único que de verdad autentica (§8.1). El conductor entra con su
+cédula y ese código de seis caracteres; el PIN viejo de cuatro dígitos ya no
+abre la aplicación. Tras varios intentos fallidos el acceso se pausa 15
+minutos, y la sesión se cierra sola a los 15 días sin abrir turno
+(`DRIVER_SESSION_IDLE_DAYS`).
 
 La relación conductor-vehículo es por turno, no fija (§6): puede abrir turno
 con cualquier placa dada de alta, no solo con la suya. El vínculo del listado
@@ -685,11 +693,11 @@ cópialo directo a las credenciales de n8n.
 
 - `https://api.TUDOMINIO/ready` → `ok: true`, postgres y redis en `true`.
 - En el panel, *Sistema › Estado*: cada servicio se comprueba de verdad en
-  cada consulta y dice qué vio —versión de PostgreSQL y Redis, eventos a n8n
-  atascados o en cola muerta, la clave de API que usa n8n y su antigüedad—.
+  cada consulta y dice qué vio —eventos a n8n atascados o en cola muerta, la
+  clave de API que usa n8n y su antigüedad—.
   Las líneas de WhatsApp aparecen en menos de un minuto, con el número que
-  tiene vinculado cada sesión. Si una pide el QR, *Ver QR* lo trae de WAHA
-  para escanearlo desde ahí.
+  tiene vinculado cada sesión. Si una pide el QR, se escanea desde el panel
+  de WAHA.
 - El panel carga, entras con contraseña + código, y el mapa de Sogamoso se ve.
 - En la PWA, abre turno con un conductor de prueba: debe pedir permiso de
   notificaciones y de ubicación.
@@ -702,9 +710,10 @@ cópialo directo a las credenciales de n8n.
 
 ## Lo que falta y conviene saber
 
-- **Copias de seguridad.** Dokploy puede programar volcados de PostgreSQL;
-  configúralo antes de que haya datos reales. La bitácora es de solo
-  inserción, pero eso no la protege de perder el disco.
+- **Copias de seguridad.** Configúralas antes de que haya datos reales, con
+  `scripts/respaldo.sh` (§5): copia la base de SOGATAXI y la de n8n, comprueba
+  que se pueden leer, las saca del servidor y avisa si algo falla. La
+  bitácora es de solo inserción, pero eso no la protege de perder el disco.
 - **Una sola réplica.** Las migraciones se aplican al arrancar el contenedor.
   Con dos réplicas arrancando a la vez, migrarían a la vez. Si algún día
   escalas, saca las migraciones a un paso previo.
@@ -719,6 +728,51 @@ cópialo directo a las credenciales de n8n.
   avisos al cliente los deja pasar de largo; para que lleguen a alguien hace
   falta una rama que los filtre y los mande por el canal que se quiera. Sin
   ella, la alerta del panel funciona igual.
+- **Avisos al cliente con plazo (migración `0049_plazo_de_los_avisos`).**
+  Antes, un aviso hacia n8n se rendía al décimo intento, unos 17 minutos: si
+  n8n o Chatwoot caían más que eso, el cliente no recibía «va en camino» ni
+  «ya llegó». Ahora se reintenta a 1, 2, 4… segundos y luego cada minuto
+  durante `OUTBOX_MAX_AGE_MINUTES` (30 de fábrica), y pasado ese plazo se
+  descarta: un «va en camino» que llega una hora tarde confunde. Los avisos
+  viejos que estuvieran en cola al desplegar se descartan solos, sin mandarse.
+  Los descartados quedan como fallidos, con el motivo «Vencido…», y se pueden
+  reenviar. `OUTBOX_MAX_ATTEMPTS` ya no se usa: se puede quitar de Dokploy.
+- **Decisiones del 03/12/2026 (migraciones `0050_ubicar_moviles` y
+  `0051_sin_tabla_de_tarifas`):**
+  - «Ubicar móvil» pide el permiso nuevo **Ubicar móviles** (Flota). La
+    migración se lo da a los roles que ya podían ver recorridos; a los demás
+    se les da en Sistema · Roles. Cada consulta queda en la bitácora, esté el
+    conductor en turno o no.
+  - Se borra la tabla `fare_rules`, que nada usaba. Si en producción tenía
+    filas, quedan en el respaldo de antes de desplegar.
+  - Se quitaron rutas que nada llamaba: el QR de WAHA, `GET
+    /v1/admin/system`, `GET /v1/admin/drivers/:id/shift`, `PATCH
+    /v1/admin/rides/:id/address` (la de n8n, `PATCH /v1/rides/:id/address`,
+    sigue) y `GET /v1/zones`.
+  - Una vereda escrita que no está en el catálogo ya no sale desde la plaza:
+    la API responde `MISSING_LOCATION` y el agente le pide al cliente la
+    ubicación de WhatsApp. Una dirección urbana sin ubicar sí sale desde la
+    plaza, como antes. Las veredas que se agreguen en Zonas · Lugares se
+    reconocen solas.
+  - Las reservas se lanzan solas aunque vayan tarde (la API estuvo caída):
+    antes, pasados 15 minutos, se quedaban esperando a la oficina. La que
+    sale con más de 15 minutos de atraso deja un aviso en el panel
+    («Reserva … lanzada con N min de retraso»), y la que a 5 minutos de su hora sigue sin
+    taxi avisa una vez («Reserva sin taxi») y suena. El sistema la sigue
+    buscando solo en los dos casos.
+  - Todos los avisos del panel (letreros rojos y avisos de esquina) se
+    quitan solos a los 4 segundos; con el ratón encima esperan. Lo pendiente
+    sigue en su sección (Carreras, Reservas, Sistema).
+  - Cada APK publicado es obligatorio: ver la nota de la versión en
+    `PUESTA-EN-MARCHA.md`, «Actualizar una instalación en marcha».
+- **Recorridos empacados (migraciones `0047_recorridos_empacados` y
+  `0048_indice_por_turno`).** Crean la tabla `driver_tracks` y un índice por
+  turno en `driver_positions`. Desde ahí, cada diez minutos la API pasa el
+  recorrido de los turnos cerrados a una fila por turno: unos 3 bytes por
+  lectura en lugar de 181. Lo que ya hubiera guardado se empaca solo, en
+  tandas de 200 turnos; el registro muestra «Recorridos empacados» con lo que
+  hizo y «No se pudo empacar…» si un turno falla (queda suelto y se reintenta).
+  Nada que configurar. Detalle en `apps/api/README.md`.
 - **La migración `0009_monitor_de_lineas` borra las tres líneas inventadas**
   que dejaba el sembrado de desarrollo (`line-1`, `line-2`, `line-3`, con sus
   números de mentira). Si se quedaran, el monitor no las encontraría en WAHA y
@@ -776,32 +830,59 @@ cópialo directo a las credenciales de n8n.
 
 Los snapshots del proveedor viven en el mismo sitio que el servidor: si se
 pierde la cuenta o la máquina, se pierden con ella. `scripts/respaldo.sh`
-saca una copia completa, comprueba que se puede leer, la cifra y la sube a
-un almacenamiento fuera del servidor.
+saca una copia completa, comprueba que se puede leer (y que trae tablas), la
+cifra, la sube a un almacenamiento fuera del servidor y **avisa si algo
+falla**: un respaldo que falla en silencio es como no tenerlo.
 
 1. Instalar en el VPS `rclone` y `gpg`, y configurar un destino de rclone
    (`rclone config`) en otro proveedor: Backblaze B2, Cloudflare R2 o
-   similar.
-2. Guardar las variables en un archivo que solo lea root, por ejemplo
-   `/etc/sogataxi-respaldo.env`:
+   similar. Copiar el script a `/usr/local/bin/sogataxi-respaldo.sh` (el
+   repositorio no queda en el servidor: Dokploy lo clona para construir) y
+   darle `chmod 700`.
+2. Guardar las variables en un archivo que solo lea root (`chmod 600`), por
+   ejemplo `/etc/sogataxi-respaldo.env`:
 
    ```
-   DATABASE_URL=postgres://usuario:clave@127.0.0.1:5432/base
+   # La base: el nombre del servicio en Dokploy, no el del contenedor. El
+   # contenedor se busca en cada pasada, porque cambia con cada despliegue.
+   RESPALDO_SERVICIO=NOMBRE_DEL_SERVICIO_POSTGRES
+
+   # n8n: sus flujos y credenciales no están en la base de SOGATAXI.
+   RESPALDO_N8N_SERVICIO=NOMBRE_DEL_SERVICIO_POSTGRES_DE_N8N
+   RESPALDO_N8N_DIR=/ruta/del/volumen/de/n8n
+
    RESPALDO_DIR=/var/respaldos/sogataxi
    RESPALDO_REMOTO=b2:sogataxi-respaldos
    RESPALDO_CLAVE=una-frase-larga-guardada-fuera-del-servidor
-   PG_DUMP=docker exec -i <contenedor-de-postgres> pg_dump
-   PG_RESTORE=docker exec -i <contenedor-de-postgres> pg_restore
+
+   # Avisos: a dónde avisar si falla, y un latido que avisa si NO corrió.
+   RESPALDO_AVISO_URL=https://ntfy.sh/UN-TEMA-DIFICIL-DE-ADIVINAR
+   RESPALDO_LATIDO_URL=https://hc-ping.com/EL-UUID-DEL-CHEQUEO
    ```
+
+   - Sin `RESPALDO_SERVICIO` el script usa `DATABASE_URL` con un `pg_dump`
+     instalado en el servidor (o lo que digan `PG_DUMP` y `PG_RESTORE`).
+   - `RESPALDO_N8N_DIR` es la carpeta del volumen montado en
+     `/home/node/.n8n`. Guarda la clave con que n8n cifra sus credenciales: sin
+     ella, la copia de la base de n8n no sirve para recuperarlas. Si n8n usa
+     SQLite en vez de PostgreSQL, basta con esta carpeta.
+   - `RESPALDO_AVISO_URL` recibe un POST con el motivo del fallo; con
+     [ntfy](https://ntfy.sh) llega como notificación al celular de quien se
+     suscriba al tema. `RESPALDO_LATIDO_URL` se llama solo si todo salió bien:
+     un servicio como healthchecks.io avisa cuando pasa un día sin latido, que
+     es justo el caso que el aviso no cubre (el cron no corrió, el servidor
+     estaba apagado).
 
 3. Programarlo de madrugada (`crontab -e` de root), después de la purga de
    posiciones de las 4:00:
 
    ```
-   30 4 * * * set -a; . /etc/sogataxi-respaldo.env; set +a; /ruta/al/repo/scripts/respaldo.sh >> /var/log/sogataxi-respaldo.log 2>&1
+   30 4 * * * set -a; . /etc/sogataxi-respaldo.env; set +a; /usr/local/bin/sogataxi-respaldo.sh >> /var/log/sogataxi-respaldo.log 2>&1
    ```
 
-4. **Probar la restauración una vez**, en una base vacía, antes de fiarse:
+4. Correrlo una vez a mano y mirar el registro: tiene que decir «Copia legible
+   de sogataxi: N tablas», «Subida a …» y «Listo.».
+5. **Probar la restauración una vez**, en una base vacía, antes de fiarse:
 
    ```
    gpg -d sogataxi-AAAAMMDD-HHMM.dump.gpg > copia.dump
@@ -811,9 +892,15 @@ un almacenamiento fuera del servidor.
 La frase de `RESPALDO_CLAVE` tiene que estar guardada también fuera del
 servidor: sin ella las copias cifradas no se pueden abrir.
 
-Comprobado en desarrollo: la copia, la lectura y la restauración en una base
-vacía (mismos conductores, carreras y posiciones). El cifrado con gpg y la
-subida con rclone no se han probado aquí.
+Las copias locales de más de `RESPALDO_DIAS` (14) se borran solas; las del
+almacenamiento remoto las gobierna la regla de retención que se le ponga allá.
+
+Comprobado en desarrollo (03/12/2026): la copia desde el contenedor buscado
+por su servicio, la lectura (39 tablas), el fallo cuando el servicio no
+existe (termina con error) y el aviso, que llega una sola vez. Antes se había
+probado la restauración en una base vacía. **No se han probado aquí** el
+cifrado con gpg, la subida con rclone ni las copias de n8n: hay que mirarlas
+en el servidor en el paso 4.
 
 ## 6. La app Android del conductor
 
@@ -821,8 +908,8 @@ subida con rclone no se han probado aquí.
 - En el entorno de la API (`tax-api`), al publicar un APK:
 
   ```
-  APP_ANDROID_VERSION_CODE=3
-  APP_ANDROID_VERSION_NAME=0.3.0
+  APP_ANDROID_VERSION_CODE=19
+  APP_ANDROID_VERSION_NAME=0.8.5
   APP_ANDROID_URL=https://conductor.tu-dominio/sogataxi-conductor.apk
   ```
 

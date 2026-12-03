@@ -8,9 +8,16 @@ import kotlinx.serialization.json.JsonObject
  * title). `status` 0 es "sin señal": no hubo respuesta del servidor.
  */
 class ApiError(val status: Int, val codigo: String?, message: String) : Exception(message) {
-    /** Sin red, tiempo agotado, un despliegue en curso (5xx) o demasiadas peticiones (429). */
-    val pasajero: Boolean get() = status == 0 || status == 429 || status >= 500
+    /**
+     * Sin red, tiempo agotado (también el 408 de un proxy), un despliegue en
+     * curso (5xx) o demasiadas peticiones (429). Lo mismo que `isRetryable`
+     * en la PWA.
+     */
+    val pasajero: Boolean get() = status == 0 || status == 408 || status == 429 || status >= 500
     val sinSenal: Boolean get() = status == 0
+
+    /** No hubo respuesta, pero no por la señal: la fecha del teléfono está mal y el certificado no vale. */
+    val porElReloj: Boolean get() = codigo == Api.RELOJ
 }
 
 /**
@@ -22,6 +29,12 @@ object Api {
     /** El mismo tope que la PWA: una petición colgada no deja el botón esperando. */
     private const val TIEMPO_MS = 12_000
 
+    /** El mismo texto que la PWA cuando el servidor no contesta bien. */
+    const val SERVIDOR_NO_RESPONDE = "El servidor no responde. Espera un momento y vuelve a intentar."
+
+    /** Código de [ApiError] cuando lo que falla es la fecha del teléfono. */
+    const val RELOJ = "RELOJ"
+
     suspend fun get(ruta: String): JsonElement? = pedir("GET", ruta, null, null)
 
     suspend fun post(ruta: String, cuerpo: JsonObject? = null, idempotencia: String? = null): JsonElement? =
@@ -30,7 +43,7 @@ object Api {
     /** Bytes crudos (la foto del lugar), con el token del conductor. */
     suspend fun bytes(ruta: String): ByteArray {
         val respuesta = enviar("GET", ruta, cabeceras(), null, "Sin señal")
-        if (respuesta.estado !in 200..299) throw ApiError(respuesta.estado, null, "Error ${respuesta.estado}")
+        if (respuesta.estado !in 200..299) throw ApiError(respuesta.estado, null, "No se pudo cargar la foto.")
         return respuesta.cuerpo
     }
 
@@ -47,7 +60,9 @@ object Api {
     ): RespuestaHttp = try {
         plataforma.http(metodo, Prefs.apiBase + ruta, cabeceras, cuerpo, TIEMPO_MS)
     } catch (e: SinSenal) {
-        throw ApiError(0, "SIN_SENAL", sinSenal)
+        // Con la fecha mal puesta «sin señal» lo dejaba así para siempre: se
+        // dice lo que la plataforma averiguó.
+        throw ApiError(0, if (e.aviso != null) RELOJ else "SIN_SENAL", e.aviso ?: sinSenal)
     }
 
     private suspend fun pedir(metodo: String, ruta: String, cuerpo: JsonObject?, idempotencia: String?): JsonElement? {
@@ -65,7 +80,10 @@ object Api {
         val json = analizarJson(respuesta.cuerpo.decodeToString())
         if (estado !in 200..299) {
             val problema = json as? JsonObject
-            val mensaje = problema?.texto("detail") ?: problema?.texto("title") ?: "Error $estado"
+            // Un 502 del proxy en pleno despliegue no trae nada que leer: al
+            // conductor no se le muestra «Error 502».
+            val mensaje = problema?.texto("detail") ?: problema?.texto("title")
+                ?: if (estado == 408 || estado >= 500) SERVIDOR_NO_RESPONDE else "El servidor no respondió bien. Vuelve a intentarlo."
             throw ApiError(estado, problema?.texto("code"), mensaje)
         }
         return json

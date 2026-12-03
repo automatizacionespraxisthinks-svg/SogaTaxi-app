@@ -61,7 +61,7 @@ export const ERROR_CODES = {
    * permisos). No son 401 a propósito: la sesión sigue siendo buena, y un
    * 401 haría que el panel volviera al acceso por un código mal escrito.
    */
-  SECOND_FACTOR_REQUIRED: 'Confirma con el código de tu aplicación de autenticación',
+  SECOND_FACTOR_REQUIRED: 'Confirme con el código de su aplicación de autenticación',
   SECOND_FACTOR_INVALID: 'Código incorrecto o ya usado',
   ROLE_IN_USE: 'El rol tiene usuarios',
   LAST_ADMIN: 'Tiene que quedar al menos un administrador activo',
@@ -79,7 +79,6 @@ export const ERROR_CODES = {
   /* El móvil no está entre los que la oficina le permite manejar. */
   VEHICLE_NOT_ALLOWED: 'Ese vehículo no está entre tus vehículos permitidos',
   RIDE_TOO_SHORT: 'Todavía no ha pasado el tiempo mínimo para finalizar',
-  NO_FARE_RULE: 'No hay regla tarifaria vigente para ese par de zonas',
   /* El nombre de WhatsApp no sirve y el agente no preguntó el nombre (21/11/2026). */
   MISSING_CUSTOMER_NAME: 'Falta el nombre del cliente',
 
@@ -131,7 +130,6 @@ const STATUS_BY_CODE: Record<ErrorCode, HttpStatus> = {
   DRIVER_NO_ELECTRONIC_PAYMENT: HttpStatus.CONFLICT,
   VEHICLE_NOT_ALLOWED: HttpStatus.FORBIDDEN,
   RIDE_TOO_SHORT: HttpStatus.CONFLICT,
-  NO_FARE_RULE: HttpStatus.UNPROCESSABLE_ENTITY,
 
   INTERNAL: HttpStatus.INTERNAL_SERVER_ERROR,
 };
@@ -190,6 +188,33 @@ export class AppError extends Error {
   }
 }
 
+/** Lo que sigue a «params:» en el mensaje de un error de consulta de Drizzle: los valores. */
+const PARAMETROS = /\nparams: [\s\S]*$/;
+
+/**
+ * Un error, listo para el registro sin datos personales (03/12/2026).
+ *
+ * Postgres pone los valores en `detail` («Key (email)=(ana@…) already
+ * exists»), y Drizzle los pone en el mensaje, tras «params:». Se registra el
+ * resto —tipo, mensaje, código, restricción, tabla, columna, pila— y la causa,
+ * con la misma limpieza.
+ */
+export function errorParaRegistro(error: unknown, profundidad = 0): unknown {
+  if (!(error instanceof Error) || profundidad > 3) return error instanceof Error ? { type: error.name } : error;
+  const e = error as Error & Record<string, unknown>;
+  const mensaje = e.message.replace(PARAMETROS, '\nparams: [omitidos]');
+  const limpio: Record<string, unknown> = {
+    type: e.name,
+    message: mensaje,
+    stack: e.stack?.replace(e.message, mensaje),
+  };
+  for (const campo of ['code', 'constraint', 'table', 'column', 'schema', 'routine', 'severity'] as const) {
+    if (e[campo] !== undefined) limpio[campo] = e[campo];
+  }
+  if (e.cause !== undefined) limpio.cause = errorParaRegistro(e.cause, profundidad + 1);
+  return limpio;
+}
+
 @Catch()
 export class ProblemFilter implements ExceptionFilter {
   private readonly logger = new Logger('Problem');
@@ -218,10 +243,12 @@ export class ProblemFilter implements ExceptionFilter {
       return;
     }
 
-    // Lo inesperado se registra entero y se devuelve sin detalles: un error
-    // interno no debe filtrar la forma de la base ni rutas del servidor.
+    // Lo inesperado se registra y se devuelve sin detalles: un error interno
+    // no debe filtrar la forma de la base ni rutas del servidor. En el
+    // registro, sin datos personales (03/12/2026): la ruta va sin la query
+    // string, y del error de Postgres no van los valores (ver `errorParaRegistro`).
     this.logger.error(
-      { err: exception, instance },
+      { err: errorParaRegistro(exception), instance: instance?.split('?')[0] },
       'Error no controlado',
     );
     this.send(reply, {

@@ -1,5 +1,4 @@
 import 'dotenv/config';
-import { randomInt } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { Module } from '@nestjs/common';
@@ -9,7 +8,7 @@ import { esMedioElectronico } from '@tax/shared';
 import { uuidv7 } from 'uuidv7';
 import { DB, DbModule, type Database } from '../db/db.module';
 import { drivers, vehicleDrivers, vehicles } from '../db/schema';
-import { documentHash, encryptColumn, hashSecret } from '../common/crypto';
+import { documentHash, encryptColumn, generarCodigoDeAcceso, hashSecret } from '../common/crypto';
 import { loadEnv } from '../config/env';
 import { AuditService } from '../modules/audit/audit.service';
 import { leerAutocab, type PersonaDeAutocab } from '../modules/fleet/autocab';
@@ -163,9 +162,14 @@ async function cargar(
     if (!actual) {
       const id = uuidv7();
       const codigo = p.codigo && !porCodigo.has(p.codigo) ? p.codigo : codigoNuevo();
-      const pinNuevo = p.pin ? null : String(randomInt(1000, 10000));
-      // Calcular 700 huellas de PIN tarda un par de minutos: en la simulación no hace falta.
-      const pinHash = aplicar ? await hashSecret(p.pin ?? pinNuevo!) : 'simulación';
+      /*
+       * Siempre un código nuevo de seis caracteres. El PIN de cuatro dígitos
+       * que traiga el archivo ya no abre la aplicación: guardarlo dejaba al
+       * conductor con una clave que no sirve.
+       */
+      const pinNuevo = generarCodigoDeAcceso();
+      // Calcular 700 huellas tarda un par de minutos: en la simulación no hace falta.
+      const pinHash = aplicar ? await hashSecret(pinNuevo) : 'simulación';
       await tx.insert(drivers).values({
         id,
         code: codigo,
@@ -175,12 +179,15 @@ async function cargar(
         documentHash: huella,
         licenseExpiresOn: p.licenciaVence,
         pinHash,
+        // Sin esto el panel lo pinta como «todavía tiene el PIN viejo».
+        accessCodeAt: new Date(),
+        accessCodeBy: 'Importación',
         active: !p.suspendido,
         capacidades: p.capacidades,
         aceptaPagoElectronico: p.capacidades.some(esMedioElectronico),
       });
       if (p.capacidades.length) informe.conductores.conCapacidades += 1;
-      if (pinNuevo) informe.conductores.conPinNuevo.push({ codigo, nombre: p.nombre, pin: aplicar ? pinNuevo : null });
+      informe.conductores.conPinNuevo.push({ codigo, nombre: p.nombre, pin: aplicar ? pinNuevo : null });
       if (p.suspendido) informe.conductores.desactivados += 1;
       informe.conductores.nuevos += 1;
       idDePersona.set(p, id);

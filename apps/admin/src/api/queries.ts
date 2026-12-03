@@ -54,6 +54,12 @@ export function usePlaces() {
 }
 
 
+/** Un plazo en días, como se dice: «10 años», «180 días». */
+export function plazoEnPalabras(dias: number): string {
+  if (dias >= 365 && dias % 365 === 0) return dias === 365 ? '1 año' : `${dias / 365} años`;
+  return `${dias} días`;
+}
+
 /** Los plazos de borrado automático que rigen en la API. */
 export function usePlazos() {
   return useQuery({

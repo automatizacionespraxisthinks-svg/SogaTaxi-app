@@ -2,11 +2,14 @@ import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type Redis from 'ioredis';
 import {
   ZONA_HORARIA_LOCAL,
+  cuadraDe,
   haversineKm,
   leerDireccion,
   leerVia,
   mismaVia,
+  mismoCruce,
   normalizarDireccion,
+  textoDeVia,
   type DireccionLeida,
   type Point,
   type ViaLeida,
@@ -14,7 +17,7 @@ import {
 import { REDIS, redisKeys } from '../../redis/redis.module';
 import { loadEnv } from '../../config/env';
 import { ZonesService } from './zones.service';
-import { dentroDelMunicipio } from '../../db/limite-municipal';
+import { cercaDelMunicipio, dentroDelMunicipio } from '../../db/limite-municipal';
 
 export interface DireccionResuelta {
   point: Point;
@@ -71,7 +74,7 @@ export interface EstadoGeocodificador {
   /** Lo del mes en curso, sumado día a día. */
   mes: UsoDelDia & { mes: string; dias: number };
   /** Los últimos 30 días, del más reciente al más viejo, con lo que se pagó cada uno. */
-  historial: Array<Pick<UsoDelDia, 'dia' | 'consultasAGoogle' | 'direcciones' | 'municipios' | 'pruebas'>>;
+  historial: Array<Pick<UsoDelDia, 'dia' | 'consultasAGoogle' | 'direcciones' | 'inversas' | 'municipios' | 'pruebas'>>;
   /** `false` si Redis no respondió y las cifras son solo las de este proceso. */
   persistente: boolean;
 }
@@ -81,14 +84,23 @@ export interface EstadoGeocodificador {
  *
  * `consultasAGoogle` es lo que Google cobra: cada llamada que salió de la
  * API, sea cual sea su resultado. Se reparte en `direcciones` (dirección
- * escrita → punto), `municipios` (punto → municipio, para decidir si una
- * ubicación compartida es de Paipa) y `pruebas` (la del arranque y el botón
- * «Probar ahora»). Lo demás describe el resultado; `desdeCache` no se paga.
+ * escrita → punto, y las esquinas con que se ubica una casa cuya puerta
+ * Google no conoce), `inversas` (punto → dirección, cuando la operadora
+ * marca el punto en el mapa), `municipios` (punto → municipio, para decidir
+ * si una ubicación compartida es del municipio) y `pruebas` (la del arranque
+ * y el botón «Probar ahora»). Lo demás describe el resultado; `desdeCache`
+ * no se paga.
+ *
+ * `inversas` existe desde el 02/12/2026: antes esas consultas se sumaban a
+ * `direcciones`, y el tablero decía «direcciones escritas» de algo que no lo
+ * era. Los días anteriores las siguen teniendo dentro de `direcciones`. Es un
+ * campo más del hash de Redis: no necesita migración.
  */
 export interface UsoDelDia {
   dia: string;
   consultasAGoogle: number;
   direcciones: number;
+  inversas: number;
   municipios: number;
   pruebas: number;
   ubicadas: number;
@@ -104,6 +116,7 @@ type CampoDeUso = Exclude<keyof UsoDelDia, 'dia'>;
 const CAMPOS_DE_USO: CampoDeUso[] = [
   'consultasAGoogle',
   'direcciones',
+  'inversas',
   'municipios',
   'pruebas',
   'ubicadas',
@@ -150,6 +163,11 @@ type Respuesta = { resuelta: DireccionResuelta | null; motivo: MotivoGeocodifica
  * centro del pueblo: es preferible pedirle la ubicación al cliente que
  * mandarle un taxi a una calle que no es la suya.
  *
+ * Una excepción medida (02/12/2026): si Google no conoce la puerta pero sí
+ * las dos esquinas de su cuadra, la casa se ubica entre ellas (ver
+ * `entreEsquinas`). Sale marcada como no exacta, y solo cuando las esquinas
+ * son de verdad las pedidas.
+ *
  * Al arrancar prueba la clave con una dirección conocida, y cada consulta
  * deja dicho en los registros si Google trabajó o no y por qué.
  */
@@ -161,6 +179,21 @@ export class GeocodingService implements OnModuleInit {
   private static readonly CACHE_SEGUNDOS = 60 * 60 * 24 * 30;
   /** Más de esto y se prefiere pedir la ubicación a hacer esperar al cliente. */
   private static readonly TIEMPO_LIMITE_MS = 4000;
+  /**
+   * El tope de toda la resolución de una dirección —la puerta y, si hace
+   * falta, sus esquinas— (02/12/2026). n8n está esperando la respuesta con
+   * el cliente al otro lado: pasado esto se devuelve lo que haya.
+   */
+  private static readonly TIEMPO_TOTAL_MS = 8000;
+  /** Con menos de esto por delante ya no vale la pena salir a Google. */
+  private static readonly TIEMPO_MINIMO_MS = 250;
+  /**
+   * Entre qué distancias dos esquinas son las de una misma cuadra. Menos de
+   * 30 m es el mismo cruce contestado dos veces; más de 200 m es que una de
+   * las dos no es la que se pidió (o hay una vía sin número en medio).
+   */
+  private static readonly CUADRA_MINIMA_M = 30;
+  private static readonly CUADRA_MAXIMA_M = 200;
 
   private actual: Pick<EstadoGeocodificador, 'estado' | 'detalle' | 'respondioEn'>;
   private ultimaPrueba: PruebaDelGeocodificador | null = null;
@@ -236,10 +269,11 @@ export class GeocodingService implements OnModuleInit {
       mes: { ...total, dia: hoy, mes, dias: delMes.length },
       historial: usos
         .slice(0, 30)
-        .map(({ dia, consultasAGoogle, direcciones, municipios, pruebas }) => ({
+        .map(({ dia, consultasAGoogle, direcciones, inversas, municipios, pruebas }) => ({
           dia,
           consultasAGoogle,
           direcciones,
+          inversas,
           municipios,
           pruebas,
         })),
@@ -300,9 +334,18 @@ export class GeocodingService implements OnModuleInit {
     return (await this.resolverConMotivo(direccion)).resuelta;
   }
 
-  /** Como `resolve`, diciendo por qué. Deja una línea en el registro y cuenta. */
-  async resolverConMotivo(direccion: string): Promise<Respuesta> {
-    const r = await this.resolverSinContar(direccion);
+  /**
+   * Como `resolve`, diciendo por qué. Deja una línea en el registro y cuenta
+   * UN desenlace por dirección, aunque para ubicarla se hayan consultado
+   * también sus esquinas.
+   *
+   * `esquinas: false` es para la vista previa del panel, que consulta cada
+   * vez que la operadora deja de escribir 0,7 s: ahí solo se pregunta la
+   * puerta, para no pagar hasta cuatro consultas más por cada pausa. La
+   * carrera, al crearse, sí intenta las esquinas.
+   */
+  async resolverConMotivo(direccion: string, opciones: { esquinas?: boolean } = {}): Promise<Respuesta> {
+    const r = await this.resolverSinContar(direccion, opciones.esquinas !== false);
     this.contar(r.motivo);
 
     const datos = { direccion, motivo: r.motivo, ...(r.detalle ? { detalle: r.detalle } : {}) };
@@ -352,13 +395,23 @@ export class GeocodingService implements OnModuleInit {
    *     y tampoco se le paga a Google. Con zonas por barrio es lo normal.
    *  2. Google, con geocodificación inversa: el municipio del punto. Si dice
    *     Sogamoso, entra; si dice otro (Nobsa, Tibasosa, Duitama), no.
-   *  3. Si Google no puede contestar (sin clave, caído, sin resultado), el
-   *     rectángulo que envuelve las zonas: no se le niega el taxi a nadie por
-   *     una caída de Google, y un punto en otro departamento sigue fuera.
+   *  3. Si Google no puede contestar (sin clave, caído, sin resultado), la
+   *     cercanía al límite: entra si está a no más de `TOLERANCIA_DEL_LIMITE_KM`
+   *     del borde, por si el trazo está corrido. Hasta el 02/12/2026 decidía
+   *     el rectángulo que envuelve las zonas, y como el paso 1b ya había
+   *     descartado el municipio, lo único que ese rectángulo aceptaba eran
+   *     las franjas de los municipios vecinos que caben en sus esquinas: con
+   *     Google caído se despachaba a Nobsa o a Tibasosa.
    */
   async cobertura(point: Point): Promise<Cobertura> {
     const zona = this.zones.classify(point);
-    if (zona) return { dentro: true, como: 'zona', municipio: MUNICIPIO };
+    /*
+     * Solo el casco urbano entra sin más preguntas (03/12/2026). El círculo
+     * de una vereda es grande y, puesto junto al límite, se sale a Nobsa,
+     * Tibasosa o Firavitoba: ese punto sigue el mismo camino que cualquier
+     * otro —el límite municipal y, si hace falta, Google—.
+     */
+    if (zona?.kind === 'urbano') return { dentro: true, como: 'zona', municipio: MUNICIPIO };
     if (dentroDelMunicipio(point)) return { dentro: true, como: 'limite', municipio: MUNICIPIO };
 
     const { municipio, motivo } = await this.municipioDe(point);
@@ -368,13 +421,12 @@ export class GeocodingService implements OnModuleInit {
       return { dentro, como: 'google', municipio };
     }
 
-    const caja = this.zones.boundingBox();
-    const dentro = Boolean(caja && dentroDe(caja, point));
+    const dentro = cercaDelMunicipio(point, TOLERANCIA_DEL_LIMITE_KM);
     this.logger.warn(
       { point, motivo, dentro },
-      'Punto fuera de las zonas y Google no dijo el municipio: se decide por el rectángulo de la cobertura',
+      'Punto fuera de las zonas y Google no dijo el municipio: se decide por la cercanía al límite municipal',
     );
-    return { dentro, como: 'caja', municipio: null };
+    return { dentro, como: 'cerca', municipio: null };
   }
 
   /**
@@ -404,7 +456,8 @@ export class GeocodingService implements OnModuleInit {
     url.searchParams.set('latlng', `${point.lat},${point.lng}`);
     url.searchParams.set('language', 'es');
     url.searchParams.set('key', this.env.GOOGLE_GEOCODING_API_KEY);
-    void this.anotar({ consultasAGoogle: 1, direcciones: 1 });
+    // Con su propio contador (02/12/2026): no es una dirección escrita.
+    void this.anotar({ consultasAGoogle: 1, inversas: 1 });
 
     const control = new AbortController();
     const temporizador = setTimeout(() => control.abort(), GeocodingService.TIEMPO_LIMITE_MS);
@@ -506,7 +559,7 @@ export class GeocodingService implements OnModuleInit {
 
   /* ----------------------------------------------------------- interno */
 
-  private async resolverSinContar(direccion: string): Promise<Respuesta> {
+  private async resolverSinContar(direccion: string, conEsquinas = true): Promise<Respuesta> {
     /*
      * A Google solo va la dirección, en palabras completas (30/11/2026):
      * «Kra 11 N° 14-20, barrio Centro, apto 302» → «carrera 11 # 14-20».
@@ -514,29 +567,179 @@ export class GeocodingService implements OnModuleInit {
      * «coincidencia parcial». Si no trae nomenclatura completa (un sitio
      * con nombre, una vereda), va el texto con las abreviaturas resueltas.
      */
-    const consulta = leerDireccion(direccion)?.nucleo ?? normalizarDireccion(direccion);
+    const leida = leerDireccion(direccion);
+    const consulta = leida?.nucleo ?? normalizarDireccion(direccion);
     if (consulta.length < 4) return { resuelta: null, motivo: 'corta' };
     if (!this.env.GOOGLE_GEOCODING_API_KEY) return { resuelta: null, motivo: 'sin_clave' };
 
-    const enCache = await this.leerDeCache(consulta);
-    if (enCache !== undefined) return { resuelta: enCache, motivo: 'cache' };
-
-    const r = await this.preguntarAGoogle(consulta, 'direcciones');
+    // El tope es de toda la resolución: la puerta y las esquinas.
+    const limite = Date.now() + GeocodingService.TIEMPO_TOTAL_MS;
+    // La cuadra de la dirección, si se puede deducir sin inventar nada.
+    const cuadra = conEsquinas && leida ? cuadraDe(leida) : null;
 
     /*
-     * Se guarda lo que Google contestó, también «no existe»: si una dirección
-     * no existe hoy, tampoco existirá dentro de un minuto, y el cliente suele
-     * reenviarla igual. Pero NO un fallo de Google: con la clave mal puesta,
-     * cada dirección de ese rato quedaría un mes como «no existe», aunque la
-     * clave se arreglara a los cinco minutos.
+     * Un «no» guardado de una dirección cuya cuadra se conoce no cierra el
+     * caso (02/12/2026): las direcciones que fallaron antes de esta mejora
+     * están guardadas como «no» por 30 días, y la vista previa del panel
+     * guarda el «no» de la puerta sin haber mirado las esquinas. Se eligió
+     * esto y no cambiar el prefijo de la clave (`geo:q3:`) porque ese prefijo
+     * lo comparten los municipios y las direcciones de un punto: cambiarlo
+     * obligaba a pagar de nuevo todo lo guardado, también lo que está bien.
      */
-    if (r.motivo === 'google' || r.motivo === 'sin_resultado' || r.motivo === 'descartada') {
-      await this.guardarEnCache(consulta, r.resuelta);
+    let puerta: Respuesta;
+    let salio = false;
+    const enCache = await this.leerDeCache(consulta);
+    if (enCache !== undefined) {
+      if (enCache || !cuadra) return { resuelta: enCache, motivo: 'cache' };
+      puerta = { resuelta: null, motivo: 'cache' };
+    } else {
+      puerta = await this.preguntarAGoogle(consulta, 'direcciones');
+      salio = true;
+
+      /*
+       * Se guarda lo que Google contestó, también «no existe»: si una dirección
+       * no existe hoy, tampoco existirá dentro de un minuto, y el cliente suele
+       * reenviarla igual. Pero NO un fallo de Google: con la clave mal puesta,
+       * cada dirección de ese rato quedaría un mes como «no existe», aunque la
+       * clave se arreglara a los cinco minutos.
+       */
+      if (puerta.motivo === 'google' || puerta.motivo === 'sin_resultado' || puerta.motivo === 'descartada') {
+        await this.guardarEnCache(consulta, puerta.resuelta);
+      }
+      if (!cuadra || (puerta.motivo !== 'sin_resultado' && puerta.motivo !== 'descartada')) return puerta;
     }
-    return r;
+
+    /*
+     * Google no conoce la puerta (02/12/2026). Antes la carrera salía «sin
+     * ubicar»; ahora se ubica la casa entre las dos esquinas de su cuadra.
+     * El motivo es «caché» solo si ninguna consulta salió a Google.
+     */
+    const entre = await this.entreEsquinas(leida!, cuadra, limite);
+    salio ||= entre.salio;
+    if (entre.resuelta) return { resuelta: entre.resuelta, motivo: salio ? 'google' : 'cache' };
+    if (!salio) return { resuelta: null, motivo: 'cache' };
+    // Sin esquina: queda lo que dijo la puerta, o lo que pasó con la esquina
+    // si el «no» de la puerta venía de la caché.
+    return puerta.motivo === 'cache' ? { resuelta: null, motivo: entre.motivo ?? 'sin_resultado' } : puerta;
   }
 
-  private async preguntarAGoogle(consulta: string, para: 'direcciones' | 'pruebas'): Promise<Respuesta> {
+  /**
+   * La casa entre las dos esquinas de su cuadra (02/12/2026).
+   *
+   * «Calle 19A # 17B-15»: el número después del guion son, en la
+   * nomenclatura colombiana, los metros desde la esquina de la vía que cruza
+   * (la carrera 17B) hacia la siguiente (la carrera 18). Si las dos esquinas
+   * existen y de verdad son las de una cuadra, la casa se pone a esos metros
+   * sobre la línea que las une. Si no —falta la segunda, quedan demasiado
+   * cerca o demasiado lejos, o la puerta no cabe en la cuadra—, se queda en
+   * la primera esquina, que es donde el conductor empieza a buscar el número.
+   *
+   * Nunca es `exacta`: es un cálculo, no una puerta que Google conozca. El
+   * texto que lee el conductor no cambia; esto solo mueve el punto del mapa.
+   */
+  private async entreEsquinas(
+    leida: DireccionLeida,
+    cuadra: { primera: ViaLeida; segunda: ViaLeida },
+    limite: number,
+  ): Promise<{ resuelta: DireccionResuelta | null; salio: boolean; motivo?: MotivoGeocodificacion }> {
+    const puerta = leida.puerta!;
+    const primera = await this.esquina(leida.via, cuadra.primera, limite, ['con', '&']);
+    if (!primera.resuelta) return { resuelta: null, salio: primera.salio, motivo: primera.motivo };
+
+    const enLaEsquina: DireccionResuelta = {
+      point: primera.resuelta.point,
+      formatted: `${leida.nucleo} (aproximada: esquina con la ${textoDeVia(cuadra.primera)})`,
+      exacta: false,
+    };
+    // Una puerta que no cabe en ninguna cuadra: no se paga la segunda esquina.
+    if (puerta > GeocodingService.CUADRA_MAXIMA_M) return { resuelta: enLaEsquina, salio: primera.salio };
+
+    // La forma de preguntar que sirvió con la primera va delante en la segunda.
+    const formas: Array<'con' | '&'> = primera.forma === '&' ? ['&', 'con'] : ['con', '&'];
+    const segunda = await this.esquina(leida.via, cuadra.segunda, limite, formas);
+    const salio = primera.salio || segunda.salio;
+    if (!segunda.resuelta) return { resuelta: enLaEsquina, salio };
+
+    const a = primera.resuelta.point;
+    const b = segunda.resuelta.point;
+    const metros = haversineKm(a, b) * 1000;
+    if (metros < GeocodingService.CUADRA_MINIMA_M || metros > GeocodingService.CUADRA_MAXIMA_M || puerta > metros) {
+      return { resuelta: enLaEsquina, salio };
+    }
+
+    const avance = puerta / metros;
+    return {
+      resuelta: {
+        point: { lat: a.lat + (b.lat - a.lat) * avance, lng: a.lng + (b.lng - a.lng) * avance },
+        formatted: `${leida.nucleo} (aproximada: a ${puerta} m de la ${textoDeVia(cuadra.primera)} hacia la ${textoDeVia(cuadra.segunda)})`,
+        exacta: false,
+      },
+      salio,
+    };
+  }
+
+  /**
+   * El punto donde se cruzan dos vías, o null si Google no lo da como cruce.
+   *
+   * Se pregunta «calle 19a con carrera 17b» y, si no, «calle 19a & carrera
+   * 17b». Cada pregunta pasa por `preguntarAGoogle`, que es donde se anota
+   * lo pagado; aquí no se cuenta ningún desenlace, que es uno por dirección.
+   *
+   * Tiene su propia entrada en la caché, distinta de la de cualquier
+   * dirección: la misma esquina sirve a todas las casas de la cuadra, y a
+   * las de la cuadra anterior como esquina siguiente. Solo se guarda una
+   * respuesta de Google, nunca un fallo ni un «se acabó el tiempo».
+   */
+  private async esquina(
+    via: ViaLeida,
+    otra: ViaLeida,
+    limite: number,
+    formas: Array<'con' | '&'>,
+  ): Promise<{ resuelta: DireccionResuelta | null; salio: boolean; forma?: 'con' | '&'; motivo?: MotivoGeocodificacion }> {
+    const clave = `esquina:${textoDeVia(via)} con ${textoDeVia(otra)}`;
+    const enCache = await this.leerDeCache(clave);
+    if (enCache !== undefined) return { resuelta: enCache, salio: false };
+
+    let salio = false;
+    let motivo: MotivoGeocodificacion | undefined;
+    for (const forma of formas) {
+      const queda = limite - Date.now();
+      if (queda < GeocodingService.TIEMPO_MINIMO_MS) return { resuelta: null, salio, motivo };
+
+      const r = await this.preguntarAGoogle(`${textoDeVia(via)} ${forma} ${textoDeVia(otra)}`, 'direcciones', {
+        limiteMs: queda,
+        soloCruce: true,
+      });
+      salio = true;
+      motivo = r.motivo;
+      if (r.resuelta) {
+        await this.guardarEnCache(clave, r.resuelta);
+        return { resuelta: r.resuelta, salio, forma, motivo };
+      }
+      // Google falló o no hubo tiempo: no es un «no existe», no se guarda.
+      if (r.motivo !== 'sin_resultado' && r.motivo !== 'descartada') return { resuelta: null, salio, motivo };
+    }
+    await this.guardarEnCache(clave, null);
+    return { resuelta: null, salio, motivo };
+  }
+
+  /**
+   * Una consulta a Google. Toda consulta de dirección pasa por aquí, y aquí
+   * se anota como pagada.
+   *
+   * `limiteMs` recorta la espera cuando queda menos del tope total de la
+   * resolución. `soloCruce` es para las esquinas (02/12/2026): la respuesta
+   * solo vale si Google la da como cruce (`intersection`) o si es una
+   * dirección que se puede leer —y entonces `comprobar` exige que sus vías
+   * sean las pedidas—. Un establecimiento sobre una de las dos calles, o un
+   * punto cuya dirección no se entiende, no es la esquina.
+   */
+  private async preguntarAGoogle(
+    consulta: string,
+    para: 'direcciones' | 'pruebas',
+    opciones: { limiteMs?: number; soloCruce?: boolean } = {},
+  ): Promise<Respuesta> {
+    const espera = Math.min(GeocodingService.TIEMPO_LIMITE_MS, opciones.limiteMs ?? GeocodingService.TIEMPO_LIMITE_MS);
     const caja = this.zones.boundingBox();
 
     const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
@@ -552,7 +755,7 @@ export class GeocodingService implements OnModuleInit {
     void this.anotar({ consultasAGoogle: 1, [para]: 1 });
 
     const control = new AbortController();
-    const temporizador = setTimeout(() => control.abort(), GeocodingService.TIEMPO_LIMITE_MS);
+    const temporizador = setTimeout(() => control.abort(), espera);
 
     let cuerpo: GoogleRespuesta;
     try {
@@ -563,6 +766,15 @@ export class GeocodingService implements OnModuleInit {
       }
       cuerpo = (await respuesta.json()) as GoogleRespuesta;
     } catch (error) {
+      /*
+       * Se cortó porque se acabó el tope de toda la resolución, no porque
+       * Google tardara sus 4 s (02/12/2026): no es un fallo de Google, y no
+       * puede poner el tablero en «Google no responde».
+       */
+      if (control.signal.aborted && espera < GeocodingService.TIEMPO_LIMITE_MS) {
+        this.logger.warn({ consulta, espera }, 'Se acabó el tiempo para ubicar la dirección: se devuelve lo que haya');
+        return { resuelta: null, motivo: 'sin_respuesta', detalle: 'Se acabó el tiempo de la resolución' };
+      }
       // Red caída o demasiado lento. No es motivo para que falle la carrera:
       // el agente pedirá la ubicación, que además es más precisa.
       this.logger.warn({ error }, 'No se pudo consultar el geocodificador');
@@ -592,7 +804,8 @@ export class GeocodingService implements OnModuleInit {
     // El primero que sirva, no el primero a secas: con una dirección a medias
     // Google suele poner delante el municipio entero.
     for (const candidato of cuerpo.results ?? []) {
-      const point = this.comprobar(consulta, candidato, caja);
+      if (opciones.soloCruce && !esUnCruce(candidato)) continue;
+      const point = this.comprobar(consulta, candidato);
       if (point) {
         return {
           resuelta: {
@@ -692,7 +905,7 @@ export class GeocodingService implements OnModuleInit {
    * Devolver `null` deja la carrera «sin ubicar» y el agente le pide la
    * ubicación al cliente, que además es más precisa.
    */
-  private comprobar(consulta: string, candidato: GoogleResultado, caja: ReturnType<ZonesService['boundingBox']>): Point | null {
+  private comprobar(consulta: string, candidato: GoogleResultado): Point | null {
     if (!candidato.geometry?.location) return null;
     const point: Point = { lat: candidato.geometry.location.lat, lng: candidato.geometry.location.lng };
     const tipos = candidato.types ?? [];
@@ -727,7 +940,9 @@ export class GeocodingService implements OnModuleInit {
      * un rincón sin polígono sigue siendo de Paipa (ver `cobertura`). Google
      * lo dice en el propio resultado; si dice otro municipio, es una calle
      * del mismo nombre en otra parte —`bounds` solo sesga, no limita—. Si no
-     * lo dice, se decide por el rectángulo de la cobertura.
+     * lo dice, se decide por el límite municipal, con la misma tolerancia
+     * que en `cobertura` (02/12/2026): el rectángulo de la cobertura, que
+     * decidía antes, deja pasar las franjas de los municipios vecinos.
      */
     const municipio = municipioDeResultados([candidato]);
     if (municipio) {
@@ -738,8 +953,8 @@ export class GeocodingService implements OnModuleInit {
       return point;
     }
 
-    if (caja && !dentroDe(caja, point)) {
-      this.logger.warn({ consulta, point }, 'El geocodificador salió de la cobertura');
+    if (!cercaDelMunicipio(point, TOLERANCIA_DEL_LIMITE_KM)) {
+      this.logger.warn({ consulta, point }, 'El geocodificador salió del límite municipal');
       return null;
     }
 
@@ -797,8 +1012,7 @@ const TIPOS_PRECISOS = new Set([
  */
 export function diferenciaConLaPedida(pedida: DireccionLeida, hallada: DireccionLeida | null): string | null {
   if (!hallada) return null;
-  const mismoCruce = (cruce: { numero: number; letra?: string }, via: ViaLeida) =>
-    cruce.numero === via.numero && (cruce.letra ?? '') === (via.letra ?? '');
+  // `mismoCruce` (de @tax/shared) compara también el «bis» desde el 02/12/2026.
 
   if (pedida.esquina) {
     const dos = [pedida.via, pedida.esquina];
@@ -826,8 +1040,21 @@ export function diferenciaConLaPedida(pedida: DireccionLeida, hallada: Direccion
   if (pedida.cruce && hallada.cruce) {
     if (pedida.cruce.numero !== hallada.cruce.numero) return 'otra vía que cruza';
     if ((pedida.cruce.letra ?? '') !== (hallada.cruce.letra ?? '')) return 'otra letra en la vía que cruza';
+    // La «17 bis» no es la 17 (02/12/2026): queda media cuadra más allá.
+    if (Boolean(pedida.cruce.bis) !== Boolean(hallada.cruce.bis)) return 'otro «bis» en la vía que cruza';
   }
   return null;
+}
+
+/**
+ * ¿Este resultado puede ser una esquina? (02/12/2026). Solo si Google lo da
+ * como cruce o si su dirección se puede leer; qué vías son lo comprueba
+ * después `comprobar`. Sin esto valía un negocio sobre una de las dos calles,
+ * cuya dirección no se entiende y por eso no se podía rechazar.
+ */
+function esUnCruce(candidato: GoogleResultado): boolean {
+  if (candidato.types?.includes('intersection')) return true;
+  return leerDireccion(candidato.formatted_address ?? '') !== null;
 }
 
 /**
@@ -857,10 +1084,22 @@ export const MUNICIPIO = 'Sogamoso';
 
 export interface Cobertura {
   dentro: boolean;
-  /** Qué lo decidió: una zona, el límite del municipio, Google, o el rectángulo si Google no pudo. */
-  como: 'zona' | 'limite' | 'google' | 'caja';
+  /**
+   * Qué lo decidió: una zona, el límite del municipio, Google, o —si Google
+   * no pudo— la cercanía al límite (`cerca`; hasta el 02/12/2026 era `caja`,
+   * el rectángulo de la cobertura).
+   */
+  como: 'zona' | 'limite' | 'google' | 'cerca';
   municipio: string | null;
 }
+
+/**
+ * Hasta dónde se le cree al límite municipal cuando Google no contesta
+ * (02/12/2026): medio kilómetro por fuera del trazo de OpenStreetMap. Cubre
+ * un trazo corrido y la casa que queda justo en el borde, sin llegar a los
+ * cascos de los municipios vecinos.
+ */
+const TOLERANCIA_DEL_LIMITE_KM = 0.5;
 
 const normalizar = (texto: string) =>
   texto
@@ -871,10 +1110,6 @@ const normalizar = (texto: string) =>
 
 export function esElMunicipio(nombre: string): boolean {
   return normalizar(nombre) === normalizar(MUNICIPIO);
-}
-
-function dentroDe(caja: { south: number; west: number; north: number; east: number }, point: Point): boolean {
-  return point.lat >= caja.south && point.lat <= caja.north && point.lng >= caja.west && point.lng <= caja.east;
 }
 
 /**

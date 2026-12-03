@@ -144,6 +144,8 @@ export class TitularesService {
       titular: {
         telefono: cliente.suprimidoAt ? null : cliente.phone,
         nombre: cliente.name,
+        // Lo que la oficina anotó sobre él: también es un dato suyo.
+        notaDeLaOficina: cliente.notaOperadora,
         clienteDesde: cliente.createdAt,
         autorizacion: cliente.consentVersion
           ? { version: cliente.consentVersion, fecha: cliente.consentAt, canal: cliente.consentChannel }
@@ -224,6 +226,9 @@ export class TitularesService {
         .set({
           phone: `suprimido:${cliente.id}`,
           name: null,
+          notaOperadora: null,
+          notaPor: null,
+          notaEn: null,
           lastLat: null,
           lastLng: null,
           suprimidoAt: new Date(),

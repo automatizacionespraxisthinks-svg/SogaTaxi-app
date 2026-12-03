@@ -12,7 +12,7 @@ import {
   permisosDelRol,
 } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
-import { roles, sessions, users } from '../../db/schema';
+import { roles, sessions, userRecoveryCodes, users } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { hashSecret } from '../../common/crypto';
 import { loadEnv } from '../../config/env';
@@ -153,7 +153,7 @@ export class UsersAdminService {
 
       const rol = await rolConPoder(db, rolPedido);
       if (!cabeEn(rol.permisos, actor.permissions)) {
-        throw new AppError('FORBIDDEN', `No puedes dar el rol «${rol.name}»: tiene permisos que tu rol no tiene`);
+        throw new AppError('FORBIDDEN', `No puede dar el rol «${rol.name}»: tiene permisos que su rol no tiene`);
       }
       if (rol.key !== ROL_ADMINISTRADOR) await this.comprobarCupo(db);
       if (rol.key !== ROL_OPERADOR) await this.identity.confirmarConSegundoFactor(db, actor.id, input.codigo);
@@ -199,7 +199,7 @@ export class UsersAdminService {
     actor: ActorConPermisos,
   ): Promise<void> {
     if (userId === actor.id) {
-      throw new AppError('FORBIDDEN', 'No puedes cambiar tu propio rol: pídeselo a otro administrador');
+      throw new AppError('FORBIDDEN', 'No puede cambiar su propio rol: pídaselo a otro administrador');
     }
 
     await this.db.transaction(async (tx) => {
@@ -211,7 +211,7 @@ export class UsersAdminService {
       if (nuevo.key === usuario.role) return;
 
       if (!cabeEn(nuevo.permisos, actor.permissions)) {
-        throw new AppError('FORBIDDEN', `No puedes dar el rol «${nuevo.name}»: tiene permisos que tu rol no tiene`);
+        throw new AppError('FORBIDDEN', `No puede dar el rol «${nuevo.name}»: tiene permisos que su rol no tiene`);
       }
       if (usuario.active && usuario.role === ROL_ADMINISTRADOR) {
         await this.comprobarQueQuedaAdministrador(db, userId);
@@ -250,7 +250,7 @@ export class UsersAdminService {
    */
   async setActive(userId: string, active: boolean, actor: ActorConPermisos): Promise<void> {
     if (userId === actor.id) {
-      throw new AppError('FORBIDDEN', 'No puedes desactivar tu propia cuenta');
+      throw new AppError('FORBIDDEN', 'No puede desactivar su propia cuenta');
     }
 
     await this.db.transaction(async (tx) => {
@@ -350,6 +350,50 @@ export class UsersAdminService {
   }
 
   /**
+   * Reinicia el segundo factor de otra persona (03/12/2026): perdió o cambió
+   * el celular. Pide el código de la aplicación de quien lo hace, no vale
+   * sobre uno mismo ni sobre quien tenga más permisos, cierra las sesiones de
+   * esa persona y queda en la bitácora. Su contraseña no cambia: al entrar
+   * con ella tendrá que activar el segundo factor otra vez y guardar códigos
+   * de respaldo nuevos.
+   */
+  async reiniciarSegundoFactor(userId: string, codigo: string | undefined, actor: ActorConPermisos): Promise<void> {
+    if (userId === actor.id) {
+      throw new AppError('FORBIDDEN', 'No puede reiniciar su propio segundo factor: pídaselo a otro administrador');
+    }
+    await this.db.transaction(async (tx) => {
+      const db = tx as unknown as Database;
+      const usuario = await this.gestionable(db, userId, actor);
+      await this.identity.confirmarConSegundoFactor(db, actor.id, codigo);
+      await tx
+        .update(users)
+        .set({ totpEnabled: false, totpSecretEncrypted: null, totpLastCounter: null })
+        .where(eq(users.id, userId));
+      // Los códigos de respaldo eran del segundo factor anterior.
+      await tx.delete(userRecoveryCodes).where(eq(userRecoveryCodes.userId, userId));
+      await tx
+        .update(sessions)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role,
+          action: 'Reinició el segundo factor de un usuario',
+          entity: 'users',
+          entityId: usuario.email,
+          before: { segundoFactor: usuario.totpEnabled },
+          after: { segundoFactor: false },
+          ip: actor.ip,
+        },
+        db,
+      );
+    });
+    this.logger.log({ userId, actor: actor.name }, 'Segundo factor reiniciado');
+  }
+
+  /**
    * El usuario, si `actor` puede gestionarlo: que no tenga permisos que el
    * actor no tiene. Un supervisor no desactiva ni le reinicia la contraseña a
    * un administrador.
@@ -364,7 +408,7 @@ export class UsersAdminService {
 
     if (!fila) throw new AppError('NOT_FOUND', 'El usuario no existe');
     if (!cabeEn(permisosDelRol(fila.rol), actor.permissions)) {
-      throw new AppError('FORBIDDEN', `${fila.user.name} tiene permisos que tu rol no tiene: no puedes gestionarlo`);
+      throw new AppError('FORBIDDEN', `${fila.user.name} tiene permisos que su rol no tiene: no puede gestionarlo`);
     }
     return fila.user;
   }
@@ -378,7 +422,7 @@ export class UsersAdminService {
     ).rows as [{ otros: number }];
 
     if (otros === 0) {
-      throw new AppError('LAST_ADMIN', 'Es el único administrador activo: nombra a otro antes de quitarle el rol');
+      throw new AppError('LAST_ADMIN', 'Es el único administrador activo: nombre a otro antes de quitarle el rol');
     }
   }
 
@@ -393,7 +437,7 @@ export class UsersAdminService {
     if (activos >= this.env.MAX_OPERADORES) {
       throw new AppError(
         'OPERATOR_LIMIT_REACHED',
-        `Ya hay ${activos} usuarios activos sin contar administradores, y el máximo es ${this.env.MAX_OPERADORES}. Desactiva a alguien que ya no esté en la oficina para dar de alta a otro.`,
+        `Ya hay ${activos} usuarios activos sin contar administradores, y el máximo es ${this.env.MAX_OPERADORES}. Desactive a alguien que ya no esté en la oficina para dar de alta a otro.`,
       );
     }
   }

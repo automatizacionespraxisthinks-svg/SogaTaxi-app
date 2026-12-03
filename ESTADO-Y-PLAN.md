@@ -1,6 +1,6 @@
 # SogaTaxi — Diagnóstico y plan de trabajo
 
-Corte: 24/11/2026. Fuentes: `Reporte-estado-SogaTaxi-2026-11-24.pdf`, README,
+Corte: 24/11/2026. Fuentes: `Reporte-estado-SogaTaxi-2026-11-24.pdf` (movido el 03/12/2026 a `../archivo-retirado-de-SogaTaxi-app/`), README,
 DESPLIEGUE, revisión del código y verificación local.
 
 ## 1. Dónde estamos
@@ -262,6 +262,22 @@ app y su propia instalación. Este repositorio es solo SogaTaxi.
     salir en vivo.
   - Deja 600 conductores de prueba inactivos (códigos 9001 a 9600,
     `es_prueba`) en la base de desarrollo.
+  - **Repetida el 03/12**, con el rastreo empacado, las rondas por casco
+    urbano y vereda y los trabajos nuevos de cada minuto:
+
+    | | 300 conductores, 20 carreras/min | 600 conductores, 60 carreras/min |
+    | --- | --- | --- |
+    | Posición en hora pico, p95 / máximo | 73 ms / 130 ms | 151 ms / 435 ms |
+    | Posiciones fallidas | 0 de 25.460 | 0 de 51.034 |
+    | De crear la carrera a la primera oferta, p95 | 301 ms | 1.103 ms |
+    | Carreras que llegaron a un teléfono | 40 de 40 | 120 de 120 |
+    | Memoria de la API | 233 a 340 MB | 284 a 470 MB |
+
+    La primera oferta tarda más que el 25/11 (159 → 301 ms y 219 →
+    1.103 ms), pero sigue lejos del objetivo de 3 s. Sin errores del
+    despacho en el registro. La prueba ahora copia el código actual del
+    conductor 101 a la flota de prueba: la del 25/11 tenía el PIN viejo de
+    cuatro dígitos y ya no entraba.
 - **Límite de peticiones, corregido el 25/11:** se contaba por IP, y los
   operadores móviles sacan a muchos teléfonos por la misma. Ahora cada
   conductor tiene su propio tope (`common/limite.ts`); los accesos siguen

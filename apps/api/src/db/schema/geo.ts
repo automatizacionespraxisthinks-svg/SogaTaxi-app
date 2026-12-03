@@ -63,6 +63,8 @@ export const dispatchSettings = pgTable('dispatch_settings', {
   /** Siempre 1: la API escribe y lee solo esa fila. */
   id: integer('id').primaryKey().default(1),
   rondas: jsonb('rondas').$type<WaveConfig[]>().notNull(),
+  /** Las rondas de las veredas (03/12/2026). Vacío = las de fábrica. */
+  rondasRurales: jsonb('rondas_rurales').$type<WaveConfig[]>(),
   /** Taxis a avisar cuando no hay ninguno dentro del tope; 0 lo apaga. */
   lejanosCandidatos: integer('lejanos_candidatos').notNull(),
   lejanosKm: doublePrecision('lejanos_km').notNull(),

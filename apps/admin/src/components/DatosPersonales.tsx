@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Download, Search, ShieldCheck, UserX } from 'lucide-react';
-import { formatDateTime } from '@tax/shared';
+import { diaLocal, formatDateTime } from '@tax/shared';
 import { Banner, Button, Card, CardHeader, Field, Input, Modal, SectionLabel, StatusPill, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 
@@ -63,10 +63,12 @@ export function DatosPersonales() {
       const archivo = new Blob([JSON.stringify(datos, null, 2)], { type: 'application/json' });
       const enlace = document.createElement('a');
       enlace.href = URL.createObjectURL(archivo);
-      enlace.download = `datos-cliente-${new Date().toISOString().slice(0, 10)}.json`;
+      // El día en Colombia (03/12/2026): con `toISOString` salía el de mañana
+      // a partir de las siete de la noche.
+      enlace.download = `datos-cliente-${diaLocal(new Date())}.json`;
       enlace.click();
       URL.revokeObjectURL(enlace.href);
-      push({ tone: 'positive', title: 'Datos descargados', description: 'Entrégaselos al titular por el canal en que los pidió.' });
+      push({ tone: 'positive', title: 'Datos descargados', description: 'Entrégueselos al titular por el canal en que los pidió.' });
     } catch (causa) {
       push({ tone: 'critical', title: 'No se pudieron descargar', description: causa instanceof ApiError ? causa.message : undefined });
     } finally {
@@ -233,7 +235,7 @@ function ConfirmarSupresion({
     >
       <div className="space-y-4">
         {titular.abiertas > 0 ? (
-          <Banner tone="warning">Tiene una carrera abierta: espera a que termine o cancélala primero.</Banner>
+          <Banner tone="warning">Tiene una carrera abierta: espere a que termine o cancélela primero.</Banner>
         ) : null}
         <SectionLabel>{titular.telefono}</SectionLabel>
         <Field label="Motivo o número de la solicitud" htmlFor="motivo-supresion">
@@ -245,7 +247,7 @@ function ConfirmarSupresion({
             onChange={(e) => setMotivo(e.target.value)}
           />
         </Field>
-        <Field label="Escribe SUPRIMIR para confirmar" htmlFor="confirmar-supresion" error={error ?? undefined}>
+        <Field label="Escriba SUPRIMIR para confirmar" htmlFor="confirmar-supresion" error={error ?? undefined}>
           <Input id="confirmar-supresion" value={confirmacion} onChange={(e) => setConfirmacion(e.target.value)} />
         </Field>
       </div>

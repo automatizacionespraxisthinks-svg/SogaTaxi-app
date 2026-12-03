@@ -31,10 +31,14 @@ export interface ApiRide {
   status: RideStatus;
   version: number;
   createdAt: string;
+  scheduledFor?: string | null;
+  scheduledLeadMinutes?: number | null;
+  reservadaEn?: string | null;
   customerName: string | null;
   customerPhone: string;
   customerId?: string;
   customerEsPrueba?: boolean;
+  notaDelCliente?: { texto: string; por: string | null; en: string | null } | null;
   pickupText: string;
   pickupReference: string | null;
   pickupLat: number | null;
@@ -43,6 +47,8 @@ export interface ApiRide {
   dropoffLat: number | null;
   dropoffLng: number | null;
   zoneId: string | null;
+  /** Ausente si la API todavía no se ha actualizado. */
+  ambito?: 'urbano' | 'rural';
   vehicleType: VehicleType;
   passengers: number;
   /** Ausente si la API todavía no se ha actualizado: efectivo. */
@@ -119,6 +125,8 @@ export interface ApiDriver {
   licenseExpiresOn?: string | null;
   licenseRestriction?: string | null;
   tieneCedula?: boolean;
+  codigoDeAccesoEn?: string | null;
+  codigoDeAccesoPor?: string | null;
   papelesVence?: string | null;
   extra?: Record<string, string>;
   moviles?: {
@@ -171,10 +179,14 @@ export function toRide(row: ApiRide): Ride {
     status: row.status,
     version: row.version,
     createdAt: row.createdAt,
+    scheduledFor: row.scheduledFor ?? undefined,
+    scheduledLeadMinutes: row.scheduledLeadMinutes ?? undefined,
+    reservadaEn: row.reservadaEn ?? undefined,
     customerPhone: row.customerPhone,
     customerName: row.customerName ?? 'Sin nombre',
     customerId: row.customerId,
     customerEsPrueba: row.customerEsPrueba,
+    notaDelCliente: row.notaDelCliente,
     pickup: {
       text: row.pickupText,
       reference: row.pickupReference ?? undefined,
@@ -193,6 +205,7 @@ export function toRide(row: ApiRide): Ride {
         }
       : undefined,
     zoneId: row.zoneId ?? '',
+    ambito: row.ambito,
     vehicleType: row.vehicleType,
     passengers: row.passengers,
     pagoElectronico: row.pagoElectronico ?? false,
@@ -272,6 +285,8 @@ export function toDriver(row: ApiDriver): Driver {
     licenciaVence: row.licenseExpiresOn ?? undefined,
     licenciaRestriccion: row.licenseRestriction ?? undefined,
     tieneCedula: row.tieneCedula ?? false,
+    codigoDeAccesoEn: row.codigoDeAccesoEn ?? null,
+    codigoDeAccesoPor: row.codigoDeAccesoPor ?? null,
     papelesVence: row.papelesVence ?? null,
     extra: row.extra ?? {},
     moviles: (row.moviles ?? []).map((m) => ({

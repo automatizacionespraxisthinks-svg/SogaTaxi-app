@@ -46,8 +46,14 @@ const envSchema = z.object({
   /** Webhooks hacia n8n, firmados con HMAC-SHA256 (§7.1). */
   N8N_WEBHOOK_URL: z.string().url().optional(),
   N8N_WEBHOOK_SECRET: z.string().min(32).optional(),
-  /** Reintentos del relay del outbox: 1 s → 15 min, 10 intentos. */
-  OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(10),
+  /**
+   * Cuánto tiempo se insiste con un aviso hacia n8n (03/12/2026). Se
+   * reintenta a 1, 2, 4… segundos y luego cada minuto, mientras el aviso
+   * sirva; pasado este plazo se descarta, porque llegaría tarde al cliente.
+   * Reemplaza a `OUTBOX_MAX_ATTEMPTS` (10 intentos, unos 17 minutos), que se
+   * ignora si sigue puesta.
+   */
+  OUTBOX_MAX_AGE_MINUTES: z.coerce.number().int().min(5).max(1440).default(30),
 
   /**
    * Web Push (ADR-07): despierta la PWA instalada cuando el socket está
@@ -143,7 +149,9 @@ const envSchema = z.object({
   PUBLIC_ORIGINS: z
     .string()
     .default('http://localhost:5173,http://localhost:5174')
-    .transform((value) => value.split(',').map((origin) => origin.trim()).filter(Boolean)),
+    // Sin la barra final (03/12/2026): el navegador manda `Origin` sin ella, y
+    // «https://panel.ejemplo/» en la variable no casaba con nada (ni en CORS).
+    .transform((value) => value.split(',').map((origin) => origin.trim().replace(/\/+$/, '')).filter(Boolean)),
 
   /**
    * Posición: hasta qué antigüedad cuenta como «reciente» (§5.2).
@@ -188,6 +196,13 @@ const envSchema = z.object({
   POSITION_SAMPLE_RIDE_SECONDS: z.coerce.number().int().min(1).max(600).default(10),
   POSITION_SAMPLE_IDLE_SECONDS: z.coerce.number().int().min(1).max(900).default(30),
   /**
+   * Además del tiempo, se guarda una lectura cada vez que el taxi se aleja
+   * estos metros de la última guardada (02/12/2026): así la línea del rastreo
+   * sigue la calle y dobla en la esquina. Los dos de arriba quedan para el
+   * taxi quieto. Cero lo apaga y vuelve al guardado solo por tiempo.
+   */
+  POSITION_SAMPLE_DISTANCE_METERS: z.coerce.number().int().min(0).max(1000).default(20),
+  /**
    * Minutos que tienen que pasar desde «Pasajero a bordo» para poder
    * finalizar. Una carrera de dos minutos en Paipa no existe: si aparece, es
    * un conductor cerrando carreras que no hizo.
@@ -205,13 +220,20 @@ const envSchema = z.object({
    * Borrado del histórico de GPS (§9.3).
    *
    * La tabla `driver_positions` es el recorrido minuto a minuto de toda la
-   * plantilla, así que no se guarda más de lo necesario. El plazo del
-   * documento son seis meses, y el propio documento lo marca «a confirmar
-   * con la empresa»: cambiarlo es una decisión suya, no del código.
+   * plantilla. El documento proponía seis meses «a confirmar con la
+   * empresa»; la empresa decidió guardarlo diez años (02/12/2026). Ojo con
+   * el disco: ver «Purga del GPS» en el README.
    */
-  POSITION_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(180),
+  POSITION_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(3650),
   /** Fotos del lugar que manda el cliente: puede verse su casa (§9.3). */
   PHOTO_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  /**
+   * Días sin abrir turno tras los que la sesión del conductor se cierra sola
+   * y tiene que volver a entrar con su cédula y su código (02/12/2026).
+   */
+  DRIVER_SESSION_IDLE_DAYS: z.coerce.number().int().min(1).max(365).default(15),
+  /** Mensajes entre la oficina y los conductores (02/12/2026). */
+  MESSAGE_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
   /** Filas por lote. Pequeño para no inflar el WAL ni retener bloqueos. */
   POSITION_PURGE_BATCH: z.coerce.number().int().min(100).max(50_000).default(5_000),
   /** Pausa entre lotes: deja respirar al despacho y a autovacuum. */
@@ -231,9 +253,10 @@ const envSchema = z.object({
    * consulta (`GET /v1/app/conductor-android`). Al subir un APK nuevo se
    * cambian el número y, si hace falta, el enlace.
    *
-   * `APP_ANDROID_MIN_VERSION_CODE`: por debajo de esa, la app no deja abrir
-   * turno hasta actualizar. Para cuando una versión vieja ya no se entiende
-   * con la API.
+   * Cada versión publicada es obligatoria (decisión del 03/12/2026): por
+   * debajo de ella la app no deja ABRIR turno hasta actualizar; la carrera o
+   * el turno en curso no se cortan. `APP_ANDROID_MIN_VERSION_CODE` solo sirve
+   * para dar margen con una mínima más baja.
    */
   APP_ANDROID_VERSION_CODE: z.coerce.number().int().min(1).optional(),
   APP_ANDROID_VERSION_NAME: z.string().max(40).optional(),
@@ -259,6 +282,16 @@ const envSchema = z.object({
       code: 'custom',
       path: ['APP_ANDROID_URL'],
       message: 'El enlace de descarga de la app tiene que ser HTTPS',
+    });
+  }
+
+  // Sin PUBLIC_ORIGINS se usaban los de localhost sin avisar (03/12/2026):
+  // el panel y la PWA de verdad quedaban fuera, y localhost dentro.
+  if (env.PUBLIC_ORIGINS.length === 0 || env.PUBLIC_ORIGINS.some((origen) => !origen.startsWith('https://'))) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['PUBLIC_ORIGINS'],
+      message: 'En producción, PUBLIC_ORIGINS tiene que traer las direcciones https:// del panel y de la app del conductor',
     });
   }
 

@@ -27,7 +27,7 @@ const APARTADOS = [
   { code: '102', plate: 'TQR118' },
   { code: '103', plate: 'SVM903' },
 ];
-const PIN = '4821';
+const PIN = 'SG4821';
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 let apiKey = '';
@@ -93,7 +93,7 @@ async function loQueVeElConductor(token: string): Promise<Activa> {
 async function esperarOferta(rideId: string): Promise<void> {
   for (let i = 0; i < 40; i++) {
     const d = await call(`/v1/rides/${rideId}`, { apiKey: true });
-    if (((d.body as { offers?: unknown[] }).offers ?? []).length > 0) return;
+    if ((d.body as { status?: string }).status === 'NOTIFIED' && ((d.body as { offers?: unknown[] }).offers ?? []).length > 0) return;
     await new Promise((r) => setTimeout(r, 200));
   }
 }

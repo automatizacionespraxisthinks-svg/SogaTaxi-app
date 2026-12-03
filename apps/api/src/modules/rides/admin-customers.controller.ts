@@ -15,11 +15,11 @@ const buscarSchema = z.object({
     .trim()
     .transform((v) => v.replace(/[^\d+]/g, ''))
     .transform((v) => (v.startsWith('+') ? v : v.length === 10 ? `+57${v}` : `+${v}`))
-    .refine((v) => /^\+\d{8,15}$/.test(v), 'Escribe el número completo, por ejemplo 310 123 4567'),
+    .refine((v) => /^\+\d{8,15}$/.test(v), 'Escriba el número completo, por ejemplo 310 123 4567'),
 });
 
 const supresionSchema = z.object({
-  motivo: z.string().trim().min(5, 'Escribe el motivo o el número de la solicitud').max(200),
+  motivo: z.string().trim().min(5, 'Escriba el motivo o el número de la solicitud').max(200),
 });
 
 /**

@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { asc, eq } from 'drizzle-orm';
 import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
 import {
+  ambitoDelPunto,
+  type Ambito,
   AJUSTES_DESPACHO_DE_FABRICA,
   type AjustesDespacho,
   ZONA_CERCANA_MAX_KM,
@@ -74,6 +76,9 @@ export class ZonesService implements OnModuleInit {
     this.ajustes = fila
       ? {
           rondas: [...fila.rondas].sort((a, b) => a.wave - b.wave) as AjustesDespacho['rondas'],
+          rondasRurales: [...(fila.rondasRurales ?? AJUSTES_DESPACHO_DE_FABRICA.rondasRurales)].sort(
+            (a, b) => a.wave - b.wave,
+          ) as AjustesDespacho['rondasRurales'],
           lejanos: { candidatos: fila.lejanosCandidatos, hastaKm: fila.lejanosKm, margenKm: fila.lejanosMargenKm },
           posicionMaximaMin: fila.posicionMaximaMin,
         }
@@ -137,9 +142,14 @@ export class ZonesService implements OnModuleInit {
     // Sin zonas (se pueden quitar todas, 30/11/2026), el municipio entero.
     if (puntos.length === 0) return CAJA_DEL_MUNICIPIO;
 
+    /*
+     * Siempre con el municipio entero dentro (03/12/2026): con una sola zona
+     * dibujada —el Centro— el rectángulo era el casco, y el geocodificador
+     * buscaba las direcciones de las veredas con el sesgo puesto en el pueblo.
+     */
     // GeoJSON va en [lng, lat].
-    const lngs = puntos.map(([lng]) => lng);
-    const lats = puntos.map(([, lat]) => lat);
+    const lngs = [...puntos.map(([lng]) => lng), CAJA_DEL_MUNICIPIO.west, CAJA_DEL_MUNICIPIO.east];
+    const lats = [...puntos.map(([, lat]) => lat), CAJA_DEL_MUNICIPIO.south, CAJA_DEL_MUNICIPIO.north];
 
     return {
       south: Math.min(...lats),
@@ -191,8 +201,24 @@ export class ZonesService implements OnModuleInit {
     return this.ajustes;
   }
 
-  /** Los parámetros de la ronda N. */
-  waveConfig(wave: 1 | 2 | 3): WaveConfig {
-    return this.ajustes.rondas.find((r) => r.wave === wave) ?? AJUSTES_DESPACHO_DE_FABRICA.rondas[wave - 1]!;
+  /** Los parámetros de la ronda N: los del casco urbano o los de las veredas. */
+  waveConfig(wave: 1 | 2 | 3, ambito: Ambito = 'urbano'): WaveConfig {
+    const clave = ambito === 'rural' ? 'rondasRurales' : 'rondas';
+    return this.ajustes[clave].find((r) => r.wave === wave) ?? AJUSTES_DESPACHO_DE_FABRICA[clave][wave - 1]!;
+  }
+
+  /**
+   * Casco urbano o vereda (03/12/2026): la misma regla del panel
+   * (`ambitoDelPunto`). Aquí solo llegan puntos ya aceptados como del
+   * municipio, así que lo que no es casco es vereda y nada queda por fuera.
+   */
+  ambito(point: Point): Ambito {
+    return ambitoDelPunto(
+      point,
+      this.cache.map((z) => ({
+        kind: z.kind,
+        polygon: (z.polygon.coordinates[0] ?? []).map(([lng, lat]) => ({ lat, lng })),
+      })),
+    );
   }
 }

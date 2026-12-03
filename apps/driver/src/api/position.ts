@@ -40,13 +40,35 @@ export interface PositionWatcher {
   flush: () => void;
   /** Última posición conocida, para adjuntarla a los comandos de la carrera. */
   last: () => { lat: number; lng: number } | undefined;
+  /**
+   * Vuelve a pedirle la ubicación al teléfono (02/12/2026): el conductor dice
+   * que ya la activó en Ajustes, y el vigilante que falló por falta de
+   * permiso no se entera solo.
+   */
+  reintentar: () => void;
 }
+
+/**
+ * Cómo está la ubicación del conductor (02/12/2026). Antes solo salía un
+ * mensaje que se iba, y la pantalla seguía diciendo «Esperando carrera»
+ * aunque sin ubicación no le llegara ninguna.
+ *
+ *  - `negada`: el teléfono no deja leerla; hay que ir a Ajustes.
+ *  - `sin_senal`: hay permiso, pero no llega ninguna lectura.
+ */
+export type EstadoDeUbicacion = 'ok' | 'negada' | 'sin_senal';
+
+/** Cuánto sin una sola lectura, con la pantalla a la vista, es «sin señal». */
+// Un minuto, como en Android (03/12/2026): con 30 s avisaba por un túnel.
+const SIN_SENAL_MS = 60_000;
 
 /** Punto de respaldo SOLO en desarrollo, cuando el navegador niega el GPS. */
 const DEV_FALLBACK = { lat: 5.7148, lng: -72.9279 };
 
 export function watchPosition(options: {
   onError?: (message: string) => void;
+  /** Cada cambio de estado de la ubicación, una vez por cambio. */
+  onEstado?: (estado: EstadoDeUbicacion) => void;
   onSent?: () => void;
   /** Cada lectura del GPS, también las que no toca enviar. */
   onPosition?: (point: { lat: number; lng: number }) => void;
@@ -61,9 +83,23 @@ export function watchPosition(options: {
   let rideId: string | undefined;
   let lastPoint: { lat: number; lng: number } | undefined;
   let lastAccuracy: number | undefined;
+  /** Cuándo se tomó `lastPoint`: al volver al frente solo se reenvía si es reciente. */
+  let lastPointAt = 0;
   let lastSentAt = 0;
   let watchId: number | undefined;
   let fallbackTimer: number | undefined;
+  /** Cuándo llegó la última lectura del GPS, y si hay una consulta en vuelo. */
+  let lastReadingAt = 0;
+  let consultando = false;
+  let latido: number | undefined;
+  let iniciadoEn = Date.now();
+  let estado: EstadoDeUbicacion = 'ok';
+
+  const pasarA = (nuevo: EstadoDeUbicacion) => {
+    if (nuevo === estado) return;
+    estado = nuevo;
+    options.onEstado?.(nuevo);
+  };
 
   const intervalMs = () =>
     (rideId ? options.intervals().ride : options.intervals().idle) * 1000;
@@ -74,7 +110,9 @@ export function watchPosition(options: {
     void api
       .post('/v1/driver/position', {
         point,
-        accuracyMeters: accuracyMeters ? Math.round(accuracyMeters) : undefined,
+        // El servidor rechaza más de 5000 m; recortado, como en Android: sin
+        // el tope, un teléfono ubicado solo por antenas no enviaba ninguna.
+        accuracyMeters: accuracyMeters ? Math.min(5000, Math.round(accuracyMeters)) : undefined,
         rideId,
       })
       .then(() => options.onSent?.())
@@ -85,41 +123,85 @@ export function watchPosition(options: {
       });
   };
 
-  const report = (lat: number, lng: number, accuracyMeters?: number) => {
+  /** `real`: salió del GPS. El punto fijo de desarrollo no cuenta como señal. */
+  const report = (lat: number, lng: number, accuracyMeters?: number, real = true) => {
     // Se recuerda siempre, aunque toque no enviarla todavía: los comandos de
     // la carrera la necesitan para registrar dónde estaba el conductor.
     lastPoint = { lat, lng };
+    lastPointAt = Date.now();
     lastAccuracy = accuracyMeters;
+    if (real) {
+      lastReadingAt = Date.now();
+      pasarA('ok');
+    }
     options.onPosition?.(lastPoint);
 
     if (Date.now() - lastSentAt < intervalMs()) return;
     enviar(lastPoint, accuracyMeters);
   };
 
-  if ('geolocation' in navigator) {
-    watchId = navigator.geolocation.watchPosition(
+  const vigilar = () =>
+    navigator.geolocation.watchPosition(
       (position) =>
         report(position.coords.latitude, position.coords.longitude, position.coords.accuracy),
       (error) => {
-        options.onError?.(
-          error.code === error.PERMISSION_DENIED
-            ? 'Sin permiso de ubicación: la oficina no puede ofrecerte carreras.'
-            : 'No se pudo leer el GPS.',
-        );
+        // Sin permiso o sin GPS, la última lectura deja de valer (02/12/2026):
+        // antes se seguía adjuntando a «Llegué» y reenviando al volver a la
+        // pantalla como si fuera de ahora. Un tiempo agotado no la borra: con
+        // el taxi quieto pasa sin que el GPS esté fallando.
+        if (error.code !== error.TIMEOUT) lastPoint = undefined;
+        // Ya no es un mensaje que se va: la pantalla del turno lo dice
+        // mientras dure, con lo que hay que hacer.
+        if (error.code === error.PERMISSION_DENIED) pasarA('negada');
+        else if (error.code === error.POSITION_UNAVAILABLE) pasarA('sin_senal');
 
         // En desarrollo se reporta un punto fijo para poder probar el
         // despacho sin GPS. En producción no: una posición inventada haría
         // que el despacho ofreciera carreras a quien no está ahí.
         if (import.meta.env.DEV && fallbackTimer === undefined) {
           fallbackTimer = window.setInterval(
-            () => report(DEV_FALLBACK.lat, DEV_FALLBACK.lng),
+            () => report(DEV_FALLBACK.lat, DEV_FALLBACK.lng, undefined, false),
             5_000,
           );
-          report(DEV_FALLBACK.lat, DEV_FALLBACK.lng);
+          report(DEV_FALLBACK.lat, DEV_FALLBACK.lng, undefined, false);
         }
       },
       { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 },
     );
+
+  if ('geolocation' in navigator) {
+    watchId = vigilar();
+    /*
+     * Con el taxi quieto el navegador puede pasar minutos sin entregar una
+     * lectura —solo avisa cuando la posición cambia—, y entonces no se
+     * enviaba nada (02/12/2026). El conductor parqueado, con la aplicación
+     * abierta, se iba quedando con la ubicación vieja, y a los veinte minutos
+     * se le cerraba el turno. Si pasan diez segundos sin lectura y la
+     * pantalla está a la vista, se le pide una al GPS: es una lectura de
+     * verdad, no la anterior repetida.
+     */
+    latido = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      // Medio minuto sin una sola lectura, con la pantalla a la vista y el
+      // permiso dado: se le dice al conductor. Se quita con la primera que llegue.
+      if (estado === 'ok' && Date.now() - Math.max(lastReadingAt, iniciadoEn) > SIN_SENAL_MS) {
+        pasarA('sin_senal');
+      }
+      if (consultando) return;
+      if (Date.now() - lastReadingAt < 10_000) return;
+      consultando = true;
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          consultando = false;
+          report(position.coords.latitude, position.coords.longitude, position.coords.accuracy);
+        },
+        () => {
+          // Los errores ya los cuenta el vigilante de arriba.
+          consultando = false;
+        },
+        { enableHighAccuracy: true, maximumAge: 5_000, timeout: 10_000 },
+      );
+    }, 5_000);
   } else {
     options.onError?.('Este dispositivo no tiene ubicación.');
   }
@@ -128,6 +210,7 @@ export function watchPosition(options: {
     stop: () => {
       if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
       if (fallbackTimer !== undefined) window.clearInterval(fallbackTimer);
+      if (latido !== undefined) window.clearInterval(latido);
     },
     setRideId: (next) => {
       rideId = next;
@@ -136,10 +219,24 @@ export function watchPosition(options: {
       lastSentAt = 0;
     },
     flush: () => {
-      if (lastPoint) enviar(lastPoint, lastAccuracy);
-      // Sin ninguna lectura todavía: que salga sola la primera que llegue.
+      /*
+       * Solo si la lectura es de hace menos de 15 s (03/12/2026). Al volver
+       * de minutos con la pantalla tapada, la última lectura es de donde
+       * estaba entonces: reenviarla ponía el taxi en el mapa donde ya no
+       * está, y el despacho le ofrecía carreras con esa posición vieja.
+       */
+      if (lastPoint && Date.now() - lastPointAt < 15_000) enviar(lastPoint, lastAccuracy);
+      // Sin lectura reciente: que salga sola la primera nueva que llegue.
       else lastSentAt = 0;
     },
     last: () => lastPoint,
+    reintentar: () => {
+      if (!('geolocation' in navigator)) return;
+      if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
+      // El plazo de «sin señal» vuelve a contar desde ahora.
+      iniciadoEn = Date.now();
+      consultando = false;
+      watchId = vigilar();
+    },
   };
 }

@@ -4,7 +4,7 @@ import { Fingerprint, Search, X } from 'lucide-react';
 import { formatDateTime, formatRelative, hoyLocal, rangoDePeriodo } from '@tax/shared';
 import { Button, Card, EmptyState, Input, Segmented, Skeleton, cn } from '@tax/ui';
 import { api } from '../../api/client';
-import { useAuditVerification, usePlazos, type AuditEntry } from '../../api/queries';
+import { plazoEnPalabras, useAuditVerification, usePlazos, type AuditEntry } from '../../api/queries';
 
 /**
  * Bitácora (29/11/2026): quién hizo qué y cuándo, con filtros.
@@ -234,7 +234,7 @@ export function Bitacora() {
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {[
           { label: 'Fotos del lugar', value: plazos.data ? `Se borran a los ${plazos.data.fotosDias} días` : '—' },
-          { label: 'Recorrido GPS', value: plazos.data ? `Se borra a los ${plazos.data.posicionesDias} días` : '—' },
+          { label: 'Recorrido GPS', value: plazos.data ? `Se borra a los ${plazoEnPalabras(plazos.data.posicionesDias)}` : '—' },
           { label: 'Conversaciones', value: 'Las guarda Chatwoot' },
           { label: 'Carreras y bitácora', value: 'Se conservan' },
         ].map((item) => (

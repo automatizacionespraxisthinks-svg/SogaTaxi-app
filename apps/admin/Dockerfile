@@ -16,6 +16,9 @@ WORKDIR /app
 
 ARG VITE_API_BASE
 ENV VITE_API_BASE=$VITE_API_BASE
+# Sin la dirección de la API no se compila (03/12/2026): el panel saldría
+# apuntando a localhost y en producción no cargaría nada.
+RUN test -n "$VITE_API_BASE" || (echo "Falta el argumento de construcción VITE_API_BASE" >&2 && exit 1)
 
 COPY . .
 RUN pnpm install --frozen-lockfile

@@ -9,9 +9,11 @@ export * from './domain/labels';
 export * from './domain/informes';
 export * from './domain/lugares';
 export {
+  cuadraDe,
   leerDireccion,
   leerVia,
   mismaVia,
+  mismoCruce,
   normalizarDireccion,
   textoDeVia,
   type DireccionLeida,
@@ -21,6 +23,8 @@ export {
 export * from './domain/suspension';
 export * from './domain/enlace-de-mapa';
 export * from './domain/permisos';
+export * from './domain/mensajes';
+export * from './domain/acceso';
 export * from './domain/cancelacion';
 export * from './domain/capacidades';
 export * from './domain/documentos';

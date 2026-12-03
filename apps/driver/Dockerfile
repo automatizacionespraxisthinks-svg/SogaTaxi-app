@@ -18,6 +18,9 @@ ENV VITE_API_BASE=$VITE_API_BASE
 
 COPY . .
 RUN pnpm install --frozen-lockfile
+# Sin la dirección de la API no se construye (03/12/2026): compilada vacía,
+# la PWA le hablaba a su propio dominio y nadie lo notaba hasta producción.
+RUN test -n "$VITE_API_BASE"
 RUN pnpm --filter @tax/shared build && pnpm --filter @tax/driver build
 
 

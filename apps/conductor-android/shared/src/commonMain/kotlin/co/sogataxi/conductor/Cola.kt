@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -67,7 +68,11 @@ object Cola {
                 )
             }
         }.toString()
-        Sesion.encoladas(acciones.size)
+        // Los mensajes a la oficina no son etapas: se ven en su pantalla,
+        // no en el letrero de «etapas sin enviar». Y solo las del conductor
+        // que tiene la sesión (03/12/2026), como la PWA.
+        Sesion.encoladas(etapasDelConductor(acciones))
+        Mensajes.colaCambio()
     }
 
     fun encolar(ruta: String, cuerpo: JsonObject?, nombre: String) {
@@ -94,11 +99,14 @@ object Cola {
             val todas = pendientes()
             val siguiente = todas.firstOrNull { it.dueno == null || it.dueno == Prefs.codigo } ?: break
             try {
-                Api.post(
+                val respuesta = Api.post(
                     siguiente.ruta,
-                    siguiente.cuerpo?.let { analizarJson(it) as? JsonObject },
+                    cuerpoAlEnviar(siguiente),
                     idempotencia = siguiente.id,
                 )
+                if (siguiente.ruta == Mensajes.RUTA) Mensajes.enviado(respuesta as? JsonObject)
+                // «Finalizar» ya entró: un `/me` viejo no la vuelve a poner en curso.
+                RUTA_DE_FINALIZAR.find(siguiente.ruta)?.let { Sesion.finalizadaAqui(it.groupValues[1]) }
                 Diagnostico.evento("Enviada: ${siguiente.nombre}")
             } catch (e: ApiError) {
                 if (e.pasajero || e.status == 401) {
@@ -106,7 +114,11 @@ object Cola {
                     if (huboCambios) Sesion.refrescarLuego()
                     return@withLock false
                 }
-                Sesion.avisar("La oficina no aceptó «${siguiente.nombre}»: ${e.message}")
+                val motivo = e.message ?: "La oficina no la aceptó."
+                // Un mensaje a la oficina rechazado se marca en la conversación
+                // (03/12/2026), como la PWA: no abre el aviso que tapa la pantalla.
+                if (siguiente.ruta == Mensajes.RUTA) Mensajes.fallido(siguiente, motivo)
+                else Sesion.avisar(motivo, "No se registró «${siguiente.nombre}»")
             }
             guardar(pendientes().filterNot { it.id == siguiente.id })
             huboCambios = true
@@ -115,6 +127,50 @@ object Cola {
         pendientes().none { it.dueno == null || it.dueno == Prefs.codigo }
     }
 
+    /** Las etapas de una carrera: llegué, a bordo, finalizar y cancelar. Los mensajes no. */
+    private val RUTA_DE_ETAPA = Regex("^/v1/driver/rides/[^/]+/(arrived|board|finish|cancel)$")
+
+    /** «Finalizar», con el id de la carrera en el primer grupo. */
+    private val RUTA_DE_FINALIZAR = Regex("^/v1/driver/rides/([^/]+)/finish$")
+
+    /** Tope de `haceSeg` en la API (doce horas): más, y rechazaría la etapa entera. */
+    private const val HACE_SEG_MAX = 12 * 3600L
+
+    /**
+     * `haceSeg` (03/12/2026): los segundos desde que el conductor tocó el
+     * botón hasta este envío. La API lo usa como hora real de la etapa. Sin
+     * esto, una carrera hecha entera sin señal llegaba con «a bordo» y
+     * «finalizar» en el mismo segundo y «finalizar» se rechazaba con 409
+     * RIDE_TOO_SHORT. Se calcula en cada intento, no al encolar: lo que
+     * cuenta es cuánto lleva guardada. Las rutas del conductor no usan la
+     * huella de idempotencia de la API, así que cambiar el cuerpo entre
+     * reintentos no choca con la clave.
+     */
+    private fun cuerpoAlEnviar(accion: Accion): JsonObject? {
+        val cuerpo = accion.cuerpo?.let { analizarJson(it) as? JsonObject }
+        if (!RUTA_DE_ETAPA.matches(accion.ruta)) return cuerpo
+        val haceSeg = ((ahoraMs() - accion.en) / 1000).coerceIn(0L, HACE_SEG_MAX)
+        return JsonObject((cuerpo ?: JsonObject(emptyMap())) + ("haceSeg" to JsonPrimitive(haceSeg)))
+    }
+
     /** Al cambiar de conductor: lo de otro no se envía con el token del que entra. */
     fun hayDelConductor(): Boolean = pendientes().any { it.dueno == null || it.dueno == Prefs.codigo }
+
+    /** Si quedan etapas de carrera del conductor; los mensajes a la oficina no cuentan. */
+    fun hayEtapasDelConductor(): Boolean = etapasDelConductor() > 0
+
+    /**
+     * Cuántas etapas del conductor que tiene la sesión quedan sin enviar: el
+     * número del letrero «N etapas sin enviar» (03/12/2026). Antes contaba
+     * también las de otro conductor del mismo celular.
+     */
+    fun etapasDelConductor(acciones: List<Accion> = pendientes()): Int =
+        acciones.count { (it.dueno == null || it.dueno == Prefs.codigo) && it.ruta != Mensajes.RUTA }
+
+    /** Al cambiar de conductor: lo que dejó el que sale, igual que `clearQueueOf` en la PWA. */
+    fun olvidarDe(codigo: String) {
+        val todas = pendientes()
+        val quedan = todas.filterNot { it.dueno == codigo }
+        if (quedan.size != todas.size) guardar(quedan)
+    }
 }

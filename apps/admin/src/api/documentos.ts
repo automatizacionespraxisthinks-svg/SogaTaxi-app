@@ -131,10 +131,12 @@ export interface Carga {
   seDeshace: boolean;
 }
 
-export function useAgenda() {
+/** `activa`: sin el permiso de ver Documentos no se pide (03/12/2026). */
+export function useAgenda(activa = true) {
   return useQuery({
     queryKey: ['documentos', 'agenda'],
     queryFn: () => api.get<Agenda>('/v1/admin/documentos/agenda'),
+    enabled: activa,
     staleTime: 30_000,
     refetchInterval: 5 * 60_000,
   });

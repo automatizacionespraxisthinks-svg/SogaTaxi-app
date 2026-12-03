@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { MAX_DIAS_INFORME, RIDE_STATUSES, diasDelRango } from '@tax/shared';
@@ -43,7 +44,10 @@ const solicitudSchema = z
 @UseGuards(SessionGuard)
 @RequierePermiso('reportes.exportar')
 export class ExportsController {
-  constructor(private readonly exports: ExportsService) {}
+  constructor(
+    private readonly exports: ExportsService,
+    @Inject(AuditService) private readonly audit: AuditService,
+  ) {}
 
   /** Encola la exportación y devuelve su fila, todavía pendiente. */
   @Post()
@@ -68,8 +72,24 @@ export class ExportsController {
 
   /** El archivo, para descargarlo. Solo existe cuando la fila está lista. */
   @Get(':id/file')
-  async archivo(@Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) reply: FastifyReply) {
+  async archivo(
+    @Req() request: FastifyRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
     const { content, fileName, contentType } = await this.exports.archivo(id);
+    // Quién se llevó el archivo (03/12/2026): trae teléfonos de clientes.
+    const user = request.user!;
+    await this.audit.record({
+      actorId: user.id,
+      actorName: user.name,
+      role: user.role,
+      action: 'Descargó una exportación',
+      entity: 'report_exports',
+      entityId: id,
+      after: { archivo: fileName },
+      ip: request.ip,
+    });
     void reply
       .header('content-type', contentType)
       .header('content-disposition', `attachment; filename="${fileName}"`)

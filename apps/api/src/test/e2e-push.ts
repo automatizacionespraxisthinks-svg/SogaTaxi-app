@@ -45,7 +45,7 @@ const API_KEY = process.argv[2] ?? process.env.TAX_API_KEY;
 const FAKE_PORT = 4555;
 
 const DRIVER = { code: '101', plate: 'UBP472' };
-const PIN = '4821';
+const PIN = 'SG4821';
 /** Fijo a propósito: dos accesos con el mismo deben reutilizar el dispositivo. */
 const INSTALL = 'prueba-push-instalacion-fija';
 

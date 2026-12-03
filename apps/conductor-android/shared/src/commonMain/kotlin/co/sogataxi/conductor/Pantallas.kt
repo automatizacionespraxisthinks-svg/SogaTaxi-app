@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -39,12 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -56,11 +57,63 @@ import kotlinx.serialization.json.JsonObject
 
 /* ------------------------------------------------------------------ acceso */
 
+/** El largo del código de acceso: el mismo de la API (`CODIGO_DE_ACCESO_LARGO`). */
+const val CODIGO_DE_ACCESO_LARGO = 6
+
+/** Como lo deja la API: sin espacios ni guiones, en mayúscula, solo letras y números. */
+fun normalizarCodigoDeAcceso(texto: String): String =
+    texto.uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }.take(CODIGO_DE_ACCESO_LARGO)
+
+/**
+ * Seis casillas dibujadas sobre un solo campo de texto: el teclado y el
+ * pegado tratan con un campo normal. Igual que la PWA (`Acceso.tsx`).
+ */
+@Composable
+private fun CasillasDelCodigo(valor: String, alCambiar: (String) -> Unit) {
+    var enfocado by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = valor,
+        onValueChange = { alCambiar(normalizarCodigoDeAcceso(it)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().onFocusChanged { enfocado = it.isFocused },
+        textStyle = TextStyle(color = Color.Transparent),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.Transparent),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            keyboardType = KeyboardType.Ascii,
+        ),
+        decorationBox = { _ ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                repeat(CODIGO_DE_ACCESO_LARGO) { i ->
+                    val activa = enfocado && i == minOf(valor.length, CODIGO_DE_ACCESO_LARGO - 1)
+                    Row(
+                        Modifier.weight(1f).height(56.dp)
+                            .background(Marca.superficie, RoundedCornerShape(10.dp))
+                            .border(if (activa) 2.dp else 1.dp, if (activa) Marca.tinta else Marca.apagado.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            valor.getOrNull(i)?.toString().orEmpty(),
+                            fontSize = 24.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = Marca.tinta,
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
+
+/**
+ * Acceso (02/12/2026): cédula y código de seis caracteres que entrega la
+ * oficina. Quien no tiene la cédula cargada entra con su código de conductor
+ * en el mismo campo. No se deja nada escrito de la vez anterior, como la PWA.
+ */
 @Composable
 fun PantallaAcceso(sesion: EstadoSesion) {
     val escena = rememberCoroutineScope()
     var api by remember { mutableStateOf(Prefs.apiBase) }
-    var codigo by remember { mutableStateOf(Prefs.codigo.orEmpty()) }
+    var codigo by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var enviando by remember { mutableStateOf(false) }
@@ -76,18 +129,18 @@ fun PantallaAcceso(sesion: EstadoSesion) {
             )
         }
         OutlinedTextField(
-            value = codigo, onValueChange = { codigo = it.trim() }, label = { Text("Código de conductor") },
+            value = codigo, onValueChange = { codigo = it.trim() }, label = { Text("Cédula") },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
-        OutlinedTextField(
-            value = pin, onValueChange = { pin = it.filter(Char::isDigit).take(6) }, label = { Text("PIN personal") },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        Text("Código de acceso", color = Marca.tinta, fontWeight = FontWeight.Medium)
+        CasillasDelCodigo(pin) { pin = it }
+        Text(
+            "6 caracteres: números y letras. Las letras se ponen solas en mayúscula.",
+            color = Marca.apagado, fontSize = 14.sp,
         )
         error?.let { Text(it, color = Marca.rojo) }
-        BotonGrande("Entrar", habilitado = !enviando && codigo.isNotBlank() && pin.length >= 4) {
+        BotonGrande("Entrar", habilitado = !enviando && codigo.isNotBlank() && pin.length == CODIGO_DE_ACCESO_LARGO) {
             enviando = true
             error = null
             Prefs.apiBase = api
@@ -96,6 +149,7 @@ fun PantallaAcceso(sesion: EstadoSesion) {
                 enviando = false
             }
         }
+        Text("¿No tienes tu código? Pídelo en la oficina.", color = Marca.tinta, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Text(
             "Este celular queda registrado en tu cuenta. Si lo pierdes, avisa a la oficina para que lo revoquen.",
             color = Marca.apagado, fontSize = 14.sp,
@@ -213,10 +267,30 @@ private fun CambiarConductor() {
 
 /* ---------------------------------------------------------------- en turno */
 
+/** Cuándo arrancó la app: antes de eso no hay lecturas que echar de menos. */
+private val arranqueEn = ahoraMs()
+
+/** Cuánto sin una sola lectura, con la app a la vista, es «no llega tu ubicación». */
+private const val SIN_SENAL_MS = 60_000L
+
+/** La «x» de un aviso: lo quita de la pantalla, no arregla el problema. */
+@Composable
+private fun Cerrar(color: Color, alCerrar: () -> Unit) {
+    Text(
+        "✕", color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.clickable(onClickLabel = "Quitar este aviso", onClick = alCerrar)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
 @Composable
 fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
     val escena = rememberCoroutineScope()
     val enPausa = sesion.fase == Fase.PAUSA
+    // Sanción automática en curso (03/12/2026): la pausa no se puede quitar
+    // y, al cumplirse, vuelve a recibir carreras solo.
+    val suspendido = enPausa && sesion.suspendidoHasta != null
+    val horaDeVuelta = sesion.suspendidoHasta?.let { horaDelMensaje(it) }.orEmpty()
     var error by remember { mutableStateOf<String?>(null) }
     var enviando by remember { mutableStateOf(false) }
     var cambiandoCarro by remember { mutableStateOf(false) }
@@ -224,6 +298,30 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
     var refresco by remember { mutableIntStateOf(0) }
     val pedirPermisos = rememberPedirPermisos { refresco++ }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresco++ }
+
+    /*
+     * Los avisos de ubicación (02/12/2026). Antes la pantalla seguía diciendo
+     * «Esperando carrera» con el permiso quitado, aunque sin ubicación no
+     * llega ninguna. Rojo: no hay permiso. Amarillo: hay permiso, pero lleva
+     * un minuto sin llegar una lectura. La «x» quita el aviso; con el permiso
+     * quitado el título sigue diciendo «Sin ubicación», que es la verdad.
+     */
+    val diag by Diagnostico.flujo.collectAsState()
+    var ahora by remember { mutableStateOf(ahoraMs()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            ahora = ahoraMs()
+            delay(5_000)
+        }
+    }
+    val sinPermiso = remember(refresco) { !plataforma.tienePermisoDeUbicacion() } && !enPausa
+    val ultimaSenal = maxOf(diag.ultimaLectura ?: 0L, sesion.turnoDesde ?: 0L, arranqueEn)
+    val sinSenal = !sinPermiso && !enPausa && ahora - ultimaSenal > SIN_SENAL_MS
+    var rojoCerrado by remember { mutableStateOf(false) }
+    var amarilloCerrado by remember { mutableStateOf(false) }
+    // Arreglado el problema, si vuelve se avisa otra vez.
+    if (!sinPermiso && rojoCerrado) rojoCerrado = false
+    if (!sinSenal && amarilloCerrado) amarilloCerrado = false
 
     fun hacer(accion: suspend () -> String?) {
         enviando = true
@@ -237,22 +335,64 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
         // Con el turno abierto y esperando, el estado va sobre el amarillo de marca.
         Column(
-            Modifier.fillMaxWidth().background(if (enPausa) Marca.pausaClaro else Marca.amarillo).padding(20.dp),
+            Modifier.fillMaxWidth()
+                .background(if (enPausa) Marca.pausaClaro else if (sinPermiso) Tono.CRITICO.fondo else Marca.amarillo)
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    when {
+                        suspendido -> "Suspendido hasta las $horaDeVuelta"
+                        enPausa -> "En pausa"
+                        sinPermiso && !rojoCerrado -> "No estás recibiendo carreras"
+                        sinPermiso -> "Sin ubicación"
+                        else -> "Esperando carrera"
+                    },
+                    fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
+                    color = if (sinPermiso) Marca.rojo else Marca.tinta,
+                    modifier = Modifier.weight(1f),
+                )
+                if (sinPermiso && !rojoCerrado) Cerrar(Marca.rojo) { rojoCerrado = true }
+            }
             Text(
-                if (enPausa) "En pausa" else "Esperando carrera",
-                fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Marca.tinta,
-            )
-            Text(
-                if (enPausa) "No recibirás ofertas hasta que vuelvas a estar disponible."
-                else "Te avisamos con alarma aunque el teléfono esté bloqueado.",
+                when {
+                    suspendido -> "A las $horaDeVuelta vuelves a recibir carreras solo, sin tocar nada."
+                    enPausa -> "No recibirás ofertas hasta que vuelvas a estar disponible."
+                    sinPermiso -> "El teléfono no nos deja ver dónde estás, y sin eso no te podemos ofrecer carreras."
+                    else -> "Te avisamos con alarma aunque el teléfono esté bloqueado."
+                },
                 fontSize = 17.sp, color = Marca.tinta.copy(alpha = 0.8f),
             )
+            if (sinPermiso && !rojoCerrado) {
+                BotonGrande("Permitir ubicación") { pedirPermisos() }
+            } else if (sinPermiso) {
+                TextButton(onClick = { rojoCerrado = false }) {
+                    Text("Ver cómo activarla", color = Marca.tinta, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             DuracionDelTurno(sesion.turnoDesde)
         }
 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (sinSenal && !amarilloCerrado) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(Tono.ALERTA.fondo, RoundedCornerShape(14.dp))
+                        .border(1.dp, Tono.ALERTA.borde, RoundedCornerShape(14.dp))
+                        .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("No llega tu ubicación", color = Marca.tinta, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Revisa que el GPS esté encendido y que tengas señal. Si sigue así 20 minutos, el turno se cierra solo.",
+                            color = Marca.tinta, fontSize = 15.sp, lineHeight = 20.sp,
+                        )
+                    }
+                    Cerrar(Marca.tinta) { amarilloCerrado = true }
+                }
+            }
             Chequeo(refresco, alPedirPermisos = pedirPermisos)
 
             Tarjeta {
@@ -261,7 +401,9 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
             }
             error?.let { Text(it, color = Marca.rojo) }
 
-            if (enPausa) {
+            if (suspendido) {
+                // Sin botón: el servidor lo vuelve a poner disponible solo.
+            } else if (enPausa) {
                 BotonGrande("Volver a estar disponible", habilitado = !enviando, verde = true) { hacer { Sesion.reanudar() } }
             } else {
                 BotonSecundario("Tomar una pausa", habilitado = !enviando) { hacer { Sesion.pausar() } }
@@ -309,8 +451,6 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
                 enabled = !enviando,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Cerrar turno", color = Marca.rojo, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-
-            PanelDiagnostico()
         }
     }
 }
@@ -341,58 +481,22 @@ fun PantallaResumen(sesion: EstadoSesion) {
         Spacer(Modifier.height(24.dp))
         Text("✓", fontSize = 56.sp, color = Marca.tinta, fontWeight = FontWeight.Bold)
         Text("Carrera finalizada", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Marca.tinta)
+        // El código y lo que duró a bordo, como en la PWA (03/12/2026).
+        sesion.carrera?.let { Text(it.codigo, color = Marca.apagado, fontSize = 14.sp, fontFamily = FontFamily.Monospace) }
         Text(
             if (sesion.encoladas > 0) "Se enviará a la oficina en cuanto haya señal."
             else "La oficina ya la tiene registrada.",
             color = Marca.apagado, fontSize = 17.sp,
         )
-        Tarjeta { Dato("Carreras de hoy", "${sesion.carrerasHoy}") }
+        Tarjeta {
+            // Se mide al llegar al resumen y no cambia aunque se quede abierto.
+            val minutosAbordo = remember(sesion.carrera?.rideId) {
+                sesion.carrera?.abordoDesde?.let { ((ahoraMs() - it + 30_000) / 60_000).coerceAtLeast(1) }
+            }
+            minutosAbordo?.let { Dato("Con el pasajero a bordo", "$it min") }
+            Dato("Carreras de hoy", "${sesion.carrerasHoy}")
+        }
         BotonGrande("Volver a estar disponible", verde = true) { Sesion.volverADisponible() }
-    }
-}
-
-/* -------------------------------------------------------- chequeo y diagnóstico */
-
-/** Para el piloto con conductores: plegado, se abre si hace falta reportar algo. */
-@Composable
-fun PanelDiagnostico() {
-    val portapapeles = LocalClipboardManager.current
-    val diag by Diagnostico.flujo.collectAsState()
-    var abierto by remember { mutableStateOf(false) }
-    var ahora by remember { mutableStateOf(ahoraMs()) }
-    LaunchedEffect(abierto) {
-        while (abierto) {
-            ahora = ahoraMs()
-            delay(1_000)
-        }
-    }
-    fun hace(t: Long?) = t?.let { "hace ${(ahora - it) / 1000} s" } ?: "—"
-
-    Tarjeta {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = { abierto = !abierto }) {
-                Text(if (abierto) "▾ Diagnóstico" else "▸ Diagnóstico", color = Marca.tinta, fontWeight = FontWeight.Bold)
-            }
-            TextButton(onClick = {
-                portapapeles.setText(AnnotatedString(Diagnostico.resumen()))
-                plataforma.mensajeBreve("Resumen copiado")
-            }) { Text("Copiar", color = Marca.tinta) }
-        }
-        if (abierto) {
-            Dato("Socket", if (diag.socket) "conectado" else "desconectado")
-            Dato("Lecturas GPS", "${diag.lecturas} · pantalla apagada ${diag.lecturasPantallaApagada}")
-            Dato("Última lectura", "${hace(diag.ultimaLectura)} · ±${diag.precisionM ?: "—"} m")
-            Dato("Mayor hueco sin GPS", "${diag.mayorHuecoSeg} s")
-            Dato("Posiciones", "${diag.enviadas} · fallidas ${diag.fallidas}")
-            Spacer(Modifier.height(6.dp))
-            diag.eventos.take(12).forEach {
-                Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Marca.apagado)
-            }
-        }
     }
 }
 

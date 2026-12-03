@@ -33,24 +33,44 @@ const ICON = {
   critical: OctagonAlert,
 } as const;
 
+/**
+ * Todos los avisos se van solos a los 4 segundos, también los críticos
+ * (decisión del 03/12/2026: que no se amontonen). Con el ratón encima el
+ * tiempo se detiene, para alcanzar a leerlo o tocar su botón.
+ */
+export const DURACION_DE_TOAST_MS = 4000;
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(1);
+  const relojes = useRef(new Map<number, number>());
 
   const dismiss = useCallback((id: number) => {
+    window.clearTimeout(relojes.current.get(id));
+    relojes.current.delete(id);
     setToasts((current) => current.filter((t) => t.id !== id));
+  }, []);
+
+  const arrancar = useCallback(
+    (id: number) => {
+      window.clearTimeout(relojes.current.get(id));
+      relojes.current.set(id, window.setTimeout(() => dismiss(id), DURACION_DE_TOAST_MS));
+    },
+    [dismiss],
+  );
+
+  const detener = useCallback((id: number) => {
+    window.clearTimeout(relojes.current.get(id));
+    relojes.current.delete(id);
   }, []);
 
   const push = useCallback(
     (toast: ToastInput) => {
       const id = nextId.current++;
       setToasts((current) => [...current.slice(-3), { ...toast, id }]);
-      // Lo crítico permanece hasta que alguien lo cierre.
-      if (toast.tone !== 'critical') {
-        window.setTimeout(() => dismiss(id), 5200);
-      }
+      arrancar(id);
     },
-    [dismiss],
+    [arrancar],
   );
 
   const value = useMemo(() => ({ push }), [push]);
@@ -70,6 +90,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, x: 16, scale: 0.98, transition: transition.exit }}
                 transition={spring.gentle}
+                onMouseEnter={() => detener(toast.id)}
+                onMouseLeave={() => arrancar(toast.id)}
                 className={cn(
                   TONE_CLASS[toast.tone],
                   'pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line bg-surface-raised p-3 shadow-lg',

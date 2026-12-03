@@ -10,7 +10,8 @@ import { pointInPolygon, type Point } from '@tax/shared';
  *
  * Solo dice «sí, es Sogamoso». Un punto que cae fuera NO se rechaza por esto:
  * el trazo de OpenStreetMap puede estar corrido unos metros, así que ahí
- * sigue decidiendo Google (`GeocodingService.cobertura`).
+ * sigue decidiendo Google (`GeocodingService.cobertura`). Y si Google no
+ * contesta, decide la cercanía a este mismo trazo (`cercaDelMunicipio`).
  */
 const LIMITE: [number, number][] = [
   [-72.9465, 5.74879], [-72.94437, 5.74963], [-72.94082, 5.75122], [-72.94029, 5.75117],
@@ -240,7 +241,8 @@ const ANILLO: Point[] = LIMITE.map(([lng, lat]) => ({ lat, lng }));
  *    carreras que no se pudieron ubicar, como antes desde el centro de la
  *    zona de punto de partida.
  *  - `CAJA_DEL_MUNICIPIO`: el rectángulo que envuelve el límite municipal,
- *    para sesgar la búsqueda de Google y como respaldo si no contesta.
+ *    solo para sesgar la búsqueda de Google. Ya no decide la cobertura
+ *    cuando Google no contesta (02/12/2026): ver `cercaDelMunicipio`.
  */
 export const CENTRO_URBANO: Point = { lat: 5.7148, lng: -72.9279 };
 export const CAJA_DEL_MUNICIPIO = {
@@ -252,4 +254,51 @@ export const CAJA_DEL_MUNICIPIO = {
 
 export function dentroDelMunicipio(point: Point): boolean {
   return pointInPolygon(point, ANILLO);
+}
+
+/** Kilómetros por grado de latitud, con el mismo radio que `haversineKm`. */
+const KM_POR_GRADO = (Math.PI / 180) * 6371;
+
+/**
+ * Distancia en km de un punto al borde del municipio: la menor de las
+ * distancias a cada tramo del anillo. Vale igual por dentro que por fuera
+ * (no tiene signo); para saber de qué lado está, `dentroDelMunicipio`.
+ *
+ * Se mide en un plano centrado en el punto (02/12/2026): a la escala de un
+ * municipio, y para una tolerancia de cientos de metros, la curvatura de la
+ * Tierra no cambia el resultado y no hace falta más.
+ */
+export function distanciaAlBordeKm(point: Point): number {
+  const kmPorGradoLng = KM_POR_GRADO * Math.cos((point.lat * Math.PI) / 180);
+  // El punto queda en el origen; cada vértice, en km respecto a él.
+  const enPlano = (v: Point) => ({ x: (v.lng - point.lng) * kmPorGradoLng, y: (v.lat - point.lat) * KM_POR_GRADO });
+
+  let menor = Infinity;
+  let a = enPlano(ANILLO[ANILLO.length - 1]!);
+  for (const vertice of ANILLO) {
+    const b = enPlano(vertice);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const largo2 = dx * dx + dy * dy;
+    // Qué tan adelante del tramo cae la perpendicular desde el origen, sin
+    // salirse de sus extremos. Un tramo de largo cero es solo su vértice.
+    const t = largo2 === 0 ? 0 : Math.min(1, Math.max(0, -(a.x * dx + a.y * dy) / largo2));
+    menor = Math.min(menor, Math.hypot(a.x + t * dx, a.y + t * dy));
+    a = b;
+  }
+  return menor;
+}
+
+/**
+ * Dentro del municipio, o a no más de `toleranciaKm` de su borde.
+ *
+ * Es el respaldo cuando Google no puede decir el municipio (02/12/2026).
+ * Antes decidía el rectángulo que envuelve la cobertura, y como el polígono
+ * ya se había revisado, todo lo que ese rectángulo aceptaba era justo lo que
+ * NO es Sogamoso: las franjas de Nobsa, Tibasosa o Firavitoba que caben en
+ * sus esquinas. La tolerancia es por el trazo de OpenStreetMap, que puede
+ * estar corrido unos metros: una casa del borde no se queda sin taxi.
+ */
+export function cercaDelMunicipio(point: Point, toleranciaKm: number): boolean {
+  return dentroDelMunicipio(point) || distanciaAlBordeKm(point) <= toleranciaKm;
 }

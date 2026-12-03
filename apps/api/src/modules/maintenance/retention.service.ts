@@ -94,9 +94,26 @@ export class RetentionService {
       if (POSITION_PURGE_PAUSE_MS > 0) await pause(POSITION_PURGE_PAUSE_MS);
     }
 
+    /*
+     * Los recorridos empacados (03/12/2026): uno por turno, así que son pocas
+     * filas y van en una sentencia. Se va el turno entero cuando su última
+     * lectura cumple el plazo.
+     */
+    let turnos = 0;
+    try {
+      const r = await this.db.execute(
+        sql`delete from driver_tracks where hasta < now() - make_interval(days => ${POSITION_RETENTION_DAYS})`,
+      );
+      turnos = r.rowCount ?? 0;
+    } catch (error) {
+      complete = false;
+      reason ??= 'error';
+      this.logger.warn({ err: error instanceof Error ? error.message : error }, 'No se pudieron borrar recorridos empacados vencidos');
+    }
+
     const ms = Date.now() - started;
 
-    if (removed > 0) {
+    if (removed > 0 || turnos > 0) {
       /*
        * Queda constancia en la bitácora: borrar datos personales por
        * retención es una operación sobre datos personales, y tiene que poder
@@ -111,6 +128,7 @@ export class RetentionService {
         entity: 'driver_positions',
         after: {
           filas: removed,
+          turnosEmpacados: turnos,
           lotes: batches,
           plazoDias: POSITION_RETENTION_DAYS,
           duracionMs: ms,
@@ -126,6 +144,28 @@ export class RetentionService {
     );
 
     return { removed, batches, ms, complete, reason };
+  }
+
+  async purgeMessages(): Promise<number> {
+    const dias = this.env.MESSAGE_RETENTION_DAYS;
+    const filas = await purgarMensajes(this.db, dias);
+    if (filas > 0) {
+      await this.audit.record({
+        actorName: 'Sistema',
+        role: 'system',
+        action: 'Borrado por retención',
+        entity: 'driver_messages',
+        after: { mensajes: filas, plazoDias: dias },
+      });
+    }
+    this.logger.log({ mensajes: filas, plazoDias: dias }, filas > 0 ? 'Mensajes viejos purgados' : 'Ningún mensaje que purgar');
+    return filas;
+  }
+
+  async purgeServicio(): Promise<{ claves: number; avisos: number }> {
+    const r = await purgarTablasDeServicio(this.db);
+    this.logger.log(r, 'Claves vencidas y avisos viejos purgados');
+    return r;
   }
 
   /**
@@ -158,6 +198,33 @@ export class RetentionService {
     this.logger.log({ fotos: filas, plazoDias: dias }, filas > 0 ? 'Fotos del lugar purgadas' : 'Ninguna foto que purgar');
     return filas;
   }
+}
+
+/** Días que se conserva un aviso a n8n ya entregado o dado por perdido. */
+export const DIAS_DE_AVISOS_ENTREGADOS = 30;
+
+/**
+ * Las dos tablas de servicio que nadie limpiaba (02/12/2026).
+ *
+ * `idempotency_keys` guarda la respuesta de cada pedido —la carrera entera,
+ * con el teléfono del cliente— y su plazo dice 24 horas, pero vencida se
+ * quedaba para siempre. `outbox_events` guarda cada aviso a n8n, con
+ * direcciones y el nombre y la placa del conductor. Lo pendiente no se toca:
+ * solo lo entregado y lo muerto, pasados treinta días.
+ */
+export async function purgarTablasDeServicio(db: Database): Promise<{ claves: number; avisos: number }> {
+  const claves = await db.execute(sql`delete from idempotency_keys where expires_at < now()`);
+  const avisos = await db.execute(sql`
+    delete from outbox_events
+     where status in ('delivered', 'dead')
+       and created_at < now() - make_interval(days => ${DIAS_DE_AVISOS_ENTREGADOS})`);
+  return { claves: claves.rowCount ?? 0, avisos: avisos.rowCount ?? 0 };
+}
+
+/** Mensajes entre la oficina y los conductores, a los 90 días (02/12/2026). */
+export async function purgarMensajes(db: Database, dias: number): Promise<number> {
+  const result = await db.execute(sql`delete from driver_messages where created_at < now() - make_interval(days => ${dias})`);
+  return result.rowCount ?? 0;
 }
 
 function pause(ms: number): Promise<void> {

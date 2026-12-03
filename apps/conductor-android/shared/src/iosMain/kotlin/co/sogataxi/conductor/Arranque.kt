@@ -32,3 +32,7 @@ actual fun rememberPedirPermisos(alTerminar: () -> Unit): () -> Unit =
 
 actual fun decodificarImagen(bytes: ByteArray): ImageBitmap? =
     runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+
+/** El iPhone no tiene botón «atrás»: la pantalla trae su flecha de volver. */
+@Composable
+actual fun AlRetroceder(activo: Boolean, accion: () -> Unit) = Unit

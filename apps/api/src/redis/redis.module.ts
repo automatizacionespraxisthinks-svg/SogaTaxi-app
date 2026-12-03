@@ -53,6 +53,8 @@ export const redisKeys = {
    * (ver `DispatchService.escalate`).
    */
   escalada: (rideId: string) => `dispatch:${rideId}:escalando`,
+  /** Ya se avisó a la oficina de que esta reserva sigue sin taxi (03/12/2026). */
+  reservaAvisada: (rideId: string) => `reserva:${rideId}:avisada`,
   /**
    * Dirección ya resuelta. En un pueblo las mismas direcciones se repiten
    * mucho, y cada consulta al geocodificador se paga y se espera.

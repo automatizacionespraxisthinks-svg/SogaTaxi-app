@@ -12,6 +12,7 @@ import {
   type FilaDeRejilla,
 } from '../../api/documentos';
 import { estadoDeFecha, fechaCorta } from '../Papeles';
+import { usePuede } from '../../api/queries';
 
 /**
  * Llenar fechas, como en una hoja de cálculo (29/11/2026).
@@ -32,6 +33,8 @@ export function Rejilla({ editable }: { editable: boolean }) {
   const [ver, setVer] = useState<'pendientes' | 'todos'>('pendientes');
   const [buscado, setBuscado] = useState('');
   const { data, isLoading, isError } = useRejilla(entidad);
+  // Sin permiso de ver Flota, el nombre no lleva a la ficha (03/12/2026).
+  const verFicha = usePuede()('flota.ver');
 
   const filas = useMemo(() => {
     if (!data) return [];
@@ -122,16 +125,27 @@ export function Rejilla({ editable }: { editable: boolean }) {
                         {f.movil ? <span className="tnum rounded bg-ink px-1.5 py-0.5 text-caption font-semibold text-on-ink">{f.movil}</span> : <span className="text-ink-muted">—</span>}
                       </td>
                       <td className="max-w-60 px-3 py-1.5">
-                        <Link
-                          to={entidad === 'vehiculo' ? `/flota/vehiculo/${f.id}` : `/flota/conductor/${f.id}`}
-                          className="flex items-center gap-1.5 truncate text-ink hover:underline"
-                          tabIndex={-1}
-                        >
-                          {entidad === 'vehiculo' && f.placa ? (
-                            <span className="tnum shrink-0 rounded-sm border border-ink bg-[var(--plate)] px-1 font-mono text-caption">{f.placa}</span>
-                          ) : null}
-                          <span className="truncate">{f.nombre}</span>
-                        </Link>
+                        {/* Sin `flota.ver`, texto sin enlace (03/12/2026): antes era un
+                            enlace apagado con CSS que aún se abría con clic derecho. */}
+                        {verFicha ? (
+                          <Link
+                            to={entidad === 'vehiculo' ? `/flota/vehiculo/${f.id}` : `/flota/conductor/${f.id}`}
+                            className="flex items-center gap-1.5 truncate text-ink hover:underline"
+                            tabIndex={-1}
+                          >
+                            {entidad === 'vehiculo' && f.placa ? (
+                              <span className="tnum shrink-0 rounded-sm border border-ink bg-[var(--plate)] px-1 font-mono text-caption">{f.placa}</span>
+                            ) : null}
+                            <span className="truncate">{f.nombre}</span>
+                          </Link>
+                        ) : (
+                          <span className="flex items-center gap-1.5 truncate text-ink">
+                            {entidad === 'vehiculo' && f.placa ? (
+                              <span className="tnum shrink-0 rounded-sm border border-ink bg-[var(--plate)] px-1 font-mono text-caption">{f.placa}</span>
+                            ) : null}
+                            <span className="truncate">{f.nombre}</span>
+                          </span>
+                        )}
                         <span className="block truncate text-micro text-ink-muted">
                           {f.detalle}
                           {f.excepcionHasta ? ' · habilitado por excepción' : ''}

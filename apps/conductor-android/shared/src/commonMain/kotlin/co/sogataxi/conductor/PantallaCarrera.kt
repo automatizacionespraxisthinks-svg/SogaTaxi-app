@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -154,10 +155,20 @@ fun PantallaCarrera(sesion: EstadoSesion) {
                 )
                 Text(carrera.recogida, color = Marca.tinta, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
                 carrera.referencia?.let { Text(it, color = Marca.tinta.copy(alpha = 0.8f), fontSize = 20.sp) }
-                if (!carrera.tienePunto && estado != EstadoCarrera.IN_PROGRESS) {
+                // Qué tan fiable es el punto, con las palabras de la PWA (03/12/2026).
+                if (estado != EstadoCarrera.IN_PROGRESS && (!carrera.tienePunto || carrera.aproximado)) {
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "Sin ubicación exacta: el mapa busca la dirección escrita. Llama al cliente si no la encuentras.",
-                        color = Marca.naranja, fontSize = 14.sp,
+                        if (!carrera.tienePunto) "Sin punto en el mapa" else "Punto aproximado",
+                        color = Marca.naranja, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (!carrera.tienePunto) {
+                            "El cliente no compartió su ubicación: Maps y Waze buscarán la dirección escrita. Si no la encuentras, llámalo."
+                        } else {
+                            "Salió de la dirección escrita, no de la ubicación del cliente. Guíate también por la referencia."
+                        },
+                        color = Marca.tinta, fontSize = 15.sp,
                     )
                 }
             }
@@ -224,13 +235,25 @@ fun PantallaCarrera(sesion: EstadoSesion) {
                 }
             }
 
-            carrera.fotoEn?.let { FotoDelLugar(carrera.rideId, it) }
+            // La foto solo mientras va a recogerlo, como en la PWA (03/12/2026):
+            // después ya no le sirve, y es la puerta de la casa de alguien.
+            if (estado != EstadoCarrera.IN_PROGRESS) carrera.fotoEn?.let { FotoDelLugar(carrera.rideId, it) }
 
         }
 
         // El botón de la etapa, abajo y grande: es lo único que se toca con prisa.
         Column(Modifier.background(Marca.superficie).navigationBarsPadding().padding(16.dp)) {
             BotonDeEtapa(sesion, carrera)
+            // Lejos del punto se puede marcar, pero queda la excepción (§5.3), como en la PWA.
+            val metros = sesion.metrosALaRecogida
+            if (sesion.estadoCarrera == EstadoCarrera.ASSIGNED && carrera.tienePunto && metros != null && metros > sesion.radioLlegada) {
+                Text(
+                    "Estás a más de ${sesion.radioLlegada} m; si marcas ahora, queda registrada la excepción.",
+                    color = Marca.apagado, fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    textAlign = TextAlign.Center,
+                )
+            }
             // Pequeño y al final (29/11/2026): es para emergencias y tiene sanción.
             if (estado != EstadoCarrera.IN_PROGRESS) {
                 TextButton(onClick = { cancelando = true }, modifier = Modifier.fillMaxWidth().height(44.dp)) {
@@ -363,7 +386,7 @@ private fun DialogoCancelar(codigo: String, yaLlego: Boolean, alCerrar: () -> Un
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("La carrera vuelve a buscar otro taxi. Queda registrado el motivo.", color = Marca.apagado)
                 Text(
-                    "Cancelar una carrera ya aceptada sin una causa mayor lo suspende 30 minutos. También la segunda cancelación del día.",
+                    "Cancelar una carrera ya aceptada sin una causa mayor te suspende 30 minutos. También la segunda cancelación del día.",
                     color = Marca.tinta,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,

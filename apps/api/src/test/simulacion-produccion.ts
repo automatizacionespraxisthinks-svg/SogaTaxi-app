@@ -32,7 +32,7 @@ const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const API_KEY = process.env.TAX_API_KEY!;
 const SECRETO_N8N = process.env.SIM_N8N_SECRET!;
 const PUERTO_N8N = 4600;
-const PIN = '4821';
+const PIN = 'SG4821';
 
 if (!/localhost|127\.0\.0\.1/.test(BASE)) throw new Error('Solo contra una API local');
 if (!API_KEY || !SECRETO_N8N) throw new Error('Faltan TAX_API_KEY o SIM_N8N_SECRET');

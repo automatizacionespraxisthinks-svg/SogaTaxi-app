@@ -81,7 +81,7 @@ export function CambiarClave() {
       setError(
         causa instanceof ApiError
           ? causa.message
-          : 'No se pudo cambiar la contraseña. Inténtalo de nuevo.',
+          : 'No se pudo cambiar la contraseña. Intente de nuevo.',
       );
     },
   });
@@ -119,7 +119,7 @@ export function CambiarClave() {
             className="space-y-4"
           >
             <Banner tone="positive" icon={<Check className="size-4" />}>
-              Contraseña cambiada. Tus otras sesiones abiertas quedaron cerradas; esta sigue
+              Contraseña cambiada. Sus otras sesiones abiertas quedaron cerradas; esta sigue
               funcionando.
             </Banner>
             <Button variant="primary" size="lg" className="w-full" onClick={cerrar}>
@@ -142,7 +142,7 @@ export function CambiarClave() {
               label="Contraseña nueva"
               htmlFor="nueva"
               required
-              hint={`Al menos ${PASSWORD_MIN_LENGTH} caracteres. Una frase que recuerdes vale más que algo corto con símbolos.`}
+              hint={`Al menos ${PASSWORD_MIN_LENGTH} caracteres. Una frase que recuerde vale más que algo corto con símbolos.`}
             >
               <Input
                 id="nueva"
@@ -181,7 +181,7 @@ export function CambiarClave() {
             {error ? <Banner tone="critical">{error}</Banner> : null}
 
             <p className="text-micro text-ink-muted">
-              Al cambiarla se cerrarán tus otras sesiones abiertas.
+              Al cambiarla se cerrarán sus otras sesiones abiertas.
             </p>
 
             <Button

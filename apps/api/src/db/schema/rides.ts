@@ -27,6 +27,20 @@ import { offerResponse, rideStatus, transitionActor, vehicleType } from './enums
  */
 export const rideCodeSeq = pgSequence('ride_code_seq', { startWith: 1, increment: 1 });
 
+/**
+ * El consecutivo de las carreras, uno por año (02/12/2026).
+ *
+ * La secuencia de arriba era una sola para siempre: el 1 de enero el código
+ * habría seguido en R-2027-041238 en vez de volver a R-2027-000001, y el
+ * número dejaba de decir cuántas carreras lleva el año. Aquí hay una fila por
+ * año (en hora de Colombia) con el último número entregado. La secuencia se
+ * conserva sin uso: borrarla no aporta nada.
+ */
+export const rideCodeCounters = pgTable('ride_code_counters', {
+  year: integer('year').primaryKey(),
+  last: integer('last').notNull(),
+});
+
 /** Una fila por número de WhatsApp (§6). */
 export const customers = pgTable(
   'customers',
@@ -56,6 +70,17 @@ export const customers = pgTable(
      * que dio en su momento se conserva como prueba.
      */
     suprimidoAt: timestamp('suprimido_at', { withTimezone: true }),
+    /**
+     * La nota de la oficina sobre este cliente (02/12/2026): «hay que timbrar
+     * y esperarla». Es del cliente, no de una carrera —para eso está
+     * `rides.notes`—, y SOLO la ve la oficina: no viaja en la oferta al
+     * conductor, ni en los eventos hacia n8n, ni en la API pública. Es un
+     * dato personal: sale en la consulta del titular y se borra al suprimir.
+     */
+    notaOperadora: text('nota_operadora'),
+    /** Quién la cambió por última vez (el nombre, como en la bitácora) y cuándo. */
+    notaPor: text('nota_por'),
+    notaEn: timestamp('nota_en', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex('customers_phone_key').on(table.phone)],
@@ -114,6 +139,12 @@ export const rides = pgTable(
     dropoffSource: text('dropoff_source').$type<'cliente' | 'conductor'>(),
 
     zoneId: uuid('zone_id').references(() => zones.id),
+    /**
+     * Casco urbano o vereda (03/12/2026): con qué rondas se le busca taxi y
+     * en qué lado cuenta en los informes. Toda carrera tiene uno, tenga o no
+     * zona dibujada (`ambitoDelPunto` en @tax/shared).
+     */
+    ambito: text('ambito').$type<'urbano' | 'rural'>().notNull().default('urbano'),
     vehicleType: vehicleType('vehicle_type').notNull().default('sedan'),
     passengers: integer('passengers').notNull().default(1),
     /**
@@ -201,6 +232,21 @@ export const rides = pgTable(
      */
     createdBy: uuid('created_by').references(() => users.id),
 
+    /**
+     * Reserva (02/12/2026). `scheduled_for` es para cuándo quiere el taxi el
+     * cliente y `scheduled_lead_minutes` con cuánta anticipación se busca;
+     * nulos en una carrera para ya. Mientras espera, la carrera está en
+     * `SCHEDULED` y `created_at` es cuándo se reservó. Al lanzarse,
+     * `created_at` pasa a ser ESE momento —así los tiempos de espera, los
+     * vencimientos y los reportes la cuentan como una carrera pedida a esa
+     * hora, sin tocar ninguno— y la hora en que se reservó queda en
+     * `reservada_en`. Una reserva que nunca se lanzó (sigue esperando, o se
+     * canceló antes) es la que tiene `scheduled_for` y no `reservada_en`.
+     */
+    scheduledFor: timestamp('scheduled_for', { withTimezone: true }),
+    scheduledLeadMinutes: integer('scheduled_lead_minutes'),
+    reservadaEn: timestamp('reservada_en', { withTimezone: true }),
+
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     assignedAt: timestamp('assigned_at', { withTimezone: true }),
     arrivedAt: timestamp('arrived_at', { withTimezone: true }),
@@ -212,10 +258,18 @@ export const rides = pgTable(
     uniqueIndex('rides_code_key').on(table.code),
     index('rides_status_idx').on(table.status, table.createdAt),
     index('rides_driver_idx').on(table.driverId),
+    /* Informes y listados por fecha, sin filtrar por estado (02/12/2026). */
+    index('rides_created_idx').on(table.createdAt),
+    /* Las carreras de un turno: las de este conductor entre dos horas. */
+    index('rides_driver_assigned_idx').on(table.driverId, table.assignedAt),
     index('rides_customer_idx').on(table.customerId, table.createdAt),
     index('rides_created_by_idx')
       .on(table.createdBy, table.createdAt)
       .where(sql`${table.createdBy} is not null`),
+    // La pasada de cada minuto busca aquí las reservas que ya toca lanzar.
+    index('rides_scheduled_for_idx')
+      .on(table.scheduledFor)
+      .where(sql`${table.scheduledFor} is not null and ${table.reservadaEn} is null`),
 
     /**
      * Respaldo estructural de la exclusividad (§5.1): un conductor no puede
@@ -258,7 +312,11 @@ export const rideStatusHistory = pgTable(
     note: text('note'),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('ride_status_history_ride_idx').on(table.rideId, table.at)],
+  (table) => [
+    index('ride_status_history_ride_idx').on(table.rideId, table.at),
+    /* Los informes leen el historial por fecha, no carrera por carrera. */
+    index('ride_status_history_at_idx').on(table.at),
+  ],
 );
 
 /** Explica por qué un conductor recibió o no una carrera (§6). */

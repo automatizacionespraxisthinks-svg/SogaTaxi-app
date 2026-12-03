@@ -197,6 +197,8 @@ export function BarraDeCambios({
   guardando,
   onDescartar,
   onGuardar,
+  extra,
+  listo = true,
 }: {
   /** Los nombres de lo que cambió: «Celular», «Vence el SOAT». */
   cambios: string[];
@@ -204,7 +206,15 @@ export function BarraDeCambios({
   guardando: boolean;
   onDescartar: () => void;
   onGuardar: () => void;
+  /**
+   * Algo más antes de los botones, como la casilla del código de la
+   * aplicación en Roles (03/12/2026).
+   */
+  extra?: ReactNode;
+  /** Falta algo para poder guardar (p. ej. el código): el botón se apaga. */
+  listo?: boolean;
 }) {
+  const sePuedeGuardar = cambios.length > 0 && !guardando && listo;
   return (
     <footer className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 bg-ink px-5 py-3 text-on-ink">
       <p className="min-w-0 flex-1 text-base">
@@ -221,6 +231,7 @@ export function BarraDeCambios({
           </>
         )}
       </p>
+      {extra}
       <button
         type="button"
         onClick={onDescartar}
@@ -232,10 +243,10 @@ export function BarraDeCambios({
       <button
         type="button"
         onClick={onGuardar}
-        disabled={cambios.length === 0 || guardando}
+        disabled={!sePuedeGuardar}
         className={cn(
           'rounded-md px-5 py-2 text-base font-bold',
-          cambios.length > 0 && !guardando ? 'bg-brand text-on-brand' : 'cursor-not-allowed bg-on-ink/15 text-on-ink-muted',
+          sePuedeGuardar ? 'bg-brand text-on-brand' : 'cursor-not-allowed bg-on-ink/15 text-on-ink-muted',
         )}
       >
         {guardando ? 'Guardando…' : 'Guardar cambios'}

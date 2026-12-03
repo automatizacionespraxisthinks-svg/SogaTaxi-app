@@ -3,6 +3,7 @@ import type { DriverStatus } from './driver';
 import type { WahaSessionStatus } from './events';
 
 export const RIDE_STATUS_LABEL: Record<RideStatus, string> = {
+  SCHEDULED: 'Reservada',
   PENDING: 'Pendiente',
   NOTIFIED: 'Notificada',
   ASSIGNED: 'Asignada',
@@ -58,6 +59,7 @@ export type StatusTone =
  * bordo» sería un botón rojo grande, y el rojo es para lo destructivo.
  */
 export const RIDE_STATUS_TONE: Record<RideStatus, StatusTone> = {
+  SCHEDULED: 'neutral',
   PENDING: 'neutral',
   NOTIFIED: 'searching',
   ASSIGNED: 'enroute',

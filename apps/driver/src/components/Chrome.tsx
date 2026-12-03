@@ -1,15 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { CloudOff, Signal } from 'lucide-react';
+import { CloudOff, Signal, X } from 'lucide-react';
 import { LiveDot, cn, transition } from '@tax/ui';
 import logo from '../assets/logo-sogataxi.png';
 
 /**
  * Elementos fijos de la PWA.
  *
- * La barra superior es informativa y nunca interactiva: el conductor no
- * tiene que buscar nada ahí mientras conduce. Va en tinta con la franja de
+ * La barra superior es informativa: el conductor no tiene que buscar nada
+ * ahí mientras conduce. Lo único que se toca es el botón de mensajes
+ * (02/12/2026), grande y siempre en el mismo sitio. Va en tinta con la franja de
  * marca arriba, y el `theme-color` del HTML es esa misma tinta para que la
  * barra del celular la continúe.
  */
@@ -38,14 +39,23 @@ export function TopStatus({
   notice?: string;
   onDismissNotice?: () => void;
 }) {
-  // El aviso se va solo: el conductor está conduciendo y no puede quedarse
-  // buscando dónde cerrarlo. Los largos (una acción que no se registró, por
-  // ejemplo) duran más: en 5 segundos no alcanza a leerlos de un vistazo.
+  /*
+   * El aviso se va solo a los 4 segundos (03/12/2026): el conductor está
+   * conduciendo y no puede quedarse buscando dónde cerrarlo. Lo que no puede
+   * perderse de un vistazo (sesión cerrada, suspensión, una acción que no se
+   * registró) no va aquí sino en `AvisoImportante`, que espera «Entendido».
+   */
+  // Se cuenta desde que aparece el aviso: quien lo pasa crea la función en
+  // cada repintado (cada lectura del GPS yendo al cliente), y depender de
+  // ella reiniciaba la cuenta sin fin.
+  const cerrarAviso = useRef(onDismissNotice);
+  cerrarAviso.current = onDismissNotice;
   useEffect(() => {
-    if (!notice || !onDismissNotice) return;
-    const id = window.setTimeout(onDismissNotice, Math.min(15_000, Math.max(5000, notice.length * 90)));
+    if (!notice) return;
+    const id = window.setTimeout(() => cerrarAviso.current?.(), 4000);
     return () => window.clearTimeout(id);
-  }, [notice, onDismissNotice]);
+  }, [notice]);
+  const franjaDeRed = !online || queued > 0;
 
   return (
     <header
@@ -75,54 +85,120 @@ export function TopStatus({
           )}
         >
           <LiveDot live={online} />
-          {online ? 'Conectado' : 'Sin conexión'}
+          {/* Las mismas palabras que en Android (03/12/2026). */}
+          {online ? 'En vivo' : 'Sin señal'}
         </span>
       </div>
 
       <div className="flex items-center gap-2">{right}</div>
 
-      <AnimatePresence>
-        {notice ? (
-          <motion.button
-            key="notice"
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={transition.base}
-            onClick={onDismissNotice}
-            className="tone-warning absolute inset-x-0 top-12 z-30 bg-[var(--tone-bg)] px-4 py-2 text-left text-caption font-medium text-[var(--tone-ink)]"
-          >
-            {notice}
-          </motion.button>
-        ) : null}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {!online || queued > 0 ? (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={transition.base}
-            className={cn(
-              'absolute inset-x-0 top-12 z-20 flex items-center justify-center gap-2 px-4 py-2 text-caption font-medium',
-              online
-                ? 'tone-info bg-[var(--tone-bg)] text-[var(--tone-ink)]'
-                : 'tone-warning bg-[var(--tone-bg)] text-[var(--tone-ink)]',
-            )}
-          >
-            {online ? <Signal className="size-3.5" /> : <CloudOff className="size-3.5" />}
-            {online
-              ? `Enviando ${queued} ${queued === 1 ? 'acción guardada' : 'acciones guardadas'}…`
-              : offlineHint
-                ? `Sin conexión · ${offlineHint}`
-                : queued === 0
-                  ? 'Sin conexión · lo que marques se envía al reconectar'
-                  : `Sin conexión · ${queued} ${queued === 1 ? 'acción guardada' : 'acciones guardadas'}`}
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      {/* La franja de la red y el aviso van apilados, no uno encima del otro:
+          antes el aviso tapaba «Sin conexión». */}
+      <div className="pointer-events-none absolute inset-x-0 top-12 z-30 flex flex-col">
+        <AnimatePresence>
+          {franjaDeRed ? (
+            <motion.div
+              key="red"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={transition.base}
+              className={cn(
+                'flex items-center justify-center gap-2 px-4 py-2 text-caption font-medium',
+                online
+                  ? 'tone-info bg-[var(--tone-bg)] text-[var(--tone-ink)]'
+                  : 'tone-warning bg-[var(--tone-bg)] text-[var(--tone-ink)]',
+              )}
+            >
+              {online ? <Signal className="size-3.5" /> : <CloudOff className="size-3.5" />}
+              {online
+                ? `Enviando ${queued === 1 ? 'una etapa guardada' : `${queued} etapas guardadas`}…`
+                : offlineHint
+                  ? `Sin señal · ${offlineHint}`
+                  : queued === 0
+                    ? 'Sin señal · lo que marques se envía al volver la señal'
+                    : `Sin señal · ${queued === 1 ? 'una etapa sin enviar: queda guardada' : `${queued} etapas sin enviar: quedan guardadas`} y se envía${queued === 1 ? '' : 'n'} al volver la señal`}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+        <AnimatePresence>
+          {notice ? (
+            <motion.div
+              key="notice"
+              role="status"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={transition.base}
+              className="pointer-events-auto mx-3 mt-2 flex items-start gap-2 rounded-xl bg-ink py-3 pl-4 pr-2 text-on-ink shadow-lg"
+            >
+              <p className="flex-1 text-lg font-medium leading-snug">{notice}</p>
+              <button
+                type="button"
+                aria-label="Cerrar aviso"
+                onClick={onDismissNotice}
+                className="-my-1 flex size-10 shrink-0 items-center justify-center rounded-full text-on-ink hover:bg-white/10"
+              >
+                <X className="size-5" />
+              </button>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
     </header>
+  );
+}
+
+/**
+ * Aviso que no se va solo (03/12/2026): sesión cerrada por la oficina, código
+ * nuevo, suspensión, turno cerrado por la oficina o una acción que no se
+ * registró. Tapa la pantalla hasta que el conductor toque «Entendido».
+ */
+export function AvisoImportante({
+  aviso,
+  onEntendido,
+}: {
+  aviso: { titulo: string; texto: string } | null;
+  onEntendido: () => void;
+}) {
+  return (
+    <AnimatePresence>
+      {aviso ? (
+        <motion.div
+          key="aviso-importante"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={transition.base}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center"
+        >
+          <motion.div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="aviso-importante-titulo"
+            initial={{ y: 24 }}
+            animate={{ y: 0 }}
+            exit={{ y: 24 }}
+            transition={transition.enter}
+            className="w-full max-w-md rounded-2xl bg-surface p-6 shadow-xl"
+          >
+            <h2 id="aviso-importante-titulo" className="text-xl font-semibold text-ink">
+              {aviso.titulo}
+            </h2>
+            <p className="mt-2 text-lg leading-snug text-ink-secondary">{aviso.texto}</p>
+            {/* Tinta: «funciona, sigo». No es una acción de marca ni una alerta. */}
+            <button
+              type="button"
+              autoFocus
+              onClick={onEntendido}
+              className="mt-6 flex h-16 w-full items-center justify-center rounded-lg bg-ink text-xl font-bold text-on-ink shadow-sm hover:brightness-110 active:brightness-95"
+            >
+              Entendido
+            </button>
+          </motion.div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
   );
 }
 

@@ -48,7 +48,7 @@ const APARTADOS = [
   { code: '102', plate: 'TQR118' },
   { code: '103', plate: 'SVM903' },
 ];
-const PIN = '4821';
+const PIN = 'SG4821';
 
 const CERCA = { lat: 5.7158, lng: -72.9269 };
 /** Unos 19 km al norte: solo la ronda final llega hasta aquí. */

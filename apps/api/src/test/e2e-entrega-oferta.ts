@@ -20,7 +20,7 @@ import { io, type Socket } from 'socket.io-client';
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const API_KEY = process.argv[2] ?? process.env.TAX_API_KEY;
 const CONDUCTOR = { code: '103', plate: 'SVM903' };
-const PIN = '4821';
+const PIN = 'SG4821';
 const CENTRO = { lat: 5.7148, lng: -72.9279 };
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });

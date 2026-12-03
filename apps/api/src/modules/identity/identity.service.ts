@@ -3,10 +3,11 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq, inArray, isNull, ne, or, gt, lt, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { DB, type Database } from '../../db/db.module';
-import { apiKeys, driverDevices, drivers, rides, roles, sessions, userRecoveryCodes, users } from '../../db/schema';
+import { apiKeys, driverDevices, driverShifts, drivers, rides, roles, sessions, userRecoveryCodes, users } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import {
   decryptColumn,
+  documentHash,
   encryptColumn,
   hashSecret,
   randomHex,
@@ -18,6 +19,7 @@ import { base32Decode, generateTotpSecret, otpauthUri, verifyTotp } from '../../
 import { loadEnv } from '../../config/env';
 import {
   ACTIVE_RIDE_STATUSES,
+  esCodigoDeAcceso,
   evaluatePassword,
   finDeSuspension,
   normalizeLogin,
@@ -30,6 +32,18 @@ import { AuditService } from '../audit/audit.service';
 /** Intentos fallidos antes de bloquear y cuánto dura el bloqueo. */
 export const INTENTOS_POR_CELULAR = 5;
 export const MINUTOS_DE_BLOQUEO = 15;
+
+/**
+ * A qué cuenta apunta lo que escribió el conductor, tal como lo busca
+ * `loginDriver`: la cédula sin puntos ni espacios, o el código de conductor.
+ * El bloqueo por intentos se cuenta sobre esto (03/12/2026): antes contaba lo
+ * escrito, y «1.234.567», «1234567» y «1 234 567» eran tres contadores para la
+ * misma cédula.
+ */
+export function claveDeAcceso(code: string): string {
+  const digitos = code.replace(/\D/g, '');
+  return digitos.length >= 5 ? digitos : code.trim();
+}
 const INTENTOS_DE_USUARIO = 5;
 /**
  * Tope de la cuenta del conductor, por encima del de cada celular: solo
@@ -39,7 +53,17 @@ const TOPE_CUENTA_CONDUCTOR = 20;
 
 /** Lo único que dice el acceso del conductor cuando no entra, sea cual sea la causa. */
 export const MENSAJE_ACCESO_CONDUCTOR =
-  'Código o PIN incorrectos. Tras varios intentos el acceso se pausa 15 minutos; si no recuerdas el PIN, llama a la oficina.';
+  'Cédula o código incorrectos. Tras varios intentos el acceso se pausa 15 minutos; si no tienes tu código, pídelo en la oficina.';
+
+/**
+ * El código de confirmación no valió y el fallo todavía no se contó: quien
+ * llama lo cuenta con `contarCodigoFallido` cuando cierre su transacción.
+ */
+export class CodigoDeConfirmacionFallido extends AppError {
+  constructor() {
+    super('SECOND_FACTOR_INVALID', 'Código incorrecto o ya usado: espere el siguiente');
+  }
+}
 
 /** Un hash Argon2 de nada, para que un código inexistente tarde lo mismo que uno real. */
 let falso: Promise<string> | undefined;
@@ -190,11 +214,28 @@ export class IdentityService {
     /** Sesiones que este acceso cerró en otros celulares, para cortar su socket. */
     sesionesCerradas: { driverId: string; deviceId: string; motivo: string }[];
   }> {
-    const [driver] = await this.db
-      .select()
-      .from(drivers)
-      .where(and(eq(drivers.code, code), eq(drivers.active, true)))
-      .limit(1);
+    /*
+     * Se entra con la cédula (02/12/2026). Se busca por su huella —la cédula
+     * va cifrada—, y solo quien todavía no la tiene cargada entra con su
+     * código de conductor: si no, el código de un compañero, que todos
+     * conocen, seguiría sirviendo de usuario.
+     */
+    const digitos = code.replace(/\D/g, '');
+    const [porCedula] = digitos.length >= 5
+      ? await this.db
+          .select()
+          .from(drivers)
+          .where(and(eq(drivers.documentHash, documentHash(loadEnv().ENCRYPTION_KEY, digitos)), eq(drivers.active, true)))
+          .limit(1)
+      : [];
+    const [porCodigo] = porCedula
+      ? []
+      : await this.db
+          .select()
+          .from(drivers)
+          .where(and(eq(drivers.code, code.trim()), eq(drivers.active, true), isNull(drivers.documentHash)))
+          .limit(1);
+    const driver = porCedula ?? porCodigo;
 
     /*
      * Siempre la misma respuesta y el mismo tiempo (17/11/2026).
@@ -213,31 +254,43 @@ export class IdentityService {
       throw invalid;
     }
 
-    if (driver.lockedUntil && driver.lockedUntil > new Date()) {
+    /*
+     * El intento se reserva ANTES de verificar (03/12/2026). Antes se miraba
+     * `lockedUntil` en lo leído y se sumaba después de Argon2: una ráfaga de N
+     * peticiones a la vez leía todas «no bloqueada» y probaba N PIN, por encima
+     * del tope. Ahora se suma en una sola sentencia condicionada a que la
+     * cuenta no esté bloqueada: la que no encuentra fila, se rechaza.
+     */
+    const [reservado] = await this.db
+      .update(drivers)
+      .set({
+        // Con el bloqueo vencido se empieza de cero, como en la oficina.
+        failedAttempts: sql`case when ${drivers.lockedUntil} <= now() then 1 else ${drivers.failedAttempts} + 1 end`,
+        lockedUntil: sql`case when (case when ${drivers.lockedUntil} <= now() then 1 else ${drivers.failedAttempts} + 1 end) >= ${TOPE_CUENTA_CONDUCTOR}
+                             then now() + make_interval(mins => ${MINUTOS_DE_BLOQUEO})
+                             when ${drivers.lockedUntil} <= now() then null
+                             else ${drivers.lockedUntil} end`,
+      })
+      .where(and(eq(drivers.id, driver.id), or(isNull(drivers.lockedUntil), sql`${drivers.lockedUntil} <= now()`)))
+      .returning({ id: drivers.id });
+    if (!reservado) {
+      // Bloqueada: la misma respuesta y el mismo tiempo que un PIN malo.
       await verifySecret(await hashFalso(), pin);
       throw invalid;
     }
 
-    const ok = await verifySecret(driver.pinHash, pin);
-    if (!ok) {
-      // Atómico: sumar en la base, no leer y escribir. Con lecturas, varias
-      // peticiones a la vez veían el mismo contador y el tope no saltaba.
-      await this.db
-        .update(drivers)
-        .set({
-          failedAttempts: sql`${drivers.failedAttempts} + 1`,
-          lockedUntil: sql`case when ${drivers.failedAttempts} + 1 >= ${TOPE_CUENTA_CONDUCTOR}
-                               then now() + make_interval(mins => ${MINUTOS_DE_BLOQUEO})
-                               else ${drivers.lockedUntil} end`,
-        })
-        .where(eq(drivers.id, driver.id));
-      throw invalid;
-    }
+    // Seis caracteres o nada: el PIN viejo de cuatro dígitos ya no entra,
+    // aunque sea el correcto. Pasa igual por Argon2, para tardar lo mismo.
+    const ok = (await verifySecret(driver.pinHash, pin)) && esCodigoDeAcceso(pin);
+    // El intento ya quedó contado arriba.
+    if (!ok) throw invalid;
 
     // Después del PIN y no antes: decir «suspendido» a quien no lo tiene
     // revelaría que el código existe. Con el PIN correcto, en cambio, se le
     // dice hasta cuándo; un «PIN incorrecto» lo mandaría a pedir otro.
     if (sigueSuspendido(driver.suspendidoHasta)) {
+      // El PIN era el correcto: el intento reservado no cuenta como fallo.
+      await this.db.update(drivers).set({ failedAttempts: 0, lockedUntil: null }).where(eq(drivers.id, driver.id));
       throw new AppError(
         'DRIVER_SUSPENDED',
         `Estás suspendido hasta el ${finDeSuspension(driver.suspendidoHasta!)}; para cualquier duda, llama a la oficina.`,
@@ -283,6 +336,7 @@ export class IdentityService {
             refreshTokenHash: sha256Hex(refreshToken),
             appVersion: appVersion ?? null,
             lastSeenAt: new Date(),
+            loginAt: new Date(),
           })
           .where(eq(driverDevices.id, deviceId));
       } else {
@@ -371,6 +425,7 @@ export class IdentityService {
 
   /** Resuelve el principal de un refresh token de conductor. */
   async resolveDriverToken(token: string): Promise<DriverPrincipal | null> {
+    const dias = loadEnv().DRIVER_SESSION_IDLE_DAYS;
     const [row] = await this.db
       .select({
         deviceId: driverDevices.id,
@@ -379,6 +434,16 @@ export class IdentityService {
         name: drivers.name,
         active: drivers.active,
         suspendidoHasta: drivers.suspendidoHasta,
+        /*
+         * Quince días sin abrir turno (02/12/2026). Cuenta desde lo último
+         * que pasó: que entró con su código en este celular o que tuvo un
+         * turno (uno abierto es «ahora»). El que trabaja a diario no lo nota;
+         * el celular que quedó guardado en un cajón deja de tener acceso.
+         */
+        vencida: sql<boolean>`greatest(
+            ${driverDevices.loginAt},
+            coalesce((select max(coalesce(s.ended_at, now())) from driver_shifts s where s.driver_id = ${drivers.id}), ${driverDevices.loginAt})
+          ) < now() - make_interval(days => ${dias})`,
       })
       .from(driverDevices)
       .innerJoin(drivers, eq(drivers.id, driverDevices.driverId))
@@ -387,8 +452,35 @@ export class IdentityService {
       )
       .limit(1);
 
-    if (!row || !row.active) return null;
+    if (!row) return null;
+    if (row.vencida) {
+      const [cerrada] = await this.db
+        .update(driverDevices)
+        .set({ revokedAt: new Date(), expiredAt: new Date(), pushSubscription: null })
+        .where(and(eq(driverDevices.id, row.deviceId), isNull(driverDevices.revokedAt)))
+        .returning({ id: driverDevices.id });
+      if (cerrada) {
+        await this.audit.record({
+          actorName: 'Sistema',
+          role: 'sistema',
+          action: `Cerró la sesión de un conductor por ${dias} días sin abrir turno`,
+          entity: 'drivers',
+          entityId: row.code,
+        });
+      }
+      return null;
+    }
     return this.conductorSiPuedeEntrar(row);
+  }
+
+  /** Si este token es de una sesión que se cerró sola por falta de uso. */
+  async sesionVencidaDelToken(token: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ expiredAt: driverDevices.expiredAt })
+      .from(driverDevices)
+      .where(eq(driverDevices.refreshTokenHash, sha256Hex(token)))
+      .limit(1);
+    return Boolean(row?.expiredAt);
   }
 
   /**
@@ -413,6 +505,7 @@ export class IdentityService {
     name: string;
     deviceId: string;
     suspendidoHasta: Date | null;
+    active?: boolean;
   }): Promise<DriverPrincipal | null> {
     /*
      * Un suspendido queda fuera de la PWA, salvo que tenga una carrera
@@ -421,13 +514,30 @@ export class IdentityService {
      * cerrarla se le cierra también el turno, y la siguiente petición ya no
      * pasa. Solo se consulta para los suspendidos, que son pocos.
      */
-    if (sigueSuspendido(row.suspendidoHasta)) {
+    // Lo mismo con el que la oficina desactivó (02/12/2026): antes quedaba
+    // fuera al instante y su carrera en curso no la podía cerrar nadie.
+    if (row.active === false || sigueSuspendido(row.suspendidoHasta)) {
       const [enCarrera] = await this.db
         .select({ id: rides.id })
         .from(rides)
         .where(and(eq(rides.driverId, row.driverId), inArray(rides.status, ACTIVE_RIDE_STATUSES)))
         .limit(1);
-      if (!enCarrera) return null;
+      /*
+       * La sanción automática por cancelar (03/12/2026) deja el turno abierto
+       * y en pausa: la aplicación sigue entrando para mostrar «vuelves a las
+       * …» y seguir mandando la ubicación. No puede aceptar ofertas ni salir
+       * de la pausa hasta la hora. La suspensión de la oficina cierra el
+       * turno, así que con ella no hay turno abierto y queda fuera.
+       */
+      const [turno] =
+        enCarrera || row.active === false
+          ? []
+          : await this.db
+              .select({ id: driverShifts.id })
+              .from(driverShifts)
+              .where(and(eq(driverShifts.driverId, row.driverId), isNull(driverShifts.endedAt)))
+              .limit(1);
+      if (!enCarrera && !turno) return null;
     }
 
     return {
@@ -461,17 +571,59 @@ export class IdentityService {
    * lo bloquea al llegar al tope. Devuelve cuántos lleva.
    */
   private async sumarFalloDeUsuario(userId: string): Promise<number> {
+    return (await this.sumarIntentoDeUsuario(userId, false)) ?? 0;
+  }
+
+  /**
+   * Reserva un intento ANTES de verificar la contraseña (03/12/2026). Suma en
+   * una sola sentencia y solo si la cuenta no está bloqueada; devuelve cuántos
+   * lleva, o `null` si está bloqueada. Antes se miraba el bloqueo en lo leído
+   * y se sumaba después de Argon2: N peticiones a la vez leían todas «no
+   * bloqueada» y probaban N contraseñas, por encima del tope de cinco.
+   */
+  private reservarIntentoDeUsuario(userId: string): Promise<number | null> {
+    return this.sumarIntentoDeUsuario(userId, true);
+  }
+
+  /**
+   * Devuelve el intento reservado cuando la contraseña resultó correcta pero
+   * el acceso sigue (falta el segundo factor, o la temporal caducó). Si no, el
+   * paso normal —contraseña, y luego el código en otra petición— dejaría un
+   * fallo en cada acceso. No se pone en cero: así, quien sabe la contraseña
+   * no limpia los fallos del segundo factor con cada intento. Si fue esta
+   * reserva la que llegó al tope, el bloqueo se quita: el intento era bueno.
+   */
+  private async devolverIntentoDeUsuario(userId: string): Promise<void> {
+    await this.db
+      .update(users)
+      .set({
+        failedAttempts: sql`greatest(${users.failedAttempts} - 1, 0)`,
+        lockedUntil: sql`case when ${users.failedAttempts} - 1 >= ${INTENTOS_DE_USUARIO} then ${users.lockedUntil} else null end`,
+      })
+      .where(eq(users.id, userId));
+  }
+
+  private async sumarIntentoDeUsuario(userId: string, soloSiNoBloqueada: boolean): Promise<number | null> {
     const [fila] = await this.db
       .update(users)
       .set({
-        failedAttempts: sql`${users.failedAttempts} + 1`,
-        lockedUntil: sql`case when ${users.failedAttempts} + 1 >= ${INTENTOS_DE_USUARIO}
+        // Con el bloqueo ya vencido se empieza de cero (03/12/2026). Antes el
+        // contador seguía en el tope y un solo error volvía a bloquear 15
+        // minutos: con una petición cada cuarto de hora, cualquiera dejaba a
+        // una operadora fuera todo el día.
+        failedAttempts: sql`case when ${users.lockedUntil} <= now() then 1 else ${users.failedAttempts} + 1 end`,
+        lockedUntil: sql`case when (case when ${users.lockedUntil} <= now() then 1 else ${users.failedAttempts} + 1 end) >= ${INTENTOS_DE_USUARIO}
                              then now() + make_interval(mins => ${MINUTOS_DE_BLOQUEO})
+                             when ${users.lockedUntil} <= now() then null
                              else ${users.lockedUntil} end`,
       })
-      .where(eq(users.id, userId))
+      .where(
+        soloSiNoBloqueada
+          ? and(eq(users.id, userId), or(isNull(users.lockedUntil), sql`${users.lockedUntil} <= now()`))
+          : eq(users.id, userId),
+      )
       .returning({ intentos: users.failedAttempts });
-    return fila?.intentos ?? 0;
+    return fila ? fila.intentos : null;
   }
 
   /**
@@ -531,24 +683,35 @@ export class IdentityService {
       .limit(1);
 
     const invalid = new AppError('UNAUTHORIZED', 'Correo o contraseña incorrectos');
-    if (!fila) throw invalid;
-    const user = fila.user;
-
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-      throw new AppError('UNAUTHORIZED', 'Cuenta bloqueada por intentos fallidos');
-    }
-
-    if (!(await verifySecret(user.passwordHash, password))) {
-      await this.sumarFalloDeUsuario(user.id);
+    if (!fila) {
+      // El mismo tiempo que con un usuario real: no se delata cuál existe.
+      await verifySecret(await hashFalso(), password);
       throw invalid;
     }
+    const user = fila.user;
+
+    /*
+     * El intento se reserva antes de verificar (03/12/2026): ver
+     * `reservarIntentoDeUsuario`. Y una cuenta bloqueada responde lo mismo
+     * que una contraseña mala, después de pasar por Argon2: «Cuenta
+     * bloqueada», y al instante, delataba qué correos existen.
+     */
+    if ((await this.reservarIntentoDeUsuario(user.id)) === null) {
+      await verifySecret(await hashFalso(), password);
+      throw invalid;
+    }
+
+    // Si es mala, el intento ya quedó contado arriba.
+    if (!(await verifySecret(user.passwordHash, password))) throw invalid;
+    // Buena: el intento no cuenta. Al abrir la sesión el contador vuelve a cero.
+    await this.devolverIntentoDeUsuario(user.id);
 
     // Después de comprobarla, no antes: decir «caducó» a quien no la sabe
     // revelaría que la cuenta existe y que tiene una temporal pendiente.
     if (user.tempPasswordExpiresAt && user.tempPasswordExpiresAt <= new Date()) {
       throw new AppError(
         'TEMP_PASSWORD_EXPIRED',
-        'La contraseña temporal caducó: pide otra a un administrador',
+        'La contraseña temporal caducó: pida otra a un administrador',
       );
     }
 
@@ -560,12 +723,9 @@ export class IdentityService {
     let usedCounter: number | undefined;
     let usedRecoveryCodeId: string | undefined;
 
-    // El panel ya no pide segundo factor (25/11/2026): se ignora aunque la
-    // cuenta lo tuviera activo de antes.
-    const exigirSegundoFactor = false;
-    if (exigirSegundoFactor && user.totpEnabled) {
+    if (user.totpEnabled) {
       if (!secondFactor) {
-        throw new AppError('TOTP_REQUIRED', 'Escribe el código de tu aplicación de autenticación');
+        throw new AppError('TOTP_REQUIRED', 'Escriba el código de su aplicación de autenticación');
       }
 
       const check = await this.checkSecondFactor(user, secondFactor);
@@ -649,6 +809,42 @@ export class IdentityService {
       token,
       expiresAt,
     };
+  }
+
+  /** Credenciales vistas válidas hace poco, por su resumen (ver `credencialVigente`). */
+  private readonly vigentes = new Map<string, number>();
+
+  /**
+   * Si un token de conductor o una cookie de sesión existen y siguen vivos,
+   * para el límite de tasa (03/12/2026): solo una credencial de verdad tiene
+   * cupo propio. Antes cualquier valor inventado abría un cubo nuevo y así se
+   * esquivaba el tope por IP. Una consulta por índice, sin efectos; las
+   * válidas se recuerdan un minuto para no duplicar consultas en cada
+   * posición. La guarda de cada ruta sigue decidiendo lo demás.
+   */
+  async credencialVigente(tipo: 'token' | 'sesion' | 'clave', valor: string): Promise<boolean> {
+    const clave = `${tipo}:${sha256Hex(valor)}`;
+    const ahora = Date.now();
+    const hasta = this.vigentes.get(clave);
+    if (hasta && hasta > ahora) return true;
+    const filas =
+      // De una clave de API llega solo el prefijo: el secreto se comprueba
+      // con Argon2 en la guarda, y eso no va en cada petición.
+      tipo === 'clave'
+        ? await this.db.execute(
+            sql`select 1 from api_keys where prefix = ${valor} and revoked_at is null and (expires_at is null or expires_at > now()) limit 1`,
+          )
+        : tipo === 'token'
+        ? await this.db.execute(
+            sql`select 1 from driver_devices where refresh_token_hash = ${sha256Hex(valor)} and revoked_at is null limit 1`,
+          )
+        : await this.db.execute(
+            sql`select 1 from sessions where token_hash = ${sha256Hex(valor)} and revoked_at is null and expires_at > now() limit 1`,
+          );
+    if (!filas.rows.length) return false;
+    if (this.vigentes.size > 5000) this.vigentes.clear();
+    this.vigentes.set(clave, ahora + 60_000);
+    return true;
   }
 
   async resolveSession(token: string): Promise<UserPrincipal | null> {
@@ -741,7 +937,7 @@ export class IdentityService {
     const secret = base32Decode(decryptColumn(env.ENCRYPTION_KEY, user.totpSecretEncrypted));
     const check = verifyTotp(secret, code);
     if (!check.valid) {
-      throw new AppError('TOTP_INVALID', 'El código no coincide: revisa la hora del teléfono');
+      throw new AppError('TOTP_INVALID', 'El código no coincide: revise la hora del teléfono');
     }
 
     const codes = Array.from({ length: 10 }, () => recoveryCode());
@@ -814,21 +1010,22 @@ export class IdentityService {
    * esos son para entrar cuando se pierde el teléfono. Y como seis dígitos
    * se adivinan probando, cinco fallos seguidos cierran todas sus sesiones.
    */
-  async confirmarConSegundoFactor(tx: Database, userId: string, presented: string | undefined): Promise<void> {
-    // Retirado el segundo factor del panel (25/11/2026): los cambios de
-    // permisos ya no piden código. Siguen valiendo los permisos del rol.
-    const exigirSegundoFactor = false;
-    if (!exigirSegundoFactor) return;
+  async confirmarConSegundoFactor(
+    tx: Database,
+    userId: string,
+    presented: string | undefined,
+    opciones: { contarFalloDespues?: boolean } = {},
+  ): Promise<void> {
     if (!presented?.trim()) {
       throw new AppError(
         'SECOND_FACTOR_REQUIRED',
-        'Escribe el código de tu aplicación de autenticación para confirmar el cambio',
+        'Escriba el código de su aplicación de autenticación para confirmar el cambio',
       );
     }
 
     const [user] = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
     if (!user?.totpEnabled || !user.totpSecretEncrypted) {
-      throw new AppError('SECOND_FACTOR_REQUIRED', 'Activa el segundo factor antes de cambiar permisos');
+      throw new AppError('SECOND_FACTOR_REQUIRED', 'Active el segundo factor antes de cambiar permisos');
     }
 
     const env = loadEnv();
@@ -853,19 +1050,40 @@ export class IdentityService {
         : [];
     if (quemado.length) return;
 
+    /*
+     * Quien llama tiene la transacción abierta y, a veces, el cerrojo de la
+     * bitácora (03/12/2026). Pedir otra conexión aquí, con el pool lleno de
+     * transacciones esperando ese cerrojo, dejaba todo trabado. Con
+     * `contarFalloDespues`, quien llama suma el fallo con
+     * `contarCodigoFallido` después de cerrar la transacción.
+     */
+    if (opciones.contarFalloDespues) throw new CodigoDeConfirmacionFallido();
+
     // Fuera de la transacción: el fallo tiene que contar aunque esta se deshaga.
+    await this.contarCodigoFallido(userId);
+  }
+
+  /**
+   * Cuenta un código de confirmación fallido y lanza el error que toca. A los
+   * cinco seguidos cierra todas las sesiones del usuario.
+   */
+  async contarCodigoFallido(userId: string): Promise<never> {
     const intentos = await this.sumarFalloDeUsuario(userId);
 
     if (intentos >= INTENTOS_DE_USUARIO) {
-      await this.db
-        .update(sessions)
-        .set({ revokedAt: new Date() })
-        .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+      await this.cerrarSesionesPorIntentos(userId);
       this.logger.warn({ userId }, 'Cinco códigos fallidos al confirmar un cambio: sesiones cerradas');
       throw new AppError('UNAUTHORIZED', 'Demasiados códigos incorrectos: se cerró la sesión por seguridad');
     }
 
-    throw new AppError('SECOND_FACTOR_INVALID', 'Código incorrecto o ya usado: espera el siguiente');
+    throw new AppError('SECOND_FACTOR_INVALID', 'Código incorrecto o ya usado: espere el siguiente');
+  }
+
+  private async cerrarSesionesPorIntentos(userId: string): Promise<void> {
+    await this.db
+      .update(sessions)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
   }
 
   /** Cuántos repuestos le quedan al operador, para avisarle cuando se acaban. */
@@ -898,9 +1116,32 @@ export class IdentityService {
     const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
     if (!user) throw new AppError('NOT_FOUND', 'El usuario no existe');
 
+    /*
+     * Cuenta como intento fallido: con una sesión robada no se puede probar la
+     * contraseña sin tope. El intento se reserva antes de verificar, y con la
+     * cuenta bloqueada no se prueba nada (03/12/2026): antes se sumaba el
+     * fallo pero no se miraba el bloqueo, y se podía seguir probando.
+     */
+    const intentos = await this.reservarIntentoDeUsuario(user.id);
+    if (intentos === null) {
+      throw new AppError(
+        'UNAUTHORIZED',
+        `La cuenta está bloqueada por intentos fallidos. Espere ${MINUTOS_DE_BLOQUEO} minutos y vuelva a intentarlo.`,
+      );
+    }
+
     if (!(await verifySecret(user.passwordHash, actual))) {
+      // Al llegar al bloqueo se cierran sus sesiones, como al fallar el código
+      // de confirmación: la sesión que prueba contraseñas puede ser robada.
+      if (intentos >= INTENTOS_DE_USUARIO) {
+        await this.cerrarSesionesPorIntentos(user.id);
+        this.logger.warn({ userId: user.id }, 'Cinco contraseñas actuales fallidas: sesiones cerradas');
+        throw new AppError('UNAUTHORIZED', 'Demasiados intentos fallidos: se cerró la sesión por seguridad');
+      }
       throw new AppError('UNAUTHORIZED', 'La contraseña actual no es correcta');
     }
+    // Correcta: el intento no cuenta.
+    await this.devolverIntentoDeUsuario(user.id);
 
     if (await verifySecret(user.passwordHash, nueva)) {
       throw new AppError('VALIDATION_FAILED', 'La contraseña nueva tiene que ser distinta de la actual');

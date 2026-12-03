@@ -14,6 +14,8 @@ import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
@@ -84,7 +86,31 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
 
     override fun guardarSecreto(valor: String?) {
         tokenEnMemoria = valor
-        val cifrado = valor?.let { runCatching { Cifrado.cifrar(it) }.getOrNull() }
+        /*
+         * Un fallo del Keystore al cifrar suele ser pasajero (algunos OPPO y
+         * Xiaomi): se reintenta una vez (03/12/2026). Si sigue fallando, el
+         * token queda solo en memoria y se le dice al conductor: antes era en
+         * silencio y, al cerrar la app o reiniciar el teléfono, aparecía en la
+         * pantalla de acceso sin saber por qué.
+         */
+        val cifrado = valor?.let {
+            runCatching { Cifrado.cifrar(it) }
+                .recoverCatching { _ -> Cifrado.cifrar(it) }
+                .onFailure { e ->
+                    Diagnostico.evento("No se pudo cifrar el token: ${e.javaClass.simpleName}")
+                    // Al hilo principal y después: `Sesion.entrar` cambia de
+                    // pantalla justo después de guardar el token y borraría
+                    // un aviso puesto antes.
+                    Handler(Looper.getMainLooper()).post {
+                        Sesion.avisar(
+                            "Puedes trabajar normal, pero si cierras SOGATAXI o reinicias el teléfono " +
+                                "tendrás que volver a entrar con tu cédula y tu código.",
+                            "No se pudo guardar tu sesión",
+                        )
+                    }
+                }
+                .getOrNull()
+        }
         prefs.edit().apply {
             if (cifrado == null) remove("tokenCifrado") else putString("tokenCifrado", cifrado)
         }.apply()
@@ -119,7 +145,7 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             // Casi siempre es la fecha del teléfono mal puesta: el certificado
             // parece «aún no válido» o «caducado». Decir «sin señal» lo dejaba
             // así para siempre.
-            throw SinSenal(Exception("Revisa la fecha y la hora del teléfono (deben ser automáticas)", e))
+            throw SinSenal(e, "Revisa la fecha y la hora del teléfono (deben ser automáticas).")
         } catch (e: IOException) {
             throw SinSenal(e)
         } finally {
@@ -201,7 +227,13 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
                 detalle = "Para que Android no cierre la app durante el turno.",
             ) {
                 @SuppressLint("BatteryLife")
-                abrirAjuste(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, paquete))
+                // Hay teléfonos que no abren la petición directa: ahí se va a
+                // la lista general de batería, donde se puede buscar la app
+                // (02/12/2026). Antes solo salía «búscalo en Ajustes».
+                abrirAjuste(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, paquete),
+                    respaldo = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                )
             },
         )
     }
@@ -244,6 +276,30 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
      * la muestra como aviso flotante con los botones Aceptar y Rechazar.
      */
     override fun presentarOferta(oferta: OfertaDeCarrera) {
+        app.getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICACION_OFERTA, notificacionDeOferta(oferta, soloActualizar = false))
+    }
+
+    /**
+     * La ronda siguiente de la misma carrera (03/12/2026): se reemplaza la
+     * notificación para que `setTimeoutAfter` tome el plazo nuevo. Antes se
+     * quedaba con el de la primera ronda y desaparecía con la oferta viva.
+     *
+     * No suena ni vibra (el canal de ofertas no tiene sonido; la alarma es
+     * `Alarma.kt` y aquí no se toca) y `setOnlyAlertOnce` hace que Android no
+     * la trate como nueva: no vuelve a flotar ni a abrir la pantalla completa.
+     * Si el conductor ya no la tiene puesta, no se vuelve a poner: publicarla
+     * de cero sí avisaría como una oferta nueva.
+     */
+    override fun actualizarOferta(oferta: OfertaDeCarrera) {
+        val gestor = app.getSystemService(NotificationManager::class.java)
+        val puesta = runCatching { gestor.activeNotifications.any { it.id == NOTIFICACION_OFERTA } }.getOrDefault(false)
+        if (!puesta) return
+        runCatching { gestor.notify(NOTIFICACION_OFERTA, notificacionDeOferta(oferta, soloActualizar = true)) }
+            .onFailure { Diagnostico.evento("No se pudo alargar el aviso de la oferta: ${it.message}") }
+    }
+
+    private fun notificacionDeOferta(oferta: OfertaDeCarrera, soloActualizar: Boolean): android.app.Notification {
         val abrir = PendingIntent.getActivity(
             app, 0,
             Intent(app, OfertaActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -256,8 +312,9 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
                 .putExtra("rideId", oferta.rideId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notificacion = NotificationCompat.Builder(app, App.CANAL_OFERTAS)
+        return NotificationCompat.Builder(app, App.CANAL_OFERTAS)
             .setSmallIcon(R.drawable.ic_notificacion)
+            .setOnlyAlertOnce(soloActualizar)
             .setContentTitle("Carrera ${oferta.codigo} · ${oferta.etaMin} min")
             .setContentText(oferta.recogida)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -284,7 +341,6 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
                 ),
             )
             .build()
-        app.getSystemService(NotificationManager::class.java).notify(NOTIFICACION_OFERTA, notificacion)
     }
 
     override fun retirarOferta() {
@@ -296,7 +352,13 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
 
     /* ------------------------------------------------------------ avisos */
 
-    override fun avisar(id: Int, titulo: String, texto: String) {
+    override fun avisar(id: Int, titulo: String, texto: String) =
+        avisarEn(App.CANAL_AVISOS, NotificationCompat.CATEGORY_ERROR, id, titulo, texto)
+
+    override fun avisarMensaje(texto: String) =
+        avisarEn(App.CANAL_MENSAJES, NotificationCompat.CATEGORY_MESSAGE, Avisos.MENSAJE, "Mensaje de la oficina", texto)
+
+    private fun avisarEn(canal: String, categoria: String, id: Int, titulo: String, texto: String) {
         val puedeAvisar = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
@@ -308,13 +370,13 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             app, id, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val aviso = NotificationCompat.Builder(app, App.CANAL_AVISOS)
+        val aviso = NotificationCompat.Builder(app, canal)
             .setSmallIcon(R.drawable.ic_notificacion)
             .setContentTitle(titulo)
             .setContentText(texto)
             .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setCategory(categoria)
             .setAutoCancel(true)
             .setContentIntent(abrir)
             .build()

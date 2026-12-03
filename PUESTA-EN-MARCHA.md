@@ -164,23 +164,42 @@ FOTO_HOSTS_PERMITIDOS=chat.sogataxi.praxisia.org
 # N8N_WEBHOOK_SECRET=OTRO_openssl_rand_-hex_32
 
 # Decisiones de la empresa, hoy en su valor por defecto.
+# Buscar conductor hasta que el cliente cancele; la primera espera entre
+# intentos y las siguientes (urgentes), en segundos.
 BUSCAR_HASTA_CANCELAR=true
+RELANZAMIENTO_ESPERA_SEG=20
+REINTENTO_URGENTE_ESPERA_SEG=45
+# Solo cuentan con BUSCAR_HASTA_CANCELAR=false: cuántas veces se relanza y a
+# los cuántos minutos sin conductor se cierra.
+RELANZAMIENTOS_AUTOMATICOS=1
+CADUCIDAD_SIN_CONDUCTOR_MIN=10
+# Si el teléfono no confirma un aviso de oferta, se reenvía a los N segundos.
+AVISO_REENVIO_SEG=15
+# Minutos que se insiste con un aviso al cliente si n8n no responde.
+OUTBOX_MAX_AGE_MINUTES=30
+# Días que se guardan los mensajes entre la oficina y los conductores.
+MESSAGE_RETENTION_DAYS=90
 
 MAX_OPERADORES=5
 MIN_DURACION_CARRERA_MIN=10
 PHOTO_RETENTION_DAYS=30
 POSITION_MAX_AGE_SECONDS=60
+# Hasta cuántos segundos sin reportar entra un conductor en la primera oleada.
+POSITION_OLEADA1_MAX_AGE_SECONDS=600
 ARRIVAL_RADIUS_METERS=150
 POSITION_REPORT_RIDE_SECONDS=2
 POSITION_REPORT_IDLE_SECONDS=2
-POSITION_RETENTION_DAYS=180
+POSITION_RETENTION_DAYS=3650
 POSITION_PURGE_CRON=0 4 * * *
 PURGE_TIMEZONE=America/Bogota
 
 # Cuando se publique el APK (ver apps/conductor-android/README.md).
-# APP_ANDROID_VERSION_CODE=5
-# APP_ANDROID_VERSION_NAME=0.4.1
+# APP_ANDROID_VERSION_CODE=19
+# APP_ANDROID_VERSION_NAME=0.8.5
 # APP_ANDROID_URL=https://conductor.sogataxi.praxisia.org/sogataxi-conductor.apk
+# Cada versión publicada es obligatoria: con una más vieja la app no deja
+# abrir turno hasta actualizar. Solo para dar margen, una mínima más baja:
+# APP_ANDROID_MIN_VERSION_CODE=
 ```
 
 - Los `HOST_INTERNO_*` son los de Dokploy, no `localhost` ni el nombre que
@@ -188,6 +207,9 @@ PURGE_TIMEZONE=America/Bogota
 - Si una contraseña lleva `@`, `/`, `:`, `#` o `?`, hay que codificarla en
   la URL (`@` → `%40`). Las de `openssl rand -hex` nunca los llevan.
 - Si están las claves VAPID y falta `VAPID_SUBJECT`, la API no arranca.
+- `TRUST_PROXY` no se pone: el valor de fábrica (redes privadas) es el de
+  Traefik dentro de Docker. Solo cambia si delante hay otro proxy.
+- `OUTBOX_MAX_ATTEMPTS` ya no existe; si quedó de antes, se puede borrar.
 
 ### Desplegar y comprobar
 
@@ -270,7 +292,92 @@ PIN conocido. De todas formas se niega a correr con `NODE_ENV=production`.
 
 ## Paso 7 · Respaldo y comprobaciones
 
-- Respaldo diario fuera de Contabo: `DESPLIEGUE.md` §5.
+- Respaldo diario fuera de Contabo: los pasos y el porqué están en
+  `DESPLIEGUE.md` §5. Con los nombres de esta instalación:
+
+  ```
+  RESPALDO_SERVICIO=sogataxi-postgres-yoxvda
+  RESPALDO_N8N_SERVICIO=SERVICIO_POSTGRES_DE_N8N
+  RESPALDO_N8N_DIR=VOLUMEN_DE_N8N
+  RESPALDO_DIR=/var/respaldos/sogataxi
+  RESPALDO_REMOTO=DESTINO_DE_RCLONE
+  RESPALDO_CLAVE=FRASE_DEL_GESTOR_DE_CONTRASEÑAS
+  RESPALDO_AVISO_URL=https://ntfy.sh/TEMA_PRIVADO
+  RESPALDO_LATIDO_URL=URL_DEL_LATIDO
+  ```
+
+  Los de n8n se sacan de Dokploy cuando n8n esté montado. Sin
+  `RESPALDO_N8N_DIR` se pierde la clave con que n8n cifra sus credenciales.
 - Prueba de carga contra el servidor real:
   `apps/api/src/test/carga.ts` con `API_BASE` y `CARGA_FUERA_DE_LOCAL=si`.
   **Solo antes de abrir a los conductores**: crea conductores de prueba.
+
+## Actualizar una instalación en marcha
+
+Para subir una versión nueva cuando ya hay conductores trabajando. Mejor a
+media mañana o media tarde, con poca demanda, y nunca durante la purga de las
+4:00 ni el respaldo de las 4:30.
+
+1. **Respaldo antes de tocar nada.** En el servidor, correr el respaldo a mano
+   (`DESPLIEGUE.md` §5, paso 4) y comprobar que dice «Listo.».
+2. **Subir el código** a `main` (commit y push desde este computador).
+3. **Variables de `sogataxi-api`** en Dokploy (pestaña *Environment*), antes
+   de desplegar. Para la versión del 03/12/2026:
+
+   | Variable | Qué hacer |
+   | --- | --- |
+   | `POSITION_RETENTION_DAYS` | `3650` (10 años, decisión del 02/12) |
+   | `OUTBOX_MAX_AGE_MINUTES` | añadir, `30` |
+   | `OUTBOX_MAX_ATTEMPTS` | borrar: ya no se usa |
+   | `APP_ANDROID_VERSION_CODE` | `19`, si se publica el APK nuevo (ver la nota de abajo) |
+   | `APP_ANDROID_VERSION_NAME` | `0.8.5`, igual |
+
+   Las demás del Paso 3 que falten toman su valor de fábrica, que es el
+   mismo que aparece allí.
+
+   **Ojo con la versión de Android:** cada versión publicada es obligatoria.
+   Subir `APP_ANDROID_VERSION_CODE` antes de que el APK nuevo esté en
+   `sogataxi-conductor` deja a los conductores sin poder abrir turno y sin
+   nada que descargar. Primero se despliega el APK (paso 6) y se comprueba
+   que `https://conductor.sogataxi.praxisia.org/sogataxi-conductor.apk` lo
+   baja; después se sube el número y se despliega otra vez la API.
+4. **Desplegar `sogataxi-api` primero.** Al arrancar aplica las migraciones
+   que falten (hasta la `0052_ver_secciones`). Todas añaden tablas,
+   columnas, índices o permisos, menos la `0051`, que borra la tabla
+   `fare_rules` (las tarifas que nada usaba desde el 12/11; si tenía filas,
+   quedan en el respaldo del paso 1). En los registros deben salir
+   `Migraciones al día.` y, a los pocos minutos, «Recorridos empacados»: el
+   recorrido de los turnos ya cerrados se pasa solo al formato empacado, en
+   tandas de 200 turnos cada diez minutos.
+5. **Comprobar la API:**
+
+   ```powershell
+   curl.exe https://api.sogataxi.praxisia.org/ready
+   ```
+
+   postgres y redis en `true`. En los registros no debe haber errores
+   repetidos.
+6. **Después `sogataxi-panel` y `sogataxi-conductor`**, de uno en uno. Si hay
+   APK nuevo, va dentro de `sogataxi-conductor`
+   (`apps/driver/public/sogataxi-conductor.apk`).
+7. **n8n:** si cambió algo en `flujos-n8n/sogataxi/corregidos/`, reimportar
+   el flujo en n8n y activarlo. En la versión del 03/12/2026 cambió
+   «Atención y pedidos de carreras» (el bot ya no ofrece recoger en otro
+   municipio y pide la ubicación de las veredas que no conoce) y se agregó
+   «Alertas de error». Pasos en `flujos-n8n/sogataxi/LEEME.md`.
+8. **Probar con un teléfono:** entrar al panel (desde esta versión pide el
+   segundo factor: la primera vez hay que darlo de alta con el celular),
+   abrir turno con un conductor de prueba, crear una carrera, aceptarla y
+   finalizarla. Mirar en el panel su recorrido.
+
+La lista completa para la primera salida con conductores, con lo que hay que
+hacer en el servidor y los mensajes para la oficina y los conductores, está
+en `LISTA-DE-SALIDA.md`.
+
+**Si algo sale mal:** volver a la versión anterior del código (revertir el
+commit en `main` y desplegar otra vez, o usar el *Rollback* de Dokploy si
+está configurado). Las migraciones no se deshacen, pero la versión anterior
+sigue funcionando con la base nueva: casi todas solo añaden, y la tabla que
+borra la `0051` ya no la leía nadie. Lo único que no vería son los
+recorridos ya empacados (no se pierden: vuelven a verse al subir de nuevo la
+versión nueva).

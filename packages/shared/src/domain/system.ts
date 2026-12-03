@@ -28,15 +28,3 @@ export interface ServiceCheck {
   /** Lo que tardó en contestar, para Postgres y Redis. */
   latencyMs?: number;
 }
-
-export interface SystemChecks {
-  checkedAt: string;
-  services: ServiceCheck[];
-  memory: {
-    rssMb: number;
-    heapMb: number;
-    /** El límite del contenedor; nulo si no tiene uno fijado. */
-    limitMb: number | null;
-  };
-}
-

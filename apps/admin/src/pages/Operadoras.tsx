@@ -160,7 +160,7 @@ export function Operadoras() {
             icon={<AlertTriangle className="size-4" />}
             tone="critical"
             title="No se pudo cargar"
-            description={tablero.error instanceof ApiError ? tablero.error.message : 'Revisa la conexión y vuelve a intentarlo.'}
+            description={tablero.error instanceof ApiError ? tablero.error.message : 'Revise la conexión y vuelva a intentarlo.'}
             action={
               <Button size="sm" onClick={() => void tablero.refetch()}>
                 Reintentar

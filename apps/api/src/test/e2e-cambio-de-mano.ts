@@ -29,7 +29,7 @@ import { CENTRO } from './coordenadas';
 
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const API_KEY = process.argv[2] ?? process.env.TAX_API_KEY;
-const PIN = '4821';
+const PIN = 'SG4821';
 const UNO = '101';
 const OTRO = '103';
 const CELULAR = `mano-${Date.now()}`;
@@ -114,12 +114,12 @@ async function main() {
   const rideIds: string[] = [];
 
   try {
-    console.log('\n1. El acceso es código + PIN');
+    console.log('\n1. El acceso es cédula (o código de conductor) + código de acceso');
     {
       const r = await entrar(UNO);
       assert(r.status < 400 && typeof r.body.token === 'string', `entra sin placa (HTTP ${r.status})`, r.body);
       const mal = await entrar(UNO, { pin: '0000' });
-      assert(mal.status === 401 && /Código o PIN incorrectos/.test(JSON.stringify(mal.body)), 'con PIN malo: «Código o PIN incorrectos»', mal.body);
+      assert(mal.status === 401 && /Cédula o código incorrectos/.test(JSON.stringify(mal.body)), 'con el código malo: «Cédula o código incorrectos»', mal.body);
       const vieja = await entrar(UNO, { plate: 'UBP472' });
       assert(vieja.status < 400, `una PWA vieja que manda la placa entra igual (HTTP ${vieja.status})`, vieja.body);
     }
@@ -143,6 +143,9 @@ async function main() {
       );
       assert(turnos.rows[0]?.plate === 'TQR118' && turnos.rows[0]?.ended_at === null && turnos.rows[1]?.plate === 'UBP472' && turnos.rows[1]?.ended_at !== null,
         'el turno del UBP472 quedó cerrado y el del TQR118 abierto', turnos.rows);
+      const porCarro = await fila<{ cierre: string | null }>(
+        `select cierre from driver_shifts where driver_id = $1 and ended_at is not null order by ended_at desc limit 1`, [uno]);
+      assert(porCarro.cierre === 'cambio_de_carro', 'y el cierre dice «cambio de carro»', porCarro);
 
       const mismo = await call('/v1/driver/shift/switch', { method: 'POST', token, body: { plate: 'TQR118' } });
       assert(mismo.status === 400, `al mismo carro: 400 (HTTP ${mismo.status})`);
@@ -224,7 +227,7 @@ async function main() {
       const sub = await call('/v1/driver/push/subscribe', {
         method: 'POST',
         token,
-        body: { endpoint: 'https://push.example.com/prueba-mano', keys: { p256dh: 'clave', auth: 'auth' } },
+        body: { endpoint: 'https://fcm.googleapis.com/fcm/send/prueba-mano', keys: { p256dh: 'clave', auth: 'auth' } },
       });
       assert(sub.status < 400, 'el celular tiene push a nombre del uno');
 
@@ -234,6 +237,9 @@ async function main() {
       assert(despues.status === 401, `su sesión ya no vale (HTTP ${despues.status})`);
       const turno = await fila<{ n: number }>(`select count(*)::int n from driver_shifts where driver_id = $1 and ended_at is null`, [uno]);
       assert(turno.n === 0, 'su turno quedó cerrado');
+      const porConductor = await fila<{ cierre: string | null }>(
+        `select cierre from driver_shifts where driver_id = $1 and ended_at is not null order by ended_at desc limit 1`, [uno]);
+      assert(porConductor.cierre === 'cambio_de_conductor', 'y el cierre dice «cambio de conductor»', porConductor);
       const dispositivo = await fila<{ revoked: boolean; push: string | null }>(
         `select revoked_at is not null revoked, push_subscription push from driver_devices where driver_id = $1 and install_id = $2 order by last_seen_at desc limit 1`,
         [uno, CELULAR],
@@ -257,7 +263,7 @@ async function main() {
       await call('/v1/driver/push/subscribe', {
         method: 'POST',
         token,
-        body: { endpoint: 'https://push.example.com/prueba-mano-2', keys: { p256dh: 'clave', auth: 'auth' } },
+        body: { endpoint: 'https://fcm.googleapis.com/fcm/send/prueba-mano-2', keys: { p256dh: 'clave', auth: 'auth' } },
       });
       const entra = await entrar(OTRO);
       assert(entra.status < 400, 'entra el otro en el mismo celular');
@@ -277,7 +283,7 @@ async function main() {
       await call('/v1/driver/push/subscribe', {
         method: 'POST',
         token: tA,
-        body: { endpoint: 'https://push.example.com/prueba-mano-a', keys: { p256dh: 'clave', auth: 'auth' } },
+        body: { endpoint: 'https://fcm.googleapis.com/fcm/send/prueba-mano-a', keys: { p256dh: 'clave', auth: 'auth' } },
       });
       const telefonoB = await call('/v1/auth/driver', { method: 'POST', body: { code: UNO, pin: PIN, device: 'Celular B', install: `${CELULAR}-b` } });
       const tB = telefonoB.body.token as string;

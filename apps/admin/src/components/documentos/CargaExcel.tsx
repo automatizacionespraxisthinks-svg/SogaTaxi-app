@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Check, Download, FileSpreadsheet, Undo2, Upload } from 'lucide-react';
-import { formatDateTime } from '@tax/shared';
+import { diaLocal, formatDateTime } from '@tax/shared';
 import { Banner, Button, Modal, Segmented, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../../api/client';
 import { useCargas, useRefrescarDocumentos, type Entidad, type VistaPrevia } from '../../api/documentos';
@@ -262,7 +262,7 @@ export function CargaExcel({ abierta, onCerrar }: { abierta: boolean; onCerrar: 
                           </td>
                           <td className="tnum px-3 py-1.5 font-mono text-caption text-ink">
                             {fechaCorta(c.despues)}
-                            {c.dudosa ? <span className="ml-2 font-sans text-brand-ink">{c.despues < new Date().toISOString().slice(0, 10) ? 'ya vencida' : 'muy lejana'} · ¿el año?</span> : null}
+                            {c.dudosa ? <span className="ml-2 font-sans text-brand-ink">{c.despues < diaLocal(new Date()) ? 'ya vencida' : 'muy lejana'} · ¿el año?</span> : null}
                           </td>
                         </tr>
                       ))}

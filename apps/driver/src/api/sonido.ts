@@ -35,19 +35,28 @@ function cargar(ctx: AudioContext): Promise<void> {
 function abrir(): AudioContext | undefined {
   try {
     contexto ??= new AudioContext();
-    if (contexto.state === 'suspended') void contexto.resume();
+    // Todo lo que no sea 'running' (03/12/2026): en iPhone, tras una llamada
+    // o con otra app usando el audio, queda en 'interrupted' (no en
+    // 'suspended'), y antes no se reanudaba nunca: las ofertas llegaban mudas.
+    if (contexto.state !== 'running') void contexto.resume().catch(() => undefined);
     return contexto;
   } catch {
     return undefined;
   }
 }
 
-/** Deja el audio listo con el primer toque en cualquier parte de la página. */
+/**
+ * Deja el audio listo con cada toque en cualquier parte de la página.
+ *
+ * Con cada uno y no solo el primero (03/12/2026): si una llamada o el
+ * bloqueo del teléfono interrumpen el audio, Safari solo deja reanudarlo
+ * dentro de un toque. Quitando la escucha tras el primero, el contexto se
+ * quedaba parado el resto del turno. Reanudar uno que ya suena no cuesta nada.
+ */
 export function prepararSonido(): () => void {
   const alTocar = () => {
     const ctx = abrir();
-    if (ctx) void cargar(ctx);
-    window.removeEventListener('pointerdown', alTocar);
+    if (ctx && !sonido) void cargar(ctx);
   };
   window.addEventListener('pointerdown', alTocar);
   return () => window.removeEventListener('pointerdown', alTocar);
@@ -107,6 +116,30 @@ function tonosDeRespaldo(ctx: AudioContext): void {
     oscilador.connect(volumen).connect(ctx.destination);
     oscilador.start(t);
     oscilador.stop(t + 0.17);
+  });
+}
+
+/**
+ * Tono de un mensaje de la oficina (02/12/2026): tres notas cortas que
+ * suben. No se parece a la oferta (sirena que insiste) ni al cambio de
+ * dirección (dos notas que bajan): el conductor sabe sin mirar qué llegó.
+ */
+export function sonarMensaje(): void {
+  const ctx = abrir();
+  if (!ctx || ctx.state !== 'running') return;
+  const inicio = ctx.currentTime + 0.02;
+  [659, 784, 988].forEach((frecuencia, i) => {
+    const oscilador = ctx.createOscillator();
+    const volumen = ctx.createGain();
+    oscilador.type = 'triangle';
+    oscilador.frequency.value = frecuencia;
+    const t = inicio + i * 0.14;
+    volumen.gain.setValueAtTime(0.0001, t);
+    volumen.gain.exponentialRampToValueAtTime(0.45, t + 0.02);
+    volumen.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    oscilador.connect(volumen).connect(ctx.destination);
+    oscilador.start(t);
+    oscilador.stop(t + 0.22);
   });
 }
 

@@ -50,7 +50,7 @@ async function main(): Promise<void> {
   console.log('Sembrando flota…');
   // Un PIN de desarrollo, igual para todos. En producción cada conductor fija
   // el suyo en la vinculación y nunca se almacena en claro.
-  const devPinHash = await hashSecret('4821');
+  const devPinHash = await hashSecret('SG4821');
   for (const driver of DRIVERS) {
     const vehicleId = uuidv7();
     await db
@@ -66,6 +66,8 @@ async function main(): Promise<void> {
         name: driver.name,
         phone: `+5731${driver.code}0000`,
         pinHash: devPinHash,
+        accessCodeAt: new Date(),
+        accessCodeBy: 'Semilla',
       })
       .onConflictDoNothing();
 
@@ -119,7 +121,7 @@ async function main(): Promise<void> {
 
   console.log(`\nListo. Zonas: ${count}.`);
   console.log(`Clave de API para n8n (solo se muestra una vez):\n  tax_${prefix}_${secret}\n`);
-  console.log('PIN de los conductores de desarrollo: 4821');
+  console.log('PIN de los conductores de desarrollo: SG4821');
 
   await pool.end();
 }

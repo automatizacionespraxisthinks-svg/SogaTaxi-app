@@ -161,6 +161,11 @@ export type SessionAction =
       totals?: { rides: number };
       minRideMinutes?: number;
       radioLlegada?: number;
+      /**
+       * Hay etapas de la carrera activa todavía en la cola: la API va por
+       * detrás del teléfono y la pantalla se queda donde está.
+       */
+      conEtapasEnCola?: boolean;
     }
   | { type: 'shift_opened' }
   | { type: 'logged_out' };
@@ -232,7 +237,15 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return { ...state, phase: 'available' };
 
     case 'offer_received':
-      if (state.phase === 'available') return { ...state, phase: 'offer', offer: action.offer };
+      /*
+       * También desde el resumen de la carrera (02/12/2026): al finalizar, el
+       * servidor ya lo tiene disponible y le ofrece la siguiente aunque no
+       * haya tocado «Volver a estar disponible». Antes esa oferta se perdía
+       * sin pantalla ni sonido, y el panel la daba por entregada.
+       */
+      if (state.phase === 'available' || state.phase === 'summary') {
+        return { ...state, phase: 'offer', offer: action.offer };
+      }
       /*
        * La misma carrera otra vez: es la oleada siguiente, que la mantiene
        * abierta para quien no contestó. Se alarga la cuenta atrás sin soltar
@@ -294,6 +307,22 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
     /** Estado recuperado de la API al abrir o recargar la aplicación. */
     case 'restore':
       /*
+       * Con etapas de esta carrera sin enviar (02/12/2026), lo que dice la
+       * API es viejo: sin esta guarda la pantalla volvía de «En el lugar» a
+       * «Marcar que llegué», o la carrera ya finalizada reaparecía, y el
+       * conductor repetía la etapa. Igual que la aplicación de Android.
+       */
+      if (action.conEtapasEnCola && state.phase !== 'login') {
+        return {
+          ...state,
+          shiftStartedAt: action.shiftStartedAt ?? state.shiftStartedAt,
+          ridesToday: Math.max(state.ridesToday, action.totals?.rides ?? 0),
+          minRideMinutes: action.minRideMinutes ?? state.minRideMinutes,
+          radioLlegada: action.radioLlegada ?? state.radioLlegada,
+        };
+      }
+
+      /*
        * El resumen de la carrera lo cierra el conductor, no el servidor. Al
        * finalizar llega un `ride:changed` que dispara una recuperación, y sin
        * esta guarda el resumen se borraría en el mismo instante en que
@@ -334,6 +363,10 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
 /* --------------------------------------------------- lo que llega de la API */
 
 interface ApiRide {
+  /** Cuántas veces se lanzó el despacho; desde la segunda es urgente. */
+  intentoDespacho?: number;
+  /** La ronda en que va el despacho ahora (la de la oferta es en la que se creó). */
+  wave?: number | null;
   id: string;
   code: string;
   status: string;

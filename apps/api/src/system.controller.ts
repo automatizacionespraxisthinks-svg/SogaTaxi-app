@@ -1,11 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { performance } from 'node:perf_hooks';
 import { ConflictException, Controller, Get, HttpCode, Inject, Post, UseGuards } from '@nestjs/common';
-import { Redis } from 'ioredis';
 import { sql } from 'drizzle-orm';
-import { formatRelative, type ServiceCheck, type SystemChecks } from '@tax/shared';
+import { formatRelative, type ServiceCheck } from '@tax/shared';
 import { DB, type Database } from './db/db.module';
-import { REDIS } from './redis/redis.module';
 import { loadEnv } from './config/env';
 import { RequierePermiso, SessionGuard } from './modules/identity/guards';
 import { WahaMonitorService } from './modules/integrations/waha-monitor.service';
@@ -24,9 +20,9 @@ const ROTACION_CLAVE_DIAS = 90;
 /**
  * Comprobaciones de la página de estado (§10.4), solo para la oficina.
  *
- * Va aparte de `/status` porque aquel es público —lo golpea el monitor
- * externo— y esto dice versiones, nombres de bases y de claves, que no
- * tienen por qué estar a la vista de cualquiera.
+ * Va aparte de `/status` (cifras de carreras y memoria, también solo con
+ * sesión desde el 03/12/2026) porque esto dice versiones, nombres de bases y
+ * de claves, y pide además su permiso.
  *
  * Cada consulta comprueba de verdad: nada sale de una caché ni de un texto
  * fijo. Una comprobación que falla no tumba a las demás: se marca con fallo
@@ -39,36 +35,9 @@ export class SystemController {
 
   constructor(
     @Inject(DB) private readonly db: Database,
-    @Inject(REDIS) private readonly redis: Redis,
     private readonly monitor: WahaMonitorService,
     private readonly geocoding: GeocodingService,
   ) {}
-
-  // Solo técnicos (17/11/2026): antes bastaba con tener sesión.
-  // Da versiones de la base y de Redis y nombres internos.
-  @Get()
-  @RequierePermiso('sistema.tecnico')
-  async checks(): Promise<SystemChecks> {
-    const services = await Promise.all([
-      this.postgres(),
-      this.redisCheck(),
-      this.n8n(),
-      this.whatsapp(),
-      this.claveDeApi(),
-    ]);
-
-    const memoria = process.memoryUsage();
-    const limite = limiteDeMemoria();
-    return {
-      checkedAt: new Date().toISOString(),
-      services,
-      memory: {
-        rssMb: Math.round(memoria.rss / 1024 / 1024),
-        heapMb: Math.round(memoria.heapUsed / 1024 / 1024),
-        limitMb: limite === null ? null : Math.round(limite / 1024 / 1024),
-      },
-    };
-  }
 
   /**
    * Conexiones (29/11/2026): lo que el sistema necesita de fuera para
@@ -173,53 +142,6 @@ export class SystemController {
 
   /* ---------------------------------------------------------- servicios */
 
-  private async postgres(): Promise<ServiceCheck> {
-    const inicio = performance.now();
-    try {
-      const resultado = await conTiempo(
-        this.db.execute<{ version: string; base: string }>(
-          sql`select current_setting('server_version') as version, current_database() as base`,
-        ),
-      );
-      const ms = Math.round(performance.now() - inicio);
-      const fila = resultado.rows[0];
-      // `18.6 (Debian 18.6-1.pgdg13+1)` → `18.6`
-      const version = fila?.version.split(' ')[0] ?? '';
-      return {
-        id: 'postgres',
-        name: `PostgreSQL ${version}`.trim(),
-        state: ms > 500 ? 'aviso' : 'ok',
-        detail: `base ${fila?.base ?? '?'} · contestó en ${ms} ms${ms > 500 ? ', lenta' : ''}`,
-        latencyMs: ms,
-      };
-    } catch (error) {
-      return { id: 'postgres', name: 'PostgreSQL', state: 'fallo', detail: `no contesta: ${motivo(error)}` };
-    }
-  }
-
-  private async redisCheck(): Promise<ServiceCheck> {
-    const base = new URL(this.env.REDIS_URL).pathname.slice(1) || '0';
-    const inicio = performance.now();
-    try {
-      // Con la conexión caída, ioredis encola el comando y espera para
-      // siempre: sin tiempo límite, esta página se colgaría justo cuando
-      // más falta hace.
-      await conTiempo(this.redis.ping());
-      const ms = Math.round(performance.now() - inicio);
-      const info = await conTiempo(this.redis.info('server'));
-      const version = /redis_version:([^\r\n]+)/.exec(info)?.[1] ?? '';
-      return {
-        id: 'redis',
-        name: `Redis ${version}`.trim(),
-        state: ms > 200 ? 'aviso' : 'ok',
-        detail: `base ${base}, prefijo ${this.env.REDIS_PREFIX} · contestó en ${ms} ms`,
-        latencyMs: ms,
-      };
-    } catch (error) {
-      return { id: 'redis', name: 'Redis', state: 'fallo', detail: `no contesta: ${motivo(error)}` };
-    }
-  }
-
   /**
    * Los webhooks no se pueden probar sin mandar uno, así que se mira lo que
    * de verdad pasa con los que se mandan: si salen, si se atascan, si mueren.
@@ -253,14 +175,15 @@ export class SystemController {
       const entregado = fila.ultimo_entregado
         ? `último entregado ${formatRelative(new Date(fila.ultimo_entregado))}`
         : 'ninguno entregado todavía';
-      const error = fila.ultimo_error ? ` · último error: ${fila.ultimo_error.slice(0, 120)}` : '';
+      // En palabras (03/12/2026): el detalle técnico queda en los registros del servidor.
+      const error = fila.ultimo_error ? ` · el último no lo recibió el asistente` : '';
 
       if (!this.env.N8N_WEBHOOK_URL || !this.env.N8N_WEBHOOK_SECRET) {
         return {
           id: 'n8n',
           name: nombre,
           state: 'apagado',
-          detail: `sin N8N_WEBHOOK_URL: no sale ningún evento, ${fila.pendientes} esperando`,
+          detail: `el asistente no está conectado (falta su dirección en el servidor): no sale ningún aviso, ${fila.pendientes} esperando`,
         };
       }
       if (masAntiguo && Date.now() - masAntiguo.getTime() > ATASCO_OUTBOX_MS) {
@@ -273,14 +196,14 @@ export class SystemController {
       }
       if (fila.muertos > 0 || fila.reintentando > 0) {
         const partes = [
-          fila.muertos > 0 ? `${fila.muertos} en cola muerta` : null,
+          fila.muertos > 0 ? `${fila.muertos} sin enviar (ver la lista de abajo)` : null,
           fila.reintentando > 0 ? `${fila.reintentando} reintentando` : null,
         ].filter(Boolean);
         return { id: 'n8n', name: nombre, state: 'aviso', detail: `${partes.join(', ')} · ${entregado}${error}` };
       }
-      return { id: 'n8n', name: nombre, state: 'ok', detail: `${entregado}, sin nada en cola` };
+      return { id: 'n8n', name: nombre, state: 'ok', detail: `${entregado}, ninguno pendiente` };
     } catch (error) {
-      return { id: 'n8n', name: nombre, state: 'fallo', detail: `no se pudo leer la cola: ${motivo(error)}` };
+      return { id: 'n8n', name: nombre, state: 'fallo', detail: `no se pudo revisar: ${motivo(error)}` };
     }
   }
 
@@ -291,13 +214,13 @@ export class SystemController {
         id: 'whatsapp',
         name: nombre,
         state: 'apagado',
-        detail: 'sin WAHA_URL: nadie está revisando las líneas',
+        detail: 'el servicio de WhatsApp no está configurado en el servidor: nadie revisa las líneas',
       };
     }
 
     const ultima = this.monitor.ultimaRevision();
     if (!ultima) {
-      return { id: 'whatsapp', name: nombre, state: 'aviso', detail: 'aún sin revisar desde que arrancó la API' };
+      return { id: 'whatsapp', name: nombre, state: 'aviso', detail: 'aún sin revisar desde que arrancó el servidor' };
     }
     const cuando = formatRelative(ultima.at);
     if (Date.now() - new Date(ultima.at).getTime() > MONITOR_PARADO_MS) {
@@ -305,14 +228,14 @@ export class SystemController {
         id: 'whatsapp',
         name: nombre,
         state: 'fallo',
-        detail: `la última revisión fue ${cuando}: el monitor no está corriendo`,
+        detail: `la última revisión fue ${cuando}: la revisión automática se detuvo`,
       };
     }
     if (!ultima.ok) {
-      return { id: 'whatsapp', name: nombre, state: 'fallo', detail: `WAHA no responde: ${ultima.error} · ${cuando}` };
+      return { id: 'whatsapp', name: nombre, state: 'fallo', detail: `el servicio de WhatsApp no responde · ${cuando}` };
     }
     if (ultima.lineas === 0) {
-      return { id: 'whatsapp', name: nombre, state: 'aviso', detail: `WAHA no tiene ninguna sesión · ${cuando}` };
+      return { id: 'whatsapp', name: nombre, state: 'aviso', detail: `no hay ninguna línea de WhatsApp vinculada · ${cuando}` };
     }
     const conectadas = `${ultima.conectadas} de ${ultima.lineas} ${ultima.lineas === 1 ? 'línea conectada' : 'líneas conectadas'}`;
     return {
@@ -346,7 +269,7 @@ export class SystemController {
           id: 'api_key',
           name: nombre,
           state: 'fallo',
-          detail: 'no hay ninguna clave activa que pueda crear carreras: n8n no puede crear ninguna',
+          detail: 'no hay ninguna clave activa: el asistente no puede crear carreras',
         };
       }
 
@@ -356,7 +279,7 @@ export class SystemController {
       const detalle = `«${clave.name}» (${clave.prefix}…) · creada hace ${dias} ${dias === 1 ? 'día' : 'días'} · ${uso}${mas}`;
 
       if (dias > ROTACION_CLAVE_DIAS) {
-        return { id: 'api_key', name: nombre, state: 'aviso', detail: `${detalle} · toca rotarla (cada ${ROTACION_CLAVE_DIAS} días)` };
+        return { id: 'api_key', name: nombre, state: 'aviso', detail: `${detalle} · conviene cambiarla (cada ${ROTACION_CLAVE_DIAS} días): avise al técnico` };
       }
       return { id: 'api_key', name: nombre, state: clave.last_used_at ? 'ok' : 'aviso', detail: detalle };
     } catch (error) {
@@ -375,23 +298,4 @@ function conTiempo<T>(promesa: Promise<T>): Promise<T> {
 
 function motivo(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * El límite de memoria del contenedor, leído del cgroup (v2, y v1 por si
- * acaso). Fuera de un contenedor, o sin límite fijado, no hay: nulo, y el
- * panel lo dice en vez de inventarse uno.
- */
-function limiteDeMemoria(): number | null {
-  for (const ruta of ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']) {
-    try {
-      const valor = readFileSync(ruta, 'utf8').trim();
-      const bytes = Number(valor);
-      // «max» en v2, o un número absurdo en v1: los dos quieren decir sin límite.
-      return Number.isFinite(bytes) && bytes > 0 && bytes < 2 ** 50 ? bytes : null;
-    } catch {
-      // Esa ruta no existe aquí; se prueba la siguiente.
-    }
-  }
-  return null;
 }

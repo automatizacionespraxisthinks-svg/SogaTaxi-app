@@ -274,6 +274,104 @@
       "when": 1795956575641,
       "tag": "0038_sin_ubicacion_20_minutos",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796224014104,
+      "tag": "0039_codigo_por_ano",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796230856807,
+      "tag": "0040_nota_del_cliente",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796232095840,
+      "tag": "0041_reservas",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796234153377,
+      "tag": "0042_rastreo",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796237270464,
+      "tag": "0043_mensajes",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796243055553,
+      "tag": "0044_acceso",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796247572070,
+      "tag": "0045_foamy_frog_thor",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796261164784,
+      "tag": "0046_indices_de_auditoria",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796282675227,
+      "tag": "0047_recorridos_empacados",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796282704099,
+      "tag": "0048_indice_por_turno",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796285311583,
+      "tag": "0049_plazo_de_los_avisos",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796288920571,
+      "tag": "0050_ubicar_moviles",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796289097305,
+      "tag": "0051_sin_tabla_de_tarifas",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796300000000,
+      "tag": "0052_ver_secciones",
+      "breakpoints": true
     }
   ]
 }

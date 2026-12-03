@@ -139,7 +139,7 @@ async function main(): Promise<void> {
 
     console.log('\nListo: los cambios quedaron guardados y en la bitácora de auditoría.');
     if (informe.conductores.nuevos.length) {
-      console.log('\nPIN de los conductores nuevos. NO SE VUELVEN A MOSTRAR: guárdalos ahora.\n');
+      console.log('\nCódigos de acceso de los conductores nuevos. NO SE VUELVEN A MOSTRAR: guárdalos ahora.\n');
       const ancho = Math.max(...informe.conductores.nuevos.map((c) => c.nombre.length), 6);
       console.log(`  ${'Código'.padEnd(7)} ${'Nombre'.padEnd(ancho)}  ${'Móvil'.padEnd(18)} PIN`);
       for (const c of informe.conductores.nuevos) {
@@ -147,9 +147,9 @@ async function main(): Promise<void> {
       }
       if (rutaPines) {
         writeFileSync(rutaPines, csvDePines(informe), { encoding: 'utf8', mode: 0o600 });
-        console.log(`\nTambién quedaron en ${rutaPines}. Entrégalos y borra el archivo: con código y PIN se entra a la PWA.`);
+        console.log(`\nTambién quedaron en ${rutaPines}. Entrégalos y borra el archivo: con la cédula y ese código se entra a la aplicación.`);
       }
-      console.log('\nCada conductor entra con su código, la placa de su móvil y su PIN. Si alguno pierde el PIN, se le genera otro desde Flota.');
+      console.log('\nCada conductor entra con su cédula y su código de acceso. Si alguno lo pierde, se le genera otro desde Flota.');
     }
   } finally {
     await app.close();

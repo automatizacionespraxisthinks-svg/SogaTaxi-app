@@ -68,8 +68,12 @@ interface Aviso {
   ack?: { offerId: string; firma: string };
 }
 
-/** La API: la misma que usa la aplicación (VITE_API_BASE). */
-const API_BASE: string = import.meta.env.VITE_API_BASE ?? 'http://localhost:3000';
+/**
+ * La API: la misma que usa la aplicación (VITE_API_BASE). Con `||` y no `??`
+ * (03/12/2026): una variable definida pero vacía dejaba la dirección en ''
+ * y los acuses de recibo salían contra el propio dominio de la PWA.
+ */
+const API_BASE: string = import.meta.env.VITE_API_BASE || 'http://localhost:3000';
 
 /**
  * Le dice a la API que el aviso llegó a este teléfono. Es lo que permite al
@@ -86,13 +90,37 @@ function confirmar(aviso: Aviso): Promise<unknown> {
   }).catch(() => undefined);
 }
 
+/**
+ * Un push sin datos o con datos ilegibles (03/12/2026). Antes no se mostraba
+ * nada, y Safari (iPhone) le quita el permiso de avisos a la página que
+ * recibe pushes sin mostrar ninguno: desde entonces no le llegaría ninguna
+ * carrera. Se muestra uno genérico que lleva a la aplicación.
+ */
+function avisoGenerico(): Promise<void> {
+  return worker.registration.showNotification('SOGATAXI', {
+    body: 'Abre la app.',
+    tag: 'sogataxi-generico',
+    renotify: true,
+    requireInteraction: false,
+    silent: false,
+    data: {},
+    icon: '/icon-192.png',
+    badge: '/badge-96.png',
+  } as NotificationOptions);
+}
+
 worker.addEventListener('push', ((event: PushEvent) => {
-  if (!event.data) return;
+  if (!event.data) {
+    event.waitUntil(avisoGenerico());
+    return;
+  }
 
   let aviso: Aviso;
   try {
     aviso = event.data.json() as Aviso;
+    if (!aviso || typeof aviso !== 'object') throw new Error('sin aviso');
   } catch {
+    event.waitUntil(avisoGenerico());
     return;
   }
 

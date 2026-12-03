@@ -288,7 +288,7 @@ function Barras({
 /** Cómo se pagaron las carreras y qué servicios se pidieron. */
 export function PagosYServicios({ tablero }: { tablero: TableroInforme }) {
   if (!tablero.porMedioDePago || !tablero.porServicio) {
-    return <p className="text-base text-ink-muted">Estas cifras llegan con la versión nueva de la API.</p>;
+    return <p className="text-base text-ink-muted">Estas cifras llegan con la versión nueva del servidor.</p>;
   }
   return (
     <div className="grid gap-3 xl:grid-cols-2">

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Ban, Banknote, Camera, Car, CreditCard, ExternalLink, MapPin, MapPinOff, MessageSquare, RefreshCw } from 'lucide-react';
+import { Ban, Banknote, Camera, Car, CreditCard, ExternalLink, Lock, MapPin, MapPinOff, MessageSquare, RefreshCw } from 'lucide-react';
 import type { Driver, MedioDePago, Ride, RideOffer, WaveLogEntry } from '@tax/shared';
-import { MEDIOS_DE_PAGO, MEDIO_DE_PAGO_LABEL, SERVICIO_LABEL, conductorPuede, resumenDeExigencias } from '@tax/shared';
+import { MEDIOS_DE_PAGO, MEDIO_DE_PAGO_LABEL, SERVICIO_LABEL, conductorPuede, lanzamientoDeReserva, resumenDeExigencias } from '@tax/shared';
 import {
   VEHICLE_TYPE_LABEL,
   ACTOR_LABEL,
@@ -22,6 +22,7 @@ import {
   Banner,
   Button,
   Field,
+  Input,
   Meta,
   SectionLabel,
   Select,
@@ -32,11 +33,14 @@ import {
   transition,
   useToast,
 } from '@tax/ui';
-import { actions, loadRideDetail, useLive } from '../live/store';
+import { actions, loadRideDetail, mantenerFicha, useLive } from '../live/store';
+import { cuandoEs, elDiaALas } from '../api/reservas';
 import { API_BASE, api } from '../api/client';
 import { usePlazos, usePuede } from '../api/queries';
+import { autorDeLaNota } from './NotaDelCliente';
+import { RecorridoDeCarrera } from './Recorrido';
 
-type DetailTab = 'resumen' | 'oleadas' | 'bitacora';
+type DetailTab = 'resumen' | 'oleadas' | 'bitacora' | 'recorrido';
 
 /**
  * Distancia con coma decimal.
@@ -60,6 +64,9 @@ export function RideDetail({ ride }: { ride: Ride }) {
     pestanas.current?.scrollIntoView({ block: 'nearest' });
   };
   const drivers = useLive((s) => s.drivers);
+  // La pestaña «Recorrido» pide su permiso, como la API (03/12/2026).
+  const puede = usePuede();
+  const verRecorrido = Boolean(ride.driverId) && puede('recorridos.ver');
 
   /*
    * El listado trae la carrera sin historial ni ofertas: traerlos para
@@ -67,7 +74,10 @@ export function RideDetail({ ride }: { ride: Ride }) {
    * al abrir el detalle, y el store los guarda en la misma carrera.
    */
   useEffect(() => {
+    // Mientras la ficha esté abierta, el listado no la saca del estado (03/12/2026).
+    const soltar = mantenerFicha(ride.id);
     void loadRideDetail(ride.id).catch(() => undefined);
+    return soltar;
   }, [ride.id]);
   const driver = ride.driverId ? drivers.find((d) => d.id === ride.driverId) : undefined;
 
@@ -77,12 +87,14 @@ export function RideDetail({ ride }: { ride: Ride }) {
 
       <div ref={pestanas}>
         <Tabs
-          value={tab}
+          value={tab === 'recorrido' && !verRecorrido ? 'resumen' : tab}
           onChange={cambiarPestana}
           options={[
             { value: 'resumen', label: 'Resumen' },
-            { value: 'oleadas', label: 'Oleadas', count: ride.waveLog?.length || ride.offers.length },
+            { value: 'oleadas', label: 'Rondas', count: ride.waveLog?.length || ride.offers.length },
             { value: 'bitacora', label: 'Bitácora', count: ride.history.length },
+            // Solo si alguien la tomó: sin conductor no hay recorrido que ver.
+            ...(verRecorrido ? [{ value: 'recorrido' as const, label: 'Recorrido' }] : []),
           ]}
         />
       </div>
@@ -95,9 +107,10 @@ export function RideDetail({ ride }: { ride: Ride }) {
           exit={{ opacity: 0, y: -4 }}
           transition={transition.fast}
         >
-          {tab === 'resumen' ? <Resumen ride={ride} driver={driver} /> : null}
+          {tab === 'resumen' || (tab === 'recorrido' && !verRecorrido) ? <Resumen ride={ride} driver={driver} /> : null}
           {tab === 'oleadas' ? <Oleadas ride={ride} /> : null}
           {tab === 'bitacora' ? <Bitacora ride={ride} /> : null}
+          {tab === 'recorrido' && verRecorrido ? <RecorridoDeCarrera key={ride.id} ride={ride} driver={driver} /> : null}
         </motion.div>
       </AnimatePresence>
     </div>
@@ -129,6 +142,8 @@ function Header({ ride, driver }: { ride: Ride; driver?: Driver }) {
 
 function Resumen({ ride, driver }: { ride: Ride; driver?: Driver }) {
   const zone = useLive((s) => s.zones.find((z) => z.id === ride.zoneId));
+  // Casco urbano o vereda: con qué rondas se le buscó taxi (03/12/2026).
+  const donde = ride.ambito ? ` · ${ride.ambito === 'rural' ? 'vereda' : 'casco urbano'}` : '';
 
   return (
     <div className="space-y-5">
@@ -153,8 +168,24 @@ function Resumen({ ride, driver }: { ride: Ride; driver?: Driver }) {
         ) : null}
       </div>
 
+      {ride.scheduledFor ? (
+        <div className="rounded-md border border-line px-3 py-2.5">
+          <p className="text-caption font-medium text-ink">
+            {ride.status === 'SCHEDULED' ? 'Reserva' : 'Fue una reserva'} · para {cuandoEs(ride.scheduledFor).toLowerCase()}
+          </p>
+          <p className="mt-0.5 text-micro text-ink-muted">
+            {ride.status === 'SCHEDULED'
+              ? `Sale a buscar taxi sola ${elDiaALas(lanzamientoDeReserva(ride.scheduledFor, ride.scheduledLeadMinutes ?? 10))}, al más cercano. La hora se cambia en Carreras → Reservas.`
+              : ride.reservadaEn
+                ? `Se reservó ${elDiaALas(ride.reservadaEn)} y empezó a buscar taxi ${elDiaALas(ride.createdAt)}`
+                : 'Se canceló antes de salir a buscar taxi.'}
+          </p>
+        </div>
+      ) : null}
+
       {ride.status === 'CANCELLED' ? <QuienCancelo ride={ride} /> : null}
 
+      <NotaDelClienteEnLaFicha ride={ride} />
       {ride.customerId ? <TelefonoDePrueba ride={ride} /> : null}
 
       <div className="rounded-md border border-line">
@@ -208,9 +239,9 @@ function Resumen({ ride, driver }: { ride: Ride; driver?: Driver }) {
           <p className="text-micro text-ink-muted">
             {ride.distanceKm !== undefined
               ? ride.dropoffSource === 'conductor'
-                ? `Hasta donde el conductor la finalizó · zona ${zone?.name ?? '—'}`
-                : `Hasta el destino que dijo el cliente · zona ${zone?.name ?? '—'}`
-              : `Se mide al finalizar · zona ${zone?.name ?? '—'}`}
+                ? `Hasta donde el conductor la finalizó · zona ${zone?.name ?? '—'}${donde}`
+                : `Hasta el destino que dijo el cliente · zona ${zone?.name ?? '—'}${donde}`
+              : `Se mide al finalizar · zona ${zone?.name ?? '—'}${donde}`}
           </p>
         </div>
       </div>
@@ -273,7 +304,7 @@ function OrigenDelPunto({ ride }: { ride: Ride }) {
     return (
       <Banner tone="warning" icon={<MapPinOff className="size-4" />}>
         No se pudo ubicar la dirección, así que no sale en el mapa: se despachó desde el punto de
-        partida del pueblo y el conductor llega leyendo la dirección. Pídele al cliente su ubicación
+        partida del pueblo y el conductor llega leyendo la dirección. Pídale al cliente su ubicación
         por WhatsApp.
       </Banner>
     );
@@ -322,6 +353,13 @@ function RideActions({ ride }: { ride: Ride }) {
   const [assigning, setAssigning] = useState(false);
   const [choice, setChoice] = useState('');
   const [cambiandoPago, setCambiandoPago] = useState(false);
+  /*
+   * Relanzar y asignar esperan la respuesta con el botón ocupado (03/12/2026):
+   * antes se podían pulsar dos veces mientras la API contestaba, y el segundo
+   * envío salía con error o relanzaba otra vez.
+   */
+  const [relanzando, setRelanzando] = useState(false);
+  const [asignandoA, setAsignandoA] = useState(false);
   // Cancelar pide un segundo clic (29/11/2026): uno solo, sin querer, le
   // quitaba el taxi al cliente. La confirmación se deshace sola a los 4 s.
   const [confirmandoCancelar, setConfirmandoCancelar] = useState(false);
@@ -341,19 +379,22 @@ function RideActions({ ride }: { ride: Ride }) {
   const allowed = transitionsFrom(ride.status, 'operator');
   if (allowed.length === 0) return null;
 
-  /** Solo sin asignar: es la salida cuando nadie con pago electrónico la tomó. */
+  /**
+   * Se puede cambiar mientras la carrera no tenga al conductor con el cliente
+   * (03/12/2026; `MEDIO_DE_PAGO_CAMBIABLE` en la API). Qué pasa después
+   * depende de cómo estaba: el aviso dice lo que hizo la API, que ya relanza
+   * sola cuando hace falta.
+   */
   const cambiarPago = (medioPago: MedioDePago) => {
+    const antes = { status: ride.status, driverId: ride.driverId ?? null };
+    const nombre = medioPago === 'efectivo' ? 'efectivo' : MEDIO_DE_PAGO_LABEL[medioPago];
     setCambiandoPago(true);
     void api
-      .patch(`/v1/admin/rides/${ride.id}/payment`, { medioPago })
-      .then(() => loadRideDetail(ride.id))
-      .then(() =>
-        push({
-          tone: 'info',
-          title: `Ahora paga con ${medioPago === 'efectivo' ? 'efectivo' : MEDIO_DE_PAGO_LABEL[medioPago]}`,
-          description: 'Relanza el despacho para volver a buscar taxi.',
-        }),
-      )
+      .patch<{ status: Ride['status']; driverId: string | null }>(`/v1/admin/rides/${ride.id}/payment`, { medioPago })
+      .then(async (despues) => {
+        await loadRideDetail(ride.id).catch(() => undefined);
+        push({ tone: 'info', title: `Ahora paga con ${nombre}`, description: queSigueTrasCambiarPago(antes, despues) });
+      })
       .catch((error: unknown) =>
         push({
           tone: 'critical',
@@ -365,29 +406,44 @@ function RideActions({ ride }: { ride: Ride }) {
   };
 
   // Lo que permite la máquina de estados, y de eso, lo que permite el rol.
-  const canRelaunch = puede('carreras.despachar') && allowed.some((t) => t.to === 'NOTIFIED');
+  // Solo sin asignar (03/12/2026): la API relanza solo desde ahí, y con la
+  // carrera asignada el botón salía y siempre fallaba.
+  const canRelaunch = puede('carreras.despachar') && ride.status === 'UNASSIGNED' && allowed.some((t) => t.to === 'NOTIFIED');
   const canAssign = puede('carreras.despachar') && allowed.some((t) => t.to === 'ASSIGNED');
   const canCancel = puede('carreras.cancelar') && allowed.some((t) => t.to === 'CANCELLED');
-  const canPago = puede('carreras.corregir') && ride.status === 'UNASSIGNED';
-  if (!canRelaunch && !canAssign && !canCancel && !canPago) return null;
+  const canPago = puede('carreras.corregir') && PAGO_CAMBIABLE.includes(ride.status);
+  const canFinalizar = puede('carreras.cancelar') && ride.status === 'IN_PROGRESS';
+  if (!canRelaunch && !canAssign && !canCancel && !canPago && !canFinalizar) return null;
+
+  if (canFinalizar) {
+    return (
+      <div className="space-y-3 border-t border-line pt-4">
+        <SectionLabel>Acciones de la oficina</SectionLabel>
+        <FinalizarPorLaOficina ride={ride} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3 border-t border-line pt-4">
-      <SectionLabel>Acciones del operador</SectionLabel>
+      <SectionLabel>Acciones de la oficina</SectionLabel>
 
       <div className="flex flex-wrap gap-2">
         {canRelaunch ? (
           <Button
             icon={<RefreshCw className="size-3.5" />}
+            loading={relanzando}
             onClick={() => {
+              if (relanzando) return;
+              setRelanzando(true);
               void actions
                 .relaunch(ride.id)
-                .then(() =>
-                  push({
-                    tone: 'info',
-                    title: 'Despacho relanzado',
-                    description: `${ride.code} vuelve a oleada 1.`,
-                  }),
+                .then((resultado) =>
+                  push(
+                    resultado === 'ya-buscaba'
+                      ? { tone: 'info', title: `${ride.code} ya está buscando taxi` }
+                      : { tone: 'info', title: 'Despacho relanzado', description: `${ride.code} vuelve a la ronda 1.` },
+                  ),
                 )
                 .catch((error: unknown) =>
                   push({
@@ -395,7 +451,8 @@ function RideActions({ ride }: { ride: Ride }) {
                     title: 'No se pudo relanzar',
                     description: error instanceof Error ? error.message : undefined,
                   }),
-                );
+                )
+                .finally(() => setRelanzando(false));
             }}
           >
             Relanzar despacho
@@ -478,8 +535,8 @@ function RideActions({ ride }: { ride: Ride }) {
                 className="flex-1"
                 htmlFor="assign-driver"
               >
-                <Select id="assign-driver" value={choice} onChange={(e) => setChoice(e.target.value)}>
-                  <option value="">Selecciona un conductor…</option>
+                <Select id="assign-driver" value={choice} disabled={asignandoA} onChange={(e) => setChoice(e.target.value)}>
+                  <option value="">Elija un conductor…</option>
                   {available.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.code} · {d.name} · {d.vehicle.plate}
@@ -490,7 +547,10 @@ function RideActions({ ride }: { ride: Ride }) {
               <Button
                 variant="primary"
                 disabled={!choice}
+                loading={asignandoA}
                 onClick={() => {
+                  if (asignandoA) return;
+                  setAsignandoA(true);
                   void actions
                     .assign(ride.id, choice)
                     .then(() => {
@@ -508,7 +568,8 @@ function RideActions({ ride }: { ride: Ride }) {
                         title: 'No se pudo asignar',
                         description: error instanceof Error ? error.message : undefined,
                       }),
-                    );
+                    )
+                    .finally(() => setAsignandoA(false));
                 }}
               >
                 Confirmar
@@ -526,9 +587,109 @@ function RideActions({ ride }: { ride: Ride }) {
       ) : null}
 
       <p className="text-micro text-ink-muted">
-        Solo aparecen las transiciones que la máquina de estados permite desde{' '}
-        <span className="font-medium">{RIDE_STATUS_LABEL[ride.status]}</span>.
+        Solo aparecen las acciones que se pueden hacer con una carrera{' '}
+        <span className="font-medium">{RIDE_STATUS_LABEL[ride.status].toLowerCase()}</span>.
       </p>
+    </div>
+  );
+}
+
+const MOTIVOS_DE_FINALIZAR = [
+  'El conductor no la pudo finalizar',
+  'Al conductor se le dañó o apagó el celular',
+  'Otro',
+] as const;
+
+/**
+ * La oficina finaliza una carrera en curso (03/12/2026): el conductor no la
+ * cerró y el taxi quedaba «en carrera» para siempre. Con motivo y segundo
+ * clic; queda en la historia de la carrera y en la bitácora.
+ */
+function FinalizarPorLaOficina({ ride }: { ride: Ride }) {
+  const { push } = useToast();
+  const [motivo, setMotivo] = useState('');
+  const [otro, setOtro] = useState('');
+  const [confirmando, setConfirmando] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  useEffect(() => {
+    if (!confirmando) return;
+    const t = window.setTimeout(() => setConfirmando(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmando]);
+
+  const texto = motivo === 'Otro' ? otro.trim() : motivo;
+  const listo = texto.length >= 3;
+
+  return (
+    <div className="space-y-2">
+      <p className="text-base text-ink-secondary">
+        Úselo solo si el conductor no puede finalizarla (se le apagó el celular, se le olvidó).
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          aria-label="Por qué la finaliza la oficina"
+          value={motivo}
+          onChange={(e) => {
+            setMotivo(e.target.value);
+            setConfirmando(false);
+          }}
+          className="w-auto"
+        >
+          <option value="">¿Por qué la finaliza la oficina?</option>
+          {MOTIVOS_DE_FINALIZAR.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </Select>
+        {motivo === 'Otro' ? (
+          <Input
+            aria-label="Escriba el motivo"
+            placeholder="Escriba el motivo"
+            value={otro}
+            maxLength={300}
+            onChange={(e) => setOtro(e.target.value)}
+            className="w-64"
+          />
+        ) : null}
+        <Button
+          variant="primary"
+          loading={enviando}
+          onClick={() => {
+            if (!listo) {
+              push({ tone: 'warning', title: 'Elija o escriba por qué la finaliza' });
+              return;
+            }
+            if (!confirmando) {
+              setConfirmando(true);
+              return;
+            }
+            setConfirmando(false);
+            setEnviando(true);
+            void api
+              .post(`/v1/admin/rides/${ride.id}/finalizar`, { motivo: texto })
+              // Si solo falla la relectura, la carrera sí quedó finalizada.
+              .then(() => loadRideDetail(ride.id).catch(() => undefined))
+              .then(() =>
+                push({
+                  tone: 'positive',
+                  title: `${ride.code} finalizada`,
+                  description: 'El taxi vuelve a estar disponible. Quedó anotado en la bitácora.',
+                }),
+              )
+              .catch((error: unknown) =>
+                push({
+                  tone: 'critical',
+                  title: 'No se pudo finalizar',
+                  description: error instanceof Error ? error.message : undefined,
+                }),
+              )
+              .finally(() => setEnviando(false));
+          }}
+        >
+          {confirmando ? `¿Finalizar ${ride.code}? Toque otra vez` : 'Finalizar carrera'}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -623,7 +784,7 @@ function Oleadas({ ride }: { ride: Ride }) {
   return (
     <div className="space-y-4">
       <p className="text-caption text-ink-muted">
-        Cada oleada busca más lejos y espera más, y quien no contestó sigue con la oferta en las
+        Cada ronda busca más lejos y espera más, y quien no contestó sigue con la oferta en las
         siguientes. Si no hay nadie a quien esperar, pasa a la siguiente sin esperar el reloj.
       </p>
 
@@ -788,7 +949,7 @@ function OleadaFila({
  */
 function entregaDe(offer: RideOffer): { texto: string; clase: string; titulo: string } | null {
   if (offer.recibidaAt) {
-    return { texto: 'Le llegó', clase: TONE_CLASS.positive, titulo: `El teléfono confirmó el aviso a las ${new Date(offer.recibidaAt).toLocaleTimeString('es-CO')}` };
+    return { texto: 'Le llegó', clase: TONE_CLASS.positive, titulo: `El teléfono confirmó el aviso a las ${formatTime(offer.recibidaAt)}` };
   }
   // Quien contestó la oferta la tuvo en la pantalla: no hay mejor prueba.
   if (offer.response === 'accepted' || offer.response === 'rejected') {
@@ -807,7 +968,7 @@ function entregaDe(offer: RideOffer): { texto: string; clase: string; titulo: st
     case 'fallido':
       return { texto: 'Falló el aviso', clase: TONE_CLASS.critical, titulo: 'El servicio de avisos rechazó el envío' };
     case 'apagado':
-      return { texto: 'Avisos apagados', clase: TONE_CLASS.critical, titulo: 'La API no tiene configurados los avisos (claves VAPID)' };
+      return { texto: 'Avisos apagados', clase: TONE_CLASS.critical, titulo: 'El servidor no tiene configurados los avisos al celular: avise al técnico' };
     default:
       return null;
   }
@@ -936,7 +1097,7 @@ function FotoDelLugar({ rideId, version }: { rideId: string; version: string }) 
           <p className="px-3 py-2.5 text-caption text-ink-muted">
             {fallo === 'borrada'
               ? `La foto ya no está disponible${plazos.data ? `: se borran a los ${plazos.data.fotosDias} días` : ''}.`
-              : 'No se pudo cargar la foto. Vuelve a abrir la carrera en un momento.'}
+              : 'No se pudo cargar la foto. Vuelva a abrir la carrera en un momento.'}
           </p>
         ) : url ? (
           <a href={url} target="_blank" rel="noreferrer" title="Abrir la foto en grande">
@@ -950,6 +1111,26 @@ function FotoDelLugar({ rideId, version }: { rideId: string; version: string }) 
           La mandó el cliente por WhatsApp · el conductor la ve mientras va a recogerlo
         </p>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Lo que la oficina anotó sobre este cliente, para quien atienda después.
+ * Aquí solo se lee: se edita en «Nueva carrera», al digitar su celular.
+ */
+function NotaDelClienteEnLaFicha({ ride }: { ride: Ride }) {
+  const nota = ride.notaDelCliente;
+  if (!nota) return null;
+  const autor = autorDeLaNota(nota);
+  return (
+    <div className="rounded-md border border-line px-3 py-2.5">
+      <p className="flex items-center gap-1.5 text-caption font-medium text-ink">
+        <Lock className="size-3.5 text-ink-muted" aria-hidden="true" />
+        Nota de este cliente · solo la ve la oficina
+      </p>
+      <p className="mt-1 whitespace-pre-wrap text-base text-ink">{nota.texto}</p>
+      {autor ? <p className="mt-1 text-micro text-ink-muted">Última edición: {autor}</p> : null}
     </div>
   );
 }
@@ -1008,4 +1189,29 @@ function TelefonoDePrueba({ ride }: { ride: Ride }) {
       ) : null}
     </div>
   );
+}
+
+/** Los estados en que la API deja cambiar el medio de pago (`MEDIO_DE_PAGO_CAMBIABLE`). */
+const PAGO_CAMBIABLE: Ride['status'][] = ['SCHEDULED', 'PENDING', 'NOTIFIED', 'UNASSIGNED', 'ASSIGNED'];
+
+/** Qué le pasó a la carrera al cambiar el pago, según cómo estaba y cómo quedó. */
+function queSigueTrasCambiarPago(
+  antes: { status: Ride['status']; driverId: string | null },
+  despues: { status: Ride['status']; driverId: string | null },
+): string | undefined {
+  switch (antes.status) {
+    case 'SCHEDULED':
+      return 'La reserva saldrá con el medio de pago nuevo.';
+    case 'UNASSIGNED':
+      return 'Relance el despacho para volver a buscar taxi.';
+    case 'PENDING':
+    case 'NOTIFIED':
+      return 'La búsqueda sigue. A los taxis que no reciben ese pago se les retiró la oferta; si no quedaba ninguno, se volvió a buscar desde la ronda 1.';
+    case 'ASSIGNED':
+      return despues.status === 'ASSIGNED' && despues.driverId === antes.driverId
+        ? 'El conductor asignado recibe ese pago y sigue con la carrera. Ya se le avisó.'
+        : 'El conductor asignado no recibe ese pago: se le soltó la carrera sin sanción y ya se busca otro taxi.';
+    default:
+      return undefined;
+  }
 }

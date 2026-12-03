@@ -36,6 +36,13 @@ export const outboxEvents = pgTable(
     nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
     lastError: text('last_error'),
+    /**
+     * Hasta cuándo sirve el aviso (03/12/2026). Pasada esta hora ya no se
+     * manda: un «va en camino» que llega con una hora de retraso confunde más
+     * de lo que ayuda. Nulo en los eventos de antes: valen desde `createdAt`.
+     * Reenviarlo desde el panel le da un plazo nuevo.
+     */
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

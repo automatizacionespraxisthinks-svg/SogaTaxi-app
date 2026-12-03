@@ -23,7 +23,7 @@ import Redis from 'ioredis';
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const CONDUCTOR = { code: '103', plate: 'SVM903' };
 const OCUPADO = { code: '102', plate: 'TQR118' };
-const PIN = '4821';
+const PIN = 'SG4821';
 const CENTRO = { lat: 5.7148, lng: -72.9279 };
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
@@ -150,6 +150,8 @@ async function main(): Promise<void> {
       `select s.ended_at, d.status from driver_shifts s join drivers d on d.id = s.driver_id where s.id = $1`,
       [shiftId],
     );
+    const { rows: motivo } = await pool.query<{ cierre: string | null }>('select cierre from driver_shifts where id = $1', [shiftId]);
+    assert(motivo[0]?.cierre === 'inactividad', 'y queda anotado que se cerró por inactividad', motivo[0]);
     assert(
       Math.abs(fin[0]!.ended_at.getTime() - ultima.getTime()) < 2000,
       'termina en la hora de la última ubicación',

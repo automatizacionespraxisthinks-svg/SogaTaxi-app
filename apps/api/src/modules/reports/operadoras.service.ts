@@ -78,6 +78,7 @@ export class OperadorasService {
           join customers c on c.id = r.customer_id
           left join drivers d on d.id = r.driver_id
          where r.created_at >= ${desde}::timestamptz and r.created_at < ${hasta}::timestamptz
+           and not (r.scheduled_for is not null and r.reservada_en is null)
            ${sinPruebas}
          group by r.created_by
       `),
@@ -91,6 +92,7 @@ export class OperadorasService {
           left join drivers d on d.id = r.driver_id
          where r.created_by is not null
            and r.created_at >= ${desde}::timestamptz and r.created_at < ${hasta}::timestamptz
+           and not (r.scheduled_for is not null and r.reservada_en is null)
            ${sinPruebas}
          group by 1, 2, 3
       `),
@@ -219,6 +221,7 @@ export class OperadorasService {
         left join drivers d on d.id = r.driver_id
         left join vehicles v on v.id = r.vehicle_id
        where r.created_by = ${operadora}::uuid
+         and not (r.scheduled_for is not null and r.reservada_en is null)
          and r.created_at >= ${limites.desde.toISOString()}::timestamptz
          and r.created_at < ${limites.hasta.toISOString()}::timestamptz
          ${f.sinPruebas ? sql`and not c.es_prueba and not coalesce(d.es_prueba, false)` : sql``}

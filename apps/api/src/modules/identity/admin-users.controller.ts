@@ -12,7 +12,7 @@ import type { ActorConPermisos } from './roles.service';
 const codigo = z.string().trim().max(20).optional();
 
 const nuevoUsuarioSchema = z.object({
-  name: z.string().trim().min(3, 'Escribe nombre y apellido').max(120),
+  name: z.string().trim().min(3, 'Escriba nombre y apellido').max(120),
   /** Un correo o un nombre de usuario: con eso entrará al panel. */
   login: z.string().transform(normalizeLogin).refine(isValidLogin, 'Usuario o correo no válido'),
   /** Clave del rol; sin ella, operador. */
@@ -28,12 +28,16 @@ export function actorConPermisos(request: FastifyRequest): ActorConPermisos {
   return { id: user.id, name: user.name, role: user.role, permissions: user.permissions, ip: request.ip };
 }
 
+const segundoFactorSchema = z.object({ codigo });
+
 /**
  * Usuarios de la oficina desde el panel (§8.1). Con «Gestionar usuarios».
  *
- * Lo que NO hay aquí, a propósito: reiniciar el segundo factor de nadie. Junto
- * con reiniciar la contraseña permitiría entrar en la cuenta de otro, y se
- * queda en el terminal del servidor (`cli/usuarios.js`).
+ * Reiniciar el segundo factor de otro se agregó el 03/12/2026 (pedido del
+ * dueño, para quien pierde el celular). Junto con reiniciar la contraseña
+ * permitiría entrar en la cuenta de otro, por eso pide el código de la
+ * aplicación de quien lo hace, no vale sobre quien tenga más permisos y queda
+ * en la bitácora.
  */
 @Controller('v1/admin/users')
 @UseGuards(SessionGuard)
@@ -93,6 +97,17 @@ export class AdminUsersController {
     await this.usuarios.cambiarRol(userId, body, actorConPermisos(request));
   }
 
+  /** Le quita el segundo factor: al entrar tendrá que activarlo otra vez. */
+  @Post(':userId/segundo-factor/reiniciar')
+  @HttpCode(204)
+  async reiniciarSegundoFactor(
+    @Req() request: FastifyRequest,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body(zodBody(segundoFactorSchema)) body: z.infer<typeof segundoFactorSchema>,
+  ) {
+    await this.usuarios.reiniciarSegundoFactor(userId, body.codigo, actorConPermisos(request));
+  }
+
   /**
    * Genera una contraseña temporal nueva. Se devuelve **una sola vez** y
    * cierra las sesiones abiertas de esa persona.
@@ -107,7 +122,7 @@ export class AdminUsersController {
       email,
       password,
       expiresAt,
-      aviso: 'Esta contraseña no se vuelve a mostrar. Al entrar tendrá que cambiarla.',
+      aviso: 'Esta contraseña no se vuelve a mostrar. Al entrar tendrá que cambiarla; su segundo factor sigue activo.',
     };
   }
 }

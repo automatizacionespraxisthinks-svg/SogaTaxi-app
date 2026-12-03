@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { motion } from 'motion/react';
 import { Check } from 'lucide-react';
 import { AnimatedNumber, Button, spring, transition } from '@tax/ui';
@@ -16,7 +17,11 @@ export function Resumen({
 }) {
   // Lo que duró con el pasajero a bordo: lo único de la carrera que le dice
   // algo al conductor ahora que no se manejan precios.
-  const minutos = offer?.startedAt ? Math.max(1, Math.round((Date.now() - offer.startedAt) / 60_000)) : null;
+  // Se mide al abrir el resumen (cuando acaba de finalizar) y no cambia
+  // aunque la pantalla se quede abierta.
+  const [minutos] = useState(() =>
+    offer?.startedAt ? Math.max(1, Math.round((Date.now() - offer.startedAt) / 60_000)) : null,
+  );
 
   return (
     <>
@@ -44,6 +49,12 @@ export function Resumen({
             {offer ? (
               <p className="mt-1.5 font-mono text-caption text-ink-muted">{offer.code}</p>
             ) : null}
+            {/* Si la oficina ya la tiene, como en Android (03/12/2026). */}
+            <p className="mt-2 text-lg text-ink-secondary">
+              {session.queued > 0
+                ? 'Se enviará a la oficina en cuanto haya señal.'
+                : 'La oficina ya la tiene registrada.'}
+            </p>
           </div>
         </div>
 

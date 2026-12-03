@@ -13,7 +13,7 @@ import { DB, type Database } from '../../db/db.module';
 import { roles, users } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { AuditService } from '../audit/audit.service';
-import { IdentityService } from './identity.service';
+import { CodigoDeConfirmacionFallido, IdentityService } from './identity.service';
 
 /** Quien hace el cambio, con lo que su rol le deja hacer. */
 export interface ActorConPermisos {
@@ -147,7 +147,57 @@ export class RolesService {
     input: { name?: string; description?: string; permissions?: string[]; codigo?: string },
     actor: ActorConPermisos,
   ) {
-    await this.db.transaction(async (tx) => {
+    try {
+      await this.db.transaction(async (tx) => {
+        await this.editar(tx as unknown as Database, key, input, actor, true);
+      });
+    } catch (error) {
+      // Igual que en `actualizarPermisos`: el fallo se cuenta con la transacción ya cerrada.
+      if (error instanceof CodigoDeConfirmacionFallido) await this.identity.contarCodigoFallido(actor.id);
+      throw error;
+    }
+    this.logger.log({ key, actor: actor.name }, 'Rol editado');
+  }
+
+  /**
+   * Los permisos de varios roles a la vez, con un solo código (03/12/2026).
+   * La tabla de Roles del panel guarda todos sus cambios juntos, y el código
+   * se gasta al primer uso: rol por rol, el segundo fallaba con «ya usado».
+   * Todo o nada: si un rol no se puede cambiar, no cambia ninguno.
+   */
+  async actualizarPermisos(cambios: { key: string; permissions: string[] }[], codigo: string | undefined, actor: ActorConPermisos) {
+    try {
+      await this.db.transaction(async (tx) => {
+        let alguno = false;
+        for (const cambio of cambios) {
+          if (await this.editar(tx as unknown as Database, cambio.key, { permissions: cambio.permissions }, actor, false)) alguno = true;
+        }
+        /*
+         * El fallo se cuenta después de la transacción (03/12/2026): aquí ya
+         * se tiene el cerrojo de la bitácora, y pedir otra conexión para
+         * sumarlo, con el pool lleno de transacciones esperando ese cerrojo,
+         * lo dejaba todo trabado.
+         */
+        if (alguno) {
+          await this.identity.confirmarConSegundoFactor(tx as unknown as Database, actor.id, codigo, { contarFalloDespues: true });
+        }
+      });
+    } catch (error) {
+      if (error instanceof CodigoDeConfirmacionFallido) await this.identity.contarCodigoFallido(actor.id);
+      throw error;
+    }
+    this.logger.log({ roles: cambios.map((c) => c.key), actor: actor.name }, 'Permisos de roles cambiados');
+  }
+
+  /** Aplica el cambio de un rol dentro de `tx`. Devuelve si cambiaron sus permisos. */
+  private async editar(
+    tx: Database,
+    key: string,
+    input: { name?: string; description?: string; permissions?: string[]; codigo?: string },
+    actor: ActorConPermisos,
+    pedirCodigo: boolean,
+  ): Promise<boolean> {
+    {
       const [rol] = await tx.select().from(roles).where(eq(roles.key, key)).for('update').limit(1);
       if (!rol) throw new AppError('NOT_FOUND', 'El rol no existe');
 
@@ -168,8 +218,8 @@ export class RolesService {
 
       const despues = input.permissions ? this.validarPermisos(input.permissions, actor) : antes;
       const cambianPermisos = despues.join() !== antes.join();
-      if (cambianPermisos) {
-        await this.identity.confirmarConSegundoFactor(tx as unknown as Database, actor.id, input.codigo);
+      if (cambianPermisos && pedirCodigo) {
+        await this.identity.confirmarConSegundoFactor(tx, actor.id, input.codigo, { contarFalloDespues: true });
       }
 
       await tx
@@ -194,11 +244,10 @@ export class RolesService {
           after: { nombre: nombre ?? rol.name, permisos: despues },
           ip: actor.ip,
         },
-        tx as unknown as Database,
+        tx,
       );
-    });
-
-    this.logger.log({ key, actor: actor.name }, 'Rol editado');
+      return cambianPermisos;
+    }
   }
 
   /** Solo los creados en el panel, y sin nadie que lo tenga, ni siquiera desactivado. */
@@ -215,7 +264,7 @@ export class RolesService {
       if (cuantos > 0) {
         throw new AppError(
           'ROLE_IN_USE',
-          `${cuantos === 1 ? 'Una persona tiene' : `${cuantos} personas tienen`} este rol, contando a las desactivadas: cámbiales el rol antes de borrarlo`,
+          `${cuantos === 1 ? 'Una persona tiene' : `${cuantos} personas tienen`} este rol, contando a las desactivadas: cámbieles el rol antes de borrarlo`,
         );
       }
 
@@ -241,8 +290,8 @@ export class RolesService {
     if (key === ROL_ADMINISTRADOR) {
       return 'El administrador tiene todos los permisos y no se edita';
     }
-    if (key === actor.role) return 'Es tu propio rol: otra persona tiene que cambiarlo';
-    if (!cabeEn(permisos, actor.permissions)) return 'Tiene permisos que tu rol no tiene';
+    if (key === actor.role) return 'Es su propio rol: otra persona tiene que cambiarlo';
+    if (!cabeEn(permisos, actor.permissions)) return 'Tiene permisos que su rol no tiene';
     return null;
   }
 
@@ -253,7 +302,7 @@ export class RolesService {
 
     const permisos = completarPermisos(entrada);
     if (!cabeEn(permisos, actor.permissions)) {
-      throw new AppError('FORBIDDEN', 'No puedes dar permisos que tu rol no tiene');
+      throw new AppError('FORBIDDEN', 'No puede dar permisos que su rol no tiene');
     }
     return permisos;
   }

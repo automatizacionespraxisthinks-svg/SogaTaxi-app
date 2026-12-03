@@ -4,6 +4,17 @@ import webpush, { WebPushError } from 'web-push';
 import { loadEnv } from '../../config/env';
 import { safeEqual } from '../../common/crypto';
 import { IdentityService } from '../identity/identity.service';
+import { esServicioDePush } from './servicios-de-push';
+
+/** La suscripción guardada, si se puede leer y apunta a un servicio de push permitido. */
+function leerSuscripcion(guardada: string): webpush.PushSubscription | null {
+  try {
+    const suscripcion = JSON.parse(guardada) as webpush.PushSubscription;
+    return typeof suscripcion?.endpoint === 'string' && esServicioDePush(suscripcion.endpoint) ? suscripcion : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Lo que pasó con un aviso. Se guarda en la oferta (`ride_offers.aviso`) para
@@ -149,7 +160,22 @@ export class PushService implements OnModuleInit {
   private async send(driverId: string, payload: Record<string, unknown>, ttl: number): Promise<EstadoAviso> {
     if (!this.enabled) return 'apagado';
 
-    const targets = await this.identity.pushTargetsFor(driverId);
+    /*
+     * Solo a servicios de push de verdad (03/12/2026). El controlador ya los
+     * filtra al guardar, pero una suscripción guardada antes de eso —o mal
+     * formada— haría que la API llamara a cualquier dirección en cada
+     * oferta. Esas se borran: el conductor vuelve a activar los avisos.
+     */
+    const targets: { deviceId: string; subscription: webpush.PushSubscription }[] = [];
+    for (const { deviceId, subscription } of await this.identity.pushTargetsFor(driverId)) {
+      const leida = leerSuscripcion(subscription);
+      if (leida) {
+        targets.push({ deviceId, subscription: leida });
+        continue;
+      }
+      this.logger.warn({ deviceId }, 'Suscripción con una dirección que no es de un servicio de avisos: se retira');
+      await this.identity.clearPushSubscription(deviceId);
+    }
     if (targets.length === 0) return 'sin_dispositivo';
 
     const body = JSON.stringify(payload);
@@ -157,7 +183,7 @@ export class PushService implements OnModuleInit {
     const resultados = await Promise.all(
       targets.map(async ({ deviceId, subscription }) => {
         try {
-          await webpush.sendNotification(JSON.parse(subscription) as webpush.PushSubscription, body, {
+          await webpush.sendNotification(subscription, body, {
             TTL: ttl,
             urgency: 'high',
             // Un aviso nuevo de la misma carrera reemplaza al anterior en

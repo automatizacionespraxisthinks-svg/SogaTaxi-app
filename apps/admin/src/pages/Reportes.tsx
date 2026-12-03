@@ -183,7 +183,7 @@ export function Reportes() {
             icon={<AlertTriangle className="size-4" />}
             tone="critical"
             title="No se pudo cargar el tablero"
-            description={tablero.error instanceof ApiError ? tablero.error.message : 'Revisa la conexión y vuelve a intentarlo.'}
+            description={tablero.error instanceof ApiError ? tablero.error.message : 'Revise la conexión y vuelva a intentarlo.'}
             action={
               <Button size="sm" onClick={() => void tablero.refetch()}>
                 Reintentar
@@ -516,7 +516,7 @@ function CifrasDelGrupo({ tablero }: { tablero: TableroInforme }) {
           tone={c.sinAsignar > 0 ? 'critical' : 'positive'}
           icon={<AlertTriangle className="size-3.5" />}
           iconTone="critical"
-          hint={c.creadas ? `${pct(c.sinAsignar / c.creadas)} de las carreras se quedaron sin taxi` : 'Agotaron las oleadas'}
+          hint={c.creadas ? `${pct(c.sinAsignar / c.creadas)} de las carreras se quedaron sin taxi` : 'Agotaron las rondas'}
         />,
         <Stat
           key="canceladas"
@@ -956,7 +956,7 @@ function TablaDeConductores({
     <Card className="space-y-3">
       <CardHeader
         title="Conductores"
-        subtitle="Toca un conductor para ver su tablero y compararlo con el grupo. Toca una columna para ordenar."
+        subtitle="Toque un conductor para ver su tablero y compararlo con el grupo. Toque una columna para ordenar."
       />
 
       {filas.length === 0 ? (

@@ -24,9 +24,12 @@ const COLOR_DE_LA_CARRERA: Partial<Record<RideStatus, string>> = {
   IN_PROGRESS: '--estado-en-curso',
 };
 
+/** El nombre de la variable de color del taxi (`--estado-…`), para quien pinta con ella. */
+export const variableDelTaxi = (status: Driver['status'], carrera?: RideStatus) =>
+  (status === 'ON_RIDE' && carrera && COLOR_DE_LA_CARRERA[carrera]) || COLOR_DEL_TAXI[status];
+
 /** Con `carrera`, un taxi en carrera toma el color del estado de esa carrera. */
-export const colorDelTaxi = (status: Driver['status'], carrera?: RideStatus) =>
-  token((status === 'ON_RIDE' && carrera && COLOR_DE_LA_CARRERA[carrera]) || COLOR_DEL_TAXI[status]);
+export const colorDelTaxi = (status: Driver['status'], carrera?: RideStatus) => token(variableDelTaxi(status, carrera));
 
 /** El color de una carrera en el mapa; rojo solo si se quedó sin taxi. */
 export const colorDeLaCarrera = (status: RideStatus) => token(COLOR_DE_LA_CARRERA[status] ?? (status === 'UNASSIGNED' ? '--danger-fill' : '--estado-buscando'));

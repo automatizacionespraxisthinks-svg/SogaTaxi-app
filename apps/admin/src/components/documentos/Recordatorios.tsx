@@ -6,6 +6,7 @@ import { Button, EmptyState, Input, cn, useToast } from '@tax/ui';
 import { ApiError } from '../../api/client';
 import { guardarValor, useRefrescarDocumentos, type Agenda, type ItemDeAgenda } from '../../api/documentos';
 import { claseDeFecha, fechaCorta } from '../Papeles';
+import { usePuede } from '../../api/queries';
 
 /**
  * Recordatorios: lo que vence pronto, que es lo que importa (29/11/2026).
@@ -223,6 +224,8 @@ function Fila({
 }) {
   const toast = useToast();
   const refrescar = useRefrescarDocumentos();
+  // «Abrir su ficha» es de Flota: sin ese permiso no se ofrece (03/12/2026).
+  const verFicha = usePuede()('flota.ver');
   const [fecha, setFecha] = useState(item.venceEl);
   const [numero, setNumero] = useState(item.numero ?? '');
   const [guardando, setGuardando] = useState(false);
@@ -317,12 +320,14 @@ function Fila({
               </Button>
             </>
           ) : null}
-          <Link
-            to={item.entidad === 'vehiculo' ? `/flota/vehiculo/${item.id}` : `/flota/conductor/${item.id}`}
-            className="inline-flex h-10 items-center rounded-md border border-line bg-surface px-3 text-base text-ink hover:border-line-strong"
-          >
-            Abrir su ficha
-          </Link>
+          {verFicha ? (
+            <Link
+              to={item.entidad === 'vehiculo' ? `/flota/vehiculo/${item.id}` : `/flota/conductor/${item.id}`}
+              className="inline-flex h-10 items-center rounded-md border border-line bg-surface px-3 text-base text-ink hover:border-line-strong"
+            >
+              Abrir su ficha
+            </Link>
+          ) : null}
           {item.celular ? <span className="tnum pb-2.5 font-mono text-caption text-ink-muted">Celular {item.celular.replace(/^\+57/, '')}</span> : null}
         </div>
       ) : null}

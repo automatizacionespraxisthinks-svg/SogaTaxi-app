@@ -18,6 +18,7 @@ import {
  */
 
 export const rideStatusValues = [
+  'SCHEDULED',
   'PENDING',
   'NOTIFIED',
   'ASSIGNED',

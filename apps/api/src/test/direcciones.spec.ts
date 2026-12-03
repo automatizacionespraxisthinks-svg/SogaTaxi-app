@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leerDireccion, leerVia, mismaVia, normalizarDireccion, tieneNomenclatura } from '@tax/shared';
+import { cuadraDe, leerDireccion, leerVia, mismaVia, mismoCruce, normalizarDireccion, tieneNomenclatura } from '@tax/shared';
 import { diferenciaConLaPedida, direccionDeResultados } from '../modules/pricing/geocoding.service';
 
 /** Lo que se le pregunta a Google por cada forma de escribir. */
@@ -182,6 +182,65 @@ describe('sur y este', () => {
     expect(mismaVia({ tipo: 'calle', numero: 12, cardinal: 'sur' }, { tipo: 'calle', numero: 12, cardinal: 'sur' })).toBe(true);
     // Google a veces no dice el «sur»: no se rechaza por eso.
     expect(mismaVia({ tipo: 'calle', numero: 12, cardinal: 'sur' }, { tipo: 'calle', numero: 12 })).toBe(true);
+  });
+});
+
+/*
+ * 02/12/2026: el «bis» de la vía que cruza se reconocía pero se botaba, y
+ * «Calle 19 # 17 bis-15» se ubicaba en la 17, a media cuadra.
+ */
+describe('el «bis» de la vía que cruza', () => {
+  it('se lee, y va en lo que se le pregunta a Google', () => {
+    expect(leerDireccion('Calle 19 # 17 bis-15')).toMatchObject({ via: { tipo: 'calle', numero: 19 }, cruce: { numero: 17, bis: true }, puerta: 15 });
+    expect(nucleo('Calle 19 # 17 bis-15')).toBe('calle 19 # 17 bis-15');
+    expect(nucleo('cll 19 No. 17Bis - 15')).toBe('calle 19 # 17 bis-15');
+    expect(nucleo('Calle 19 # 17A bis-15')).toBe('calle 19 # 17a bis-15');
+    expect(nucleo('Calle 19 bis # 17 bis-15 sur')).toBe('calle 19 bis # 17 bis-15 sur');
+    expect(leerDireccion('Cl. 19 #17 Bis-15, Sogamoso, Boyacá, Colombia')?.cruce).toEqual({ numero: 17, bis: true });
+  });
+
+  it('sin «bis» se lee igual que antes', () => {
+    expect(leerDireccion('Calle 19 # 17-15')?.cruce).toEqual({ numero: 17 });
+    expect(leerDireccion('Cra. 11A # 14B-20')?.cruce).toEqual({ numero: 14, letra: 'b' });
+    expect(nucleo('Calle 12 # 10-30 sur')).toBe('calle 12 # 10-30 sur');
+    // «b» de «bis» no es la letra del cruce.
+    expect(leerDireccion('Calle 19 # 17bis-15')?.cruce).toEqual({ numero: 17, bis: true });
+  });
+
+  it('la 17 bis no es la 17', () => {
+    const pedida = (t: string) => leerDireccion(t)!;
+    expect(diferenciaConLaPedida(pedida('calle 19 # 17 bis-15'), leerDireccion('Cl. 19 #17-15, Sogamoso'))).toBe('otro «bis» en la vía que cruza');
+    expect(diferenciaConLaPedida(pedida('calle 19 # 17-15'), leerDireccion('Cl. 19 #17 Bis-15, Sogamoso'))).toBe('otro «bis» en la vía que cruza');
+    expect(diferenciaConLaPedida(pedida('calle 19 # 17 bis-15'), leerDireccion('Cl. 19 #17 Bis-21, Sogamoso'))).toBeNull();
+    // Pidió una puerta y Google dio la esquina: tiene que ser la de la 17 bis.
+    expect(diferenciaConLaPedida(pedida('calle 19 # 17 bis-15'), leerDireccion('Cl. 19 & Cra. 17, Sogamoso'))).toBe('otra vía que cruza');
+    expect(diferenciaConLaPedida(pedida('calle 19 # 17 bis-15'), leerDireccion('Cl. 19 & Cra. 17 Bis, Sogamoso'))).toBeNull();
+    expect(mismoCruce({ numero: 17, bis: true }, { tipo: 'carrera', numero: 17 })).toBe(false);
+    expect(mismoCruce({ numero: 17, letra: 'b' }, { tipo: 'carrera', numero: 17, letra: 'b' })).toBe(true);
+  });
+});
+
+/* 02/12/2026: las dos esquinas con que se ubica una casa que Google no conoce. */
+describe('la cuadra de una dirección', () => {
+  const cuadra = (t: string) => cuadraDe(leerDireccion(t)!);
+
+  it('la calle cruza carreras y la carrera, calles', () => {
+    expect(cuadra('Calle 19 # 17-15')).toEqual({ primera: { tipo: 'carrera', numero: 17 }, segunda: { tipo: 'carrera', numero: 18 } });
+    expect(cuadra('Cra 11 # 14-20')).toEqual({ primera: { tipo: 'calle', numero: 14 }, segunda: { tipo: 'calle', numero: 15 } });
+    expect(cuadra('AK 11 # 14-20')?.primera).toEqual({ tipo: 'calle', numero: 14 });
+  });
+
+  it('con letra en el cruce, la siguiente es el número siguiente sin letra', () => {
+    expect(cuadra('Calle 19A # 17B-15')).toEqual({ primera: { tipo: 'carrera', numero: 17, letra: 'b' }, segunda: { tipo: 'carrera', numero: 18 } });
+  });
+
+  it('no se inventa con cardinal, con «bis» en el cruce, ni en vías fuera de la cuadrícula', () => {
+    expect(cuadra('Calle 12 Sur # 10-30')).toBeNull();
+    expect(cuadra('Carrera 4 # 15-40 este')).toBeNull();
+    expect(cuadra('Calle 19 # 17 bis-15')).toBeNull();
+    for (const texto of ['Diagonal 5 # 10-20', 'Transversal 3 # 2-15', 'Circular 2 # 4-10']) expect(cuadra(texto), texto).toBeNull();
+    // Una esquina no tiene puerta que ubicar.
+    expect(cuadra('calle 12 con carrera 10')).toBeNull();
   });
 });
 

@@ -1,15 +1,18 @@
 import { AvisosDeDocumentos, type AvisoDeDocumentos, type ExcepcionDeDocumentos } from '../components/AvisosDeDocumentos';
 import { motion } from 'motion/react';
-import { BellOff, BellRing, Coffee, LogOut, Play, Radar } from 'lucide-react';
+import { BellOff, BellRing, Coffee, LogOut, MapPinOff, Play, Radar, X } from 'lucide-react';
 import { formatDuration } from '@tax/shared';
 import { useEffect, useState } from 'react';
 import { Button, Field, Input, StatusPill, cn, transition } from '@tax/ui';
 import { ActionBar, DataRow, Screen } from '../components/Chrome';
 import type { SessionState } from '../state/session';
 import type { PushState } from '../api/push';
+import type { EstadoDeUbicacion } from '../api/position';
+import { esIOS, instalada } from '../api/instalacion';
 import { Instalar } from '../components/Instalar';
 import { CambiosDelCelular } from '../components/CambiosDelCelular';
 import { PlacasPermitidas } from '../components/PlacasPermitidas';
+import { PrepararTelefono, usePermisoDeUbicacion } from '../components/PrepararTelefono';
 
 /**
  * Tres estados de espera en una sola pantalla: fuera de turno, disponible y en
@@ -21,6 +24,8 @@ export function Turno({
   excepciones = [],
   session,
   push,
+  ubicacion = 'ok',
+  onReintentarUbicacion,
   onEnablePush,
   onStartShift,
   onEndShift,
@@ -28,6 +33,7 @@ export function Turno({
   onResume,
   conductor,
   placaDelTurno,
+  suspendidoHasta = null,
   onSwitchVehicle,
   onChangeDriver,
 }: {
@@ -40,12 +46,20 @@ export function Turno({
   conductor?: { code: string; name: string };
   /** La placa del turno abierto, según la API. */
   placaDelTurno?: string;
+  /**
+   * Sanción automática en curso (03/12/2026): la pausa no se puede quitar y,
+   * al cumplirse, vuelve a recibir carreras solo.
+   */
+  suspendidoHasta?: number | null;
   /** Devuelven el error para mostrarlo, o `null` si salió bien. */
   onSwitchVehicle: (plate: string) => Promise<string | null>;
   onChangeDriver: () => Promise<string | null>;
   /** Si el teléfono avisará con la aplicación cerrada (ADR-07). */
   push: PushState;
   onEnablePush: () => void;
+  /** Si el teléfono entrega la ubicación: sin ella no llegan carreras. */
+  ubicacion?: EstadoDeUbicacion;
+  onReintentarUbicacion?: () => void;
   /** La relación conductor–vehículo es por turno, no fija (§6). */
   onStartShift: (plate: string) => void;
   onEndShift: () => void;
@@ -73,6 +87,10 @@ export function Turno({
   };
   const available = session.phase === 'available';
   const paused = session.phase === 'paused';
+  const suspendido = paused && suspendidoHasta !== null;
+  const horaDeVuelta = suspendidoHasta
+    ? new Date(suspendidoHasta).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })
+    : '';
   const onShift = available || paused;
   // Con turno abierto manda la placa del turno; sin él, la que se va a usar.
   const placaVisible = onShift ? (placaDelTurno ?? plate) : plate;
@@ -94,16 +112,36 @@ export function Turno({
   }, [session.shiftStartedAt]);
   const shiftSeconds = session.shiftStartedAt ? Math.max(0, Math.floor((ahora - session.shiftStartedAt) / 1000)) : 0;
 
+  /*
+   * Los avisos de ubicación (02/12/2026). La «x» quita el aviso, no el
+   * problema: cerrado el rojo, el título sigue diciendo «Sin ubicación» y no
+   * «Esperando carrera», que sería mentirle. Vuelven a salir si el problema
+   * se arregla y regresa.
+   */
+  const [avisoCerrado, setAvisoCerrado] = useState<EstadoDeUbicacion | null>(null);
+  useEffect(() => {
+    if (ubicacion === 'ok') setAvisoCerrado(null);
+  }, [ubicacion]);
+  // Fuera de turno: lo que falta permitir, y sin ubicación no se abre turno.
+  const permisoDeUbicacion = usePermisoDeUbicacion();
+  const faltaUbicacion =
+    !onShift && (permisoDeUbicacion.permiso === 'por-pedir' || permisoDeUbicacion.permiso === 'negado');
+  const sinPermiso = available && ubicacion === 'negada';
+  // En pausa no avisa, como en Android (03/12/2026): no espera carreras.
+  const sinSenal = available && ubicacion === 'sin_senal';
+  const avisoALaVista = avisoCerrado !== ubicacion;
+
   return (
     <>
       <Screen>
         <div className="flex flex-col items-center justify-center gap-5 py-10 text-center">
           <AvisosDeDocumentos avisos={documentos} excepciones={excepciones} placa={onShift ? placaVisible || undefined : undefined} />
+          {sinSenal && avisoALaVista ? <AvisoSinSenal onCerrar={() => setAvisoCerrado('sin_senal')} /> : null}
           {/* Mientras está disponible, el halo late: la app está escuchando.
               Es blanco al 20 %, que con el desvanecido del latido queda en
               torno al 10 % sobre el amarillo. */}
           <div className="relative flex size-28 items-center justify-center">
-            {available ? (
+            {available && !sinPermiso ? (
               <>
                 <span
                   className="absolute size-16 rounded-full bg-on-accent/20 opacity-20"
@@ -115,14 +153,14 @@ export function Turno({
                 />
               </>
             ) : null}
-            <div className={radar(available ? 'available' : paused ? 'paused' : 'off')}>
-              <Radar className="size-8" />
+            <div className={radar(sinPermiso ? 'sin-ubicacion' : available ? 'available' : paused ? 'paused' : 'off')}>
+              {sinPermiso ? <MapPinOff className="size-8" /> : <Radar className="size-8" />}
             </div>
           </div>
 
           <div>
             <motion.h1
-              key={session.phase}
+              key={sinPermiso ? 'sin-ubicacion' : session.phase}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={transition.enter}
@@ -131,23 +169,63 @@ export function Turno({
                 onShift ? 'text-on-brand' : 'text-ink',
               )}
             >
-              {available ? 'Esperando carrera' : paused ? 'En pausa' : 'Fuera de turno'}
+              {sinPermiso
+                ? avisoALaVista
+                  ? 'No estás recibiendo carreras'
+                  : 'Sin ubicación'
+                : available
+                  ? 'Esperando carrera'
+                  : suspendido
+                    ? `Suspendido hasta las ${horaDeVuelta}`
+                    : paused
+                      ? 'En pausa'
+                      : 'Fuera de turno'}
             </motion.h1>
             <p className={cn('mt-2 text-lg', onShift ? 'text-on-brand-muted' : 'text-ink-secondary')}>
-              {available
+              {sinPermiso
+                ? 'El teléfono no nos deja ver dónde estás, y sin eso no te podemos ofrecer carreras.'
+                : available
                 ? 'Te avisamos con sonido y vibración cuando llegue una oferta.'
-                : paused
+                : suspendido
+                  ? `A las ${horaDeVuelta} vuelves a recibir carreras solo, sin tocar nada.`
+                  : paused
                   ? 'No recibirás ofertas hasta que vuelvas a estar disponible.'
                   : 'Abre el turno para empezar a recibir carreras.'}
             </p>
           </div>
 
+          {sinPermiso && avisoALaVista ? (
+            <AvisoSinPermiso
+              onReintentar={() => onReintentarUbicacion?.()}
+              onCerrar={() => setAvisoCerrado('negada')}
+            />
+          ) : null}
+          {sinPermiso && !avisoALaVista ? (
+            <button
+              type="button"
+              className="text-base font-semibold text-on-brand underline underline-offset-4"
+              onClick={() => setAvisoCerrado(null)}
+            >
+              Ver cómo activarla
+            </button>
+          ) : null}
+
           {onShift ? (
-            <StatusPill tone={available ? 'available' : 'paused'} size="md" live={available} inverse>
+            <StatusPill tone={available ? 'available' : 'paused'} size="md" live={available && !sinPermiso} inverse>
               Turno abierto · {formatDuration(shiftSeconds)}
             </StatusPill>
           ) : null}
         </div>
+
+        {!onShift ? (
+          <PrepararTelefono
+            ubicacion={permisoDeUbicacion.permiso}
+            onPedirUbicacion={permisoDeUbicacion.pedir}
+            pidiendoUbicacion={permisoDeUbicacion.pidiendo}
+            push={push}
+            onEnablePush={onEnablePush}
+          />
+        ) : null}
 
         {!onShift ? (
           <div className="space-y-3">
@@ -187,7 +265,8 @@ export function Turno({
           ) : null}
         </div>
 
-        <Instalar compacto />
+        {/* Fuera de turno, la instalación va en «Prepara el teléfono». */}
+        {onShift ? <Instalar compacto /> : null}
 
         {onShift ? <AvisoPush estado={push} onActivar={onEnablePush} /> : null}
 
@@ -205,11 +284,14 @@ export function Turno({
             size="touch"
             className="h-[4.5rem] text-2xl font-bold"
             icon={<Play className="size-6" />}
-            disabled={plate.trim().length < 5 || bloqueado}
+            disabled={plate.trim().length < 5 || bloqueado || faltaUbicacion}
             onClick={start}
           >
             Iniciar turno
           </Button>
+        ) : null}
+        {!onShift && faltaUbicacion ? (
+          <p className="text-center text-base font-semibold text-danger">Primero permite la ubicación (arriba).</p>
         ) : null}
 
         {available ? (
@@ -223,7 +305,7 @@ export function Turno({
           </Button>
         ) : null}
 
-        {paused ? (
+        {paused && !suspendido ? (
           <Button variant="success-solid" size="touch" className="h-[4.5rem] text-xl font-bold" icon={<Play className="size-6" />} onClick={onResume}>
             Volver a estar disponible
           </Button>
@@ -258,11 +340,88 @@ export function Turno({
  * ícono blanco. En pausa: gris con el ícono blanco. Fuera de turno, sobre el
  * fondo claro, el gris suave de siempre.
  */
-function radar(estado: 'available' | 'paused' | 'off') {
+function radar(estado: 'available' | 'paused' | 'off' | 'sin-ubicacion') {
   const base = 'relative flex size-16 items-center justify-center rounded-full';
+  // Rojo solo para alertas: aquí, que no le van a llegar carreras.
+  if (estado === 'sin-ubicacion') return `${base} border-[5px] border-on-accent bg-danger-fill text-on-accent`;
   if (estado === 'available') return `${base} border-[5px] border-on-accent bg-estado-disponible text-on-accent`;
   if (estado === 'paused') return `${base} border-[5px] border-on-accent bg-estado-pausa text-on-accent`;
   return `tone-neutral ${base} border border-[var(--tone-line)] bg-[var(--tone-bg)] text-[var(--tone-ink)]`;
+}
+
+/** La «x» de un aviso: grande para el dedo, discreta para el ojo. */
+function Cerrar({ onCerrar }: { onCerrar: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Quitar este aviso"
+      className="-mr-2 -mt-1 flex size-10 shrink-0 items-center justify-center rounded-full text-[var(--tone-ink)]"
+      onClick={onCerrar}
+    >
+      <X className="size-5" />
+    </button>
+  );
+}
+
+/**
+ * Los pasos dependen del teléfono: en iPhone el permiso está en Ajustes; en
+ * Android, en los permisos del sitio. No hay forma de volver a preguntarlo
+ * desde la página una vez negado.
+ */
+function pasosParaActivar(): string[] {
+  if (esIOS()) {
+    return [
+      'Abre Ajustes del iPhone y entra a «Privacidad y seguridad» › «Localización».',
+      'Revisa que «Localización» esté encendida.',
+      instalada()
+        ? 'En la lista busca «SOGATAXI» (o «Sitios web de Safari») y elige «Al usar la app».'
+        : 'En la lista busca «Sitios web de Safari» y elige «Al usar la app».',
+      'Vuelve aquí y toca «Ya la activé».',
+    ];
+  }
+  return [
+    'Revisa que la ubicación del teléfono esté encendida.',
+    instalada()
+      ? 'Mantén presionado el ícono de SOGATAXI › «Información de la app» › «Permisos» › «Ubicación» › «Permitir».'
+      : 'Toca el candado junto a la dirección de la página › «Permisos» › «Ubicación» › «Permitir».',
+    'Vuelve aquí y toca «Ya la activé».',
+  ];
+}
+
+/** Rojo: el teléfono negó la ubicación y no llegan carreras. */
+function AvisoSinPermiso({ onReintentar, onCerrar }: { onReintentar: () => void; onCerrar: () => void }) {
+  return (
+    <div className="tone-critical w-full rounded-lg border border-[var(--tone-line)] bg-[var(--tone-bg)] px-4 py-3 text-left">
+      <div className="flex items-start gap-2">
+        <p className="flex-1 text-lg font-semibold text-[var(--tone-ink)]">Activa la ubicación</p>
+        <Cerrar onCerrar={onCerrar} />
+      </div>
+      <ol className="mt-1 list-decimal space-y-1.5 pl-5 text-base text-ink">
+        {pasosParaActivar().map((paso) => (
+          <li key={paso}>{paso}</li>
+        ))}
+      </ol>
+      <Button size="lg" className="mt-3 w-full" onClick={onReintentar}>
+        Ya la activé
+      </Button>
+    </div>
+  );
+}
+
+/** Amarillo: hay permiso pero no llega ninguna lectura. Se quita solo. */
+function AvisoSinSenal({ onCerrar }: { onCerrar: () => void }) {
+  return (
+    <div className="tone-warning flex w-full items-start gap-2 rounded-lg border border-[var(--tone-line)] bg-[var(--tone-bg)] px-4 py-3 text-left">
+      <MapPinOff className="mt-1 size-5 shrink-0 text-[var(--tone-ink)]" />
+      <div className="flex-1">
+        <p className="text-lg font-semibold text-[var(--tone-ink)]">No llega tu ubicación</p>
+        <p className="text-base text-ink">
+          Revisa que el GPS esté encendido y que tengas señal. Si sigue así 20 minutos, el turno se cierra solo.
+        </p>
+      </div>
+      <Cerrar onCerrar={onCerrar} />
+    </div>
+  );
 }
 
 /**
@@ -285,14 +444,38 @@ function AvisoPush({ estado, onActivar }: { estado: PushState; onActivar: () => 
     );
   }
 
-  const contenido: Record<Exclude<PushState, 'activo' | 'no-soportado'>, { texto: string; accion?: string }> = {
+  // Hay permiso y la suscripción va en camino: todavía no se promete nada
+  // (03/12/2026). «Te avisamos…» sale solo con la API confirmada.
+  if (estado === 'permitido') {
+    return (
+      <p className="flex items-center justify-center gap-1.5 text-caption text-on-brand-muted">
+        <BellRing className="size-3.5" />
+        Activando los avisos…
+      </p>
+    );
+  }
+
+  const contenido: Record<Exclude<PushState, 'activo' | 'permitido' | 'no-soportado'>, { texto: string; accion?: string }> = {
     'sin-permiso': {
       texto: 'Sin avisos: solo verás las carreras con la aplicación abierta.',
       accion: 'Activar avisos',
     },
+    // Falló la red o el registro en la API (03/12/2026): antes se tragaba el
+    // error y la pantalla decía «Te avisamos aunque cierres la aplicación».
+    error: {
+      texto: 'No pudimos activar los avisos: con la aplicación cerrada no te llegarán las carreras.',
+      accion: 'Reintentar',
+    },
     denegado: {
+      /*
+       * En iPhone con la aplicación instalada el permiso vive en los Ajustes
+       * del teléfono, no en los del navegador (03/12/2026): el texto de
+       * antes mandaba a buscar algo que en iPhone no existe.
+       */
       texto:
-        'Los avisos están bloqueados en este teléfono. Actívalos en los ajustes del navegador para este sitio.',
+        esIOS() && instalada()
+          ? 'Los avisos están bloqueados. Actívalos en Ajustes › Notificaciones › SOGATAXI.'
+          : 'Los avisos están bloqueados en este teléfono. Actívalos en los ajustes del navegador para este sitio.',
     },
     'requiere-instalar': {
       texto:

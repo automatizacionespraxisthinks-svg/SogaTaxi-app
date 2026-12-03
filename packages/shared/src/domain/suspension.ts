@@ -17,7 +17,7 @@ export const MAX_DIAS_SUSPENSION = 90;
 export const suspensionSchema = z.object({
   dias: z.number().int().min(1).max(MAX_DIAS_SUSPENSION),
   /** Obligatorio: es una sanción y tiene que quedar dicho por qué. */
-  motivo: z.string().trim().min(5, 'Escribe el motivo de la suspensión').max(280),
+  motivo: z.string().trim().min(5, 'Escriba el motivo de la suspensión').max(280),
 });
 export type Suspension = z.infer<typeof suspensionSchema>;
 

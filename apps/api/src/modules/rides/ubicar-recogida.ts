@@ -1,0 +1,86 @@
+import { haversineKm, tieneNomenclatura, type Point } from '@tax/shared';
+import type { DireccionResuelta, MotivoGeocodificacion } from '../pricing/geocoding.service';
+
+/**
+ * Dónde queda una recogida escrita, sin ubicación compartida (02/12/2026).
+ *
+ * Es UNA sola función para las dos rutas —crear la carrera y corregirle la
+ * dirección—, a propósito: antes cada una tenía su copia del orden entre
+ * Google y el catálogo, y bastaba arreglar una para que la otra quedara
+ * distinta.
+ *
+ * Hay dos ayudas, y quién manda depende de cómo lo dijo el cliente:
+ *
+ *  - SIN nomenclatura («frente a la terminal»): primero el catálogo de
+ *    lugares, que sabe cómo nombra la gente los sitios; si no reconoce
+ *    ninguno, Google.
+ *  - CON nomenclatura («Calle 25 #18-40, frente al hospital»): primero
+ *    Google. Si da la puerta exacta, esa es. Si da un punto APROXIMADO (una
+ *    puerta calculada entre dos números, o la casa puesta entre dos
+ *    esquinas), se mira el catálogo: el sitio que la oficina marcó a mano es
+ *    más preciso que un cálculo, y gana —pero solo si queda cerca de ese
+ *    punto—. Antes Google ganaba siempre, aunque su punto fuera aproximado.
+ *    Si Google no la ubica, queda el catálogo, como antes.
+ *
+ * El uso del lugar se cuenta una sola vez y solo si el lugar es el que ubica
+ * la carrera. La vista previa del panel no pasa por aquí: no mira el
+ * catálogo, a propósito.
+ */
+
+/**
+ * Hasta qué distancia del punto aproximado de Google un lugar del catálogo
+ * le gana. Cuatro cuadras: lo que puede errar una puerta calculada, y poco
+ * para que una palabra genérica del catálogo («centro», «el parque») le
+ * quite la carrera a una dirección bien ubicada al otro lado del municipio.
+ */
+export const CERCA_DEL_PUNTO_DE_GOOGLE_M = 400;
+
+export interface RecogidaUbicada {
+  point: Point;
+  source: 'catalogo' | 'geocodificada';
+  /** Lo que se entendió: el nombre del lugar o la dirección de Google. */
+  direccion: string;
+}
+
+export interface AyudasParaUbicar {
+  /** La dirección según Google (`GeocodingService.resolverConMotivo`). */
+  google: (texto: string) => Promise<{ resuelta: DireccionResuelta | null; motivo: MotivoGeocodificacion }>;
+  /** El lugar del catálogo que nombra el texto, SIN contarle el uso. */
+  lugar: (texto: string) => Promise<{ id: string; name: string; point: Point } | null>;
+  /** Cuenta el uso del lugar que ubicó la carrera. */
+  contarUso: (placeId: string) => Promise<void>;
+}
+
+export async function ubicarRecogida(
+  texto: string,
+  referencia: string | undefined | null,
+  ayudas: AyudasParaUbicar,
+): Promise<{ hallazgo: RecogidaUbicada | null; motivoDeGoogle?: MotivoGeocodificacion }> {
+  // La referencia también cuenta: es donde el cliente suele nombrar el lugar.
+  const elLugar = () => ayudas.lugar([texto, referencia].filter(Boolean).join('. '));
+  const conElLugar = async (lugar: { id: string; name: string; point: Point }): Promise<RecogidaUbicada> => {
+    await ayudas.contarUso(lugar.id);
+    return { point: lugar.point, source: 'catalogo', direccion: lugar.name };
+  };
+  const conGoogle = (hallada: DireccionResuelta): RecogidaUbicada => ({
+    point: hallada.point,
+    source: 'geocodificada',
+    direccion: hallada.formatted,
+  });
+
+  if (!tieneNomenclatura(texto)) {
+    const lugar = await elLugar();
+    if (lugar) return { hallazgo: await conElLugar(lugar) };
+    const { resuelta, motivo } = await ayudas.google(texto);
+    return { hallazgo: resuelta ? conGoogle(resuelta) : null, motivoDeGoogle: motivo };
+  }
+
+  const { resuelta, motivo } = await ayudas.google(texto);
+  if (resuelta?.exacta) return { hallazgo: conGoogle(resuelta), motivoDeGoogle: motivo };
+
+  const lugar = await elLugar();
+  if (!resuelta) return { hallazgo: lugar ? await conElLugar(lugar) : null, motivoDeGoogle: motivo };
+
+  const cerca = lugar !== null && haversineKm(lugar.point, resuelta.point) * 1000 <= CERCA_DEL_PUNTO_DE_GOOGLE_M;
+  return { hallazgo: cerca ? await conElLugar(lugar) : conGoogle(resuelta), motivoDeGoogle: motivo };
+}

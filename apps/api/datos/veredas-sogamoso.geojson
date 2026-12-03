@@ -1,0 +1,356 @@
+{
+ "type": "FeatureCollection",
+ "origen": "OpenStreetMap (ODbL), consulta del 02/12/2026: poblados y sectores rurales dentro del limite de Sogamoso. Para revisar por la oficina.",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.941519,
+     5.74311
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Alcaparral",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.877833,
+     5.687501
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Barroblanco",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.944521,
+     5.658196
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Callejuelas",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.825242,
+     5.592458
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Cañas",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.874823,
+     5.699064
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Cruz Blanca",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.905613,
+     5.618256
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda El Crucero",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.888129,
+     5.667066
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda El Hatillo",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.929631,
+     5.661522
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda El Junes",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.928214,
+     5.666389
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda El Papayo",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.887591,
+     5.724499
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda El Portillo",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.926621,
+     5.672294
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda El Resbalon",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.926146,
+     5.644731
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Enterrada",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.95638,
+     5.670679
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Fuente Flores",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.873556,
+     5.617485
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Las Cintas",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.924424,
+     5.688253
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Milagro y Playita",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.890928,
+     5.721039
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Morcá",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.92377,
+     5.666749
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Papaya",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.94167,
+     5.643464
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Pedregal",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.879575,
+     5.636969
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Peña Barrancas",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.800214,
+     5.624138
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Peña De Los Viles",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.964956,
+     5.671343
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Pinzon",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.863418,
+     5.612575
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Piscicultura",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.888208,
+     5.727275
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda San Pedro",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.965906,
+     5.664532
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Vanegas",
+    "alias": []
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -72.947272,
+     5.689415
+    ]
+   },
+   "properties": {
+    "nombre": "Vereda Venecia",
+    "alias": []
+   }
+  }
+ ]
+}

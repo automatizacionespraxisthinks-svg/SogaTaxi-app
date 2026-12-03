@@ -1,6 +1,6 @@
 import { io, type Socket } from 'socket.io-client';
 import type { WaveLogEntry } from '@tax/shared';
-import { API_BASE } from './client';
+import { API_BASE, ApiError, api, volverAlAcceso } from './client';
 
 /**
  * Canal de tiempo real del panel.
@@ -35,7 +35,17 @@ export interface DriverMovedEvent {
 }
 
 export interface OfficeAlert {
-  kind: 'no_driver' | 'line_down' | 'line_up' | 'outbox_stuck' | 'driver_no_gps' | 'driver_cancelled';
+  kind:
+    | 'no_driver'
+    | 'line_down'
+    | 'line_up'
+    | 'outbox_stuck'
+    | 'driver_no_gps'
+    | 'driver_cancelled'
+    /** Una reserva ya lanzada sigue sin taxi cerca de su hora (03/12/2026). */
+    | 'reserva_sin_taxi'
+    /** Una reserva salió tarde: la API estuvo sin servicio a su hora. */
+    | 'reserva_tarde';
   rideId?: string;
   code?: string;
   /** La línea de WhatsApp, en `line_down` y `line_up`. */
@@ -47,6 +57,8 @@ export interface SocketHandlers {
   onRideChanged: (event: RideChangedEvent) => void;
   onRideWave: (event: RideWaveEvent) => void;
   onDriverMoved: (event: DriverMovedEvent) => void;
+  /** Un conductor cambió de estado: hay que volver a pedir la flota. */
+  onDriverChanged: () => void;
   onAlert: (alert: OfficeAlert) => void;
   onConnectionChange: (connected: boolean) => void;
 }
@@ -67,16 +79,66 @@ export function connectOfficeSocket(handlers: SocketHandlers): () => void {
     reconnectionDelayMax: 8000,
   });
 
+  let cerrado = false;
+  let reintento: number | undefined;
+
+  /*
+   * El servidor cortó el socket a propósito (03/12/2026). Socket.IO no
+   * reconecta solo tras un 'io server disconnect', y el panel se quedaba en
+   * «Reconectando» para siempre. Puede ser la sesión vencida —o un socket
+   * que llegó sin credenciales— o el servidor reiniciándose: se pregunta a
+   * la API. Con 401, al acceso; si responde, se reconecta; si no responde,
+   * se vuelve a probar en unos segundos.
+   */
+  const comprobarSesion = () => {
+    if (cerrado) return;
+    api
+      .get('/v1/auth/me')
+      .then(() => {
+        // Con un respiro: si el servidor volviera a cortarlo, no se reconecta
+        // en un bucle apretado.
+        if (!cerrado) reintento = window.setTimeout(() => !cerrado && socket.connect(), 2000);
+      })
+      .catch((error: unknown) => {
+        if (cerrado) return;
+        if (error instanceof ApiError && error.isUnauthorized) {
+          volverAlAcceso();
+          return;
+        }
+        reintento = window.setTimeout(comprobarSesion, 5000);
+      });
+  };
+
   socket.on('connect', () => handlers.onConnectionChange(true));
-  socket.on('disconnect', () => handlers.onConnectionChange(false));
+  socket.on('disconnect', (motivo) => {
+    handlers.onConnectionChange(false);
+    if (motivo === 'io server disconnect') comprobarSesion();
+  });
   socket.on('connect_error', () => handlers.onConnectionChange(false));
+  // La API avisa que la sesión ya no vale (vencida, revocada, sin segundo
+  // factor): se vuelve al acceso en vez de esperar una reconexión que no
+  // va a llegar (03/12/2026).
+  socket.on('session:closed', () => {
+    cerrado = true;
+    volverAlAcceso();
+  });
 
   socket.on('ride:changed', handlers.onRideChanged);
   socket.on('ride:wave', handlers.onRideWave);
   socket.on('driver:moved', handlers.onDriverMoved);
+  socket.on('driver:changed', handlers.onDriverChanged);
+  // Mensajes y turnos (02/12/2026): el socket solo avisa; quien los muestra
+  // vuelve a pedirlos por la API. Van como eventos de ventana para no atar
+  // el store en vivo a pantallas que no siempre están abiertas.
+  socket.on('driver:changed', () => window.dispatchEvent(new CustomEvent('tax:turnos')));
+  socket.on('message:changed', (detalle: { driverId: string; nuevo?: boolean }) =>
+    window.dispatchEvent(new CustomEvent('tax:mensajes', { detail: detalle })),
+  );
   socket.on('alert', handlers.onAlert);
 
   return () => {
+    cerrado = true;
+    if (reintento !== undefined) window.clearTimeout(reintento);
     socket.removeAllListeners();
     socket.disconnect();
   };

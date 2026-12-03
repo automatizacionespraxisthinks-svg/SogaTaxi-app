@@ -20,7 +20,7 @@ import {
  * único honesto es explicar los tres toques.
  */
 
-function useEstadoInstalacion(): EstadoInstalacion {
+export function useEstadoInstalacion(): EstadoInstalacion {
   const [estado, setEstado] = useState(estadoInstalacion);
 
   useEffect(() => {

@@ -32,7 +32,7 @@ const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const CONDUCTOR = { code: '101', plate: 'UBP472' };
 const OTRO = { code: '102', plate: 'TQR118' };
 const APARTADOS = [OTRO, { code: '103', plate: 'SVM903' }];
-const PIN = '4821';
+const PIN = 'SG4821';
 
 /** Una foto JPEG de un píxel: lo justo para que sea una imagen de verdad. */
 const JPEG = Buffer.from(
@@ -185,7 +185,7 @@ async function main(): Promise<void> {
     console.log('\n3. Al aceptar: nombre, código y placa');
     for (let i = 0; i < 30; i++) {
       const d = await call(`/v1/rides/${rideId}`, { apiKey: true });
-      if (((d.body as { offers?: unknown[] }).offers ?? []).length > 0) break;
+      if ((d.body as { status?: string }).status === 'NOTIFIED' && ((d.body as { offers?: unknown[] }).offers ?? []).length > 0) break;
       await new Promise((r) => setTimeout(r, 200));
     }
     const acepta = await call(`/v1/driver/rides/${rideId}/accept`, { method: 'POST', token });

@@ -6,6 +6,11 @@ import { FleetAdminService } from './fleet-admin.service';
 import { PricingModule } from '../pricing/pricing.module';
 import { DocumentosController, DocumentosService } from './documentos';
 import { PanelDeDocumentosController, PanelDeDocumentosService } from './documentos-panel';
+import { RecorridosController } from './recorridos.controller';
+import { RecorridosService } from './recorridos.service';
+import { MensajesService } from './mensajes.service';
+import { MensajesDelConductorController, MensajesDeLaOficinaController } from './mensajes.controller';
+import { PushModule } from '../push/push.module';
 
 /**
  * Flota.
@@ -14,9 +19,9 @@ import { PanelDeDocumentosController, PanelDeDocumentosService } from './documen
  * turno. Expone al despacho la búsqueda de candidatos por radio y tipo (§4.1).
  */
 @Module({
-  imports: [PricingModule],
-  providers: [FleetService, FleetAdminService, DocumentosService, PanelDeDocumentosService],
-  controllers: [FleetController, AdminFleetController, AdminVehiclesController, AdminCamposExtraController, DocumentosController, PanelDeDocumentosController],
+  imports: [PricingModule, PushModule],
+  providers: [FleetService, FleetAdminService, DocumentosService, PanelDeDocumentosService, RecorridosService, MensajesService],
+  controllers: [FleetController, AdminFleetController, AdminVehiclesController, AdminCamposExtraController, DocumentosController, PanelDeDocumentosController, RecorridosController, MensajesDelConductorController, MensajesDeLaOficinaController],
   exports: [FleetService, FleetAdminService],
 })
 export class FleetModule {}

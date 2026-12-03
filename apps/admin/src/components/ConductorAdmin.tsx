@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { Ban, Car, Check, Copy, CreditCard, KeyRound, Smartphone, Trash2, UserPlus } from 'lucide-react';
 import type { Capacidad, Driver } from '@tax/shared';
-import { CAPACIDAD_LABEL, MEDIOS_ELECTRONICOS, SERVICIOS } from '@tax/shared';
+import { CAPACIDAD_LABEL, MEDIOS_ELECTRONICOS, SERVICIOS, formatDateTime } from '@tax/shared';
 import {
   DIAS_DE_SUSPENSION,
   MAX_DIAS_SUSPENSION,
@@ -41,7 +41,7 @@ import { EditarConductor } from './EditarConductor';
  * un conductor lo olvida es generarle otro.
  */
 
-/* ------------------------------------------------------- PIN de una vez --- */
+/* ---------------------------------------- código de acceso, una sola vez --- */
 
 function PinUnaVez({ code, pin, onCerrar }: { code: string; pin: string; onCerrar: () => void }) {
   const [copiado, setCopiado] = useState(false);
@@ -64,12 +64,12 @@ function PinUnaVez({ code, pin, onCerrar }: { code: string; pin: string; onCerra
       className="space-y-4"
     >
       <Banner tone="warning">
-        Este PIN no se vuelve a mostrar. Entrégaselo al conductor por un canal distinto del que usa
-        para su código.
+        Este código no se vuelve a mostrar: entrégueselo al conductor ahora. El anterior deja de servir y
+        la sesión que tuviera abierta en su celular se cierra.
       </Banner>
 
       <div className="rounded-lg border border-line bg-surface-sunk p-5 text-center">
-        <p className="text-caption text-ink-muted">PIN del conductor {code}</p>
+        <p className="text-caption text-ink-muted">Código de acceso del conductor {code}</p>
         <p className="mt-1 select-all font-mono text-display font-semibold tracking-[0.25em] text-ink">
           {pin}
         </p>
@@ -84,7 +84,7 @@ function PinUnaVez({ code, pin, onCerrar }: { code: string; pin: string; onCerra
           {copiado ? 'Copiado' : 'Copiar'}
         </Button>
         <Button variant="primary" className="flex-1" onClick={onCerrar}>
-          Ya lo anoté
+          Ya lo entregué
         </Button>
       </div>
     </motion.div>
@@ -126,7 +126,7 @@ export function NuevoConductorBoton() {
       setError(
         causa instanceof ApiError
           ? causa.message
-          : 'No se pudo dar de alta. Inténtalo de nuevo.',
+          : 'No se pudo dar de alta. Intente de nuevo.',
       );
     },
   });
@@ -156,7 +156,7 @@ export function NuevoConductorBoton() {
         open={abierto}
         onClose={creado ? () => undefined : cerrar}
         title={creado ? 'Conductor dado de alta' : 'Nuevo conductor'}
-        subtitle={creado ? undefined : 'El PIN se genera solo y se muestra una vez'}
+        subtitle={creado ? undefined : 'El código de acceso se genera solo y se muestra una vez'}
       >
         {creado ? (
           <PinUnaVez
@@ -307,7 +307,7 @@ function Suspension({ driver }: { driver: Driver }) {
       toast.push({
         tone: 'warning',
         title: `Suspendido hasta el ${finDeSuspension(r.suspendidoHasta)}`,
-        description: 'Sale de las oleadas ya y no puede entrar a la aplicación. Una carrera en curso la termina.',
+        description: 'Deja de recibir carreras ya y no puede entrar a la aplicación. Una carrera en curso la termina.',
       });
     },
     onError: (error) =>
@@ -422,7 +422,7 @@ function Suspension({ driver }: { driver: Driver }) {
             {diasValidos
               ? // Sin punto final: la hora ya termina en «p. m.».
                 `Vuelve a trabajar el ${finDeSuspension(new Date(Date.now() + diasElegidos * 86_400_000))}`
-              : `Escribe entre 1 y ${MAX_DIAS_SUSPENSION} días.`}
+              : `Escriba entre 1 y ${MAX_DIAS_SUSPENSION} días.`}
           </p>
 
           <div className="flex justify-end gap-2">
@@ -472,6 +472,7 @@ export function GestionConductor({
 }) {
   const [pinNuevo, setPinNuevo] = useState<string | null>(null);
   const [editando, setEditando] = useState(false);
+  const [confirmandoCodigo, setConfirmandoCodigo] = useState(false);
   const toast = useToast();
   const qc = useQueryClient();
 
@@ -484,8 +485,13 @@ export function GestionConductor({
 
   const reiniciarPin = useMutation({
     mutationFn: () => api.post<{ pin: string }>(`/v1/admin/drivers/${driver.id}/pin`),
-    onSuccess: (r) => setPinNuevo(r.pin),
-    onError: () => toast.push({ tone: 'critical', title: 'No se pudo reiniciar el PIN' }),
+    onSuccess: (r) => {
+      setPinNuevo(r.pin);
+      // La ficha dice quién y cuándo lo generó, y sus celulares quedaron cerrados.
+      void qc.invalidateQueries({ queryKey: ['dispositivos', driver.id] });
+      void actions.refreshDrivers();
+    },
+    onError: () => toast.push({ tone: 'critical', title: 'No se pudo generar el código' }),
   });
 
   const cambiarActivo = useMutation({
@@ -605,8 +611,8 @@ export function GestionConductor({
                 <p className="text-base text-ink">Puede recibir carreras</p>
                 <p className="text-micro text-ink-muted">
                   {driver.active
-                    ? 'Al desactivarlo sale de las oleadas de inmediato. Una carrera en curso no se interrumpe.'
-                    : 'Está desactivado: no entra en ninguna oleada.'}
+                    ? 'Al desactivarlo deja de recibir carreras de inmediato. Una carrera en curso no se interrumpe.'
+                    : 'Está desactivado: no recibe carreras.'}
                 </p>
               </div>
               <Button
@@ -674,7 +680,7 @@ export function GestionConductor({
                   <p className="text-micro text-ink-muted">
                     {driver.esPrueba
                       ? 'Sus carreras, ofertas y turnos no cuentan en Reportes con «No incluir pruebas».'
-                      : 'Márcala si el equipo la usa para probar la aplicación.'}
+                      : 'Márquela si el equipo la usa para probar la aplicación.'}
                   </p>
                 </div>
                 <Button
@@ -689,20 +695,58 @@ export function GestionConductor({
 
               <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
                 <div className="min-w-0">
-                  <p className="text-base text-ink">PIN personal</p>
+                  <p className="text-base text-ink">Código de acceso</p>
                   <p className="text-micro text-ink-muted">
-                    No se puede consultar: solo existe su hash. Si lo olvidó, genera otro.
+                    Entra con {driver.tieneCedula ? 'su cédula' : 'su código de conductor (le falta la cédula)'} y este
+                    código de 6 caracteres. La sesión se cierra sola a los 15 días sin abrir turno.
+                  </p>
+                  <p className={cn('mt-0.5 text-micro', driver.codigoDeAccesoEn ? 'text-ink-muted' : 'font-medium text-danger')}>
+                    {driver.codigoDeAccesoEn
+                      ? `Generado el ${formatDateTime(driver.codigoDeAccesoEn)}${driver.codigoDeAccesoPor ? ` · ${driver.codigoDeAccesoPor}` : ''}. No se puede consultar; si lo perdió, genere otro.`
+                      : 'Todavía tiene el PIN viejo de 4 dígitos, que ya no sirve: genérele su código.'}
                   </p>
                 </div>
                 <Button
                   size="sm"
                   icon={<KeyRound className="size-4" />}
                   loading={reiniciarPin.isPending}
-                  onClick={() => reiniciarPin.mutate()}
+                  onClick={() => setConfirmandoCodigo(true)}
                 >
-                  Reiniciar
+                  Generar código nuevo
                 </Button>
               </div>
+              {/* Pregunta antes (03/12/2026): un clic le cerraba la sesión aunque llevara pasajero. */}
+              <Modal
+                open={confirmandoCodigo}
+                onClose={() => setConfirmandoCodigo(false)}
+                title={`¿Generar un código nuevo para ${driver.name} (${driver.code})?`}
+                footer={
+                  <>
+                    <Button variant="secondary" onClick={() => setConfirmandoCodigo(false)}>
+                      No, volver
+                    </Button>
+                    <Button
+                      variant="primary"
+                      icon={<KeyRound className="size-4" />}
+                      onClick={() => {
+                        setConfirmandoCodigo(false);
+                        reiniciarPin.mutate();
+                      }}
+                    >
+                      Generar código nuevo
+                    </Button>
+                  </>
+                }
+              >
+                <div className="space-y-3 text-base text-ink-secondary">
+                  <p>El código de ahora deja de servir y se le cierra la sesión en el celular.</p>
+                  {rideCode ? (
+                    <Banner tone="critical" icon={<Ban className="size-4" />}>
+                      Va en la carrera {rideCode}. Si sigue, la aplicación se le cierra en plena carrera.
+                    </Banner>
+                  ) : null}
+                </div>
+              </Modal>
             </>
           ) : null}
         </div>
@@ -867,7 +911,7 @@ function VehiculosPermitidos({ driver }: { driver: Driver }) {
             />
             {quitaDelListado ? (
               <Banner tone="info">
-                Quitas un vehículo que viene del listado maestro: la próxima carga del listado se lo vuelve a asignar.
+                Está quitando un vehículo que viene del listado maestro: la próxima carga del listado se lo vuelve a asignar.
               </Banner>
             ) : null}
             {elegidos.length === 0 ? (
@@ -933,7 +977,7 @@ function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: st
       });
     },
     onError: (e) =>
-      setError((e instanceof ApiError && e.message) || 'No se pudo eliminar. Inténtalo de nuevo.'),
+      setError((e instanceof ApiError && e.message) || 'No se pudo eliminar. Intente de nuevo.'),
   });
 
   return (
@@ -981,7 +1025,7 @@ function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: st
         <div className="space-y-4">
           {rideCode ? (
             <Banner tone="warning" icon={<Ban className="size-4" />}>
-              Tiene la carrera {rideCode} en curso. Espera a que termine o cancélala antes de eliminarlo.
+              Tiene la carrera {rideCode} en curso. Espere a que termine o cancélela antes de eliminarlo.
             </Banner>
           ) : null}
 
@@ -990,7 +1034,7 @@ function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: st
             <ul className="list-disc space-y-1 pl-5">
               <li>Desaparece de Flota y deja de recibir carreras.</li>
               <li>Se cierran sus celulares y su sesión, y ya no puede entrar a la aplicación.</li>
-              <li>Se borran su cédula, teléfono, licencia y PIN.</li>
+              <li>Se borran su cédula, teléfono, licencia y código de acceso.</li>
               <li>
                 Sus carreras pasadas se conservan con su nombre y código, y el código {driver.code} no se le vuelve a
                 asignar a nadie.
@@ -1010,7 +1054,7 @@ function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: st
             />
           </Field>
 
-          <Field label={`Para confirmar, escribe su código: ${driver.code}`} htmlFor="confirmar-eliminar" required>
+          <Field label={`Para confirmar, escriba su código: ${driver.code}`} htmlFor="confirmar-eliminar" required>
             <Input
               id="confirmar-eliminar"
               inputMode="numeric"

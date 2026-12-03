@@ -47,8 +47,10 @@ USER node
 EXPOSE 3000
 
 # El chequeo lo usa Dokploy para no mandar tráfico a un contenedor que aún
-# está levantando, y para reiniciarlo si se queda colgado.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+# está levantando, y para reiniciarlo si se queda colgado. Cinco minutos de
+# gracia al arrancar (03/12/2026): las migraciones corren antes de servir, y
+# con 40 s un despliegue con muchas se podía matar a mitad y entrar en bucle.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["./docker-entrypoint.sh"]

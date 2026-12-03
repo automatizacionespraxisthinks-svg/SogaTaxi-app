@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
@@ -13,7 +13,7 @@ import { ApiError, api } from '../api/client';
 import { useSesion } from '../api/queries';
 import { BarraDeCambios } from './FichaPiezas';
 import { Interruptor } from './Interruptor';
-import { resumenDePermisos } from './Permisos';
+import { CodigoDeConfirmacion, resumenDePermisos } from './Permisos';
 
 /**
  * Roles y permisos (RBAC, §8.1). Con «Gestionar roles».
@@ -24,7 +24,8 @@ import { resumenDePermisos } from './Permisos';
  *
  * Las reglas las hace cumplir la API; aquí solo se explican y se evita
  * enseñar lo que va a fallar: nadie da permisos que no tiene, el
- * administrador no se edita y nadie edita su propio rol.
+ * administrador no se edita, nadie edita su propio rol, y cambiar permisos
+ * pide el código del teléfono.
  */
 
 interface Rol {
@@ -52,6 +53,13 @@ function alternarPermiso(actuales: Permiso[], clave: Permiso, encender: boolean)
   });
 }
 
+/** «Incluye ver Flota.»: el permiso que se enciende con este (03/12/2026). */
+function incluye(permiso: (typeof PERMISOS)[number]): string {
+  if (!('requiere' in permiso)) return '';
+  const otro = PERMISOS.find((p) => p.clave === permiso.requiere);
+  return otro ? ` Incluye «${otro.nombre}».` : '';
+}
+
 const iguales = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
 export function RolesAdmin() {
@@ -63,6 +71,8 @@ export function RolesAdmin() {
   const [borrador, setBorrador] = useState<Record<string, Permiso[]>>({});
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // El código de la aplicación de autenticación, uno para todo lo movido.
+  const [codigo, setCodigo] = useState('');
 
   const roles = useQuery({
     queryKey: ['roles'],
@@ -91,24 +101,47 @@ export function RolesAdmin() {
     );
   });
 
+  /*
+   * Una sola petición con un solo código (03/12/2026). Antes se mandaba un
+   * PATCH por rol sin código y la API, que exige el de la aplicación para
+   * cambiar permisos, los rechazaba todos: guardar desde la tabla fallaba
+   * siempre. `PATCH /v1/admin/roles` guarda todos los roles cambiados en una
+   * transacción: o se guardan todos o ninguno.
+   */
+  /*
+   * Con una referencia y no solo con el estado (03/12/2026): dos Enter
+   * seguidos en el código llegan antes de que React vuelva a pintar, y
+   * mandaban dos PATCH; el segundo, con el código ya gastado, fallaba y
+   * mostraba un error aunque los permisos sí se hubieran guardado.
+   */
+  const enviando = useRef(false);
+
   const guardar = async () => {
+    if (enviando.current || guardando || codigo.length !== 6) return;
+    const porGuardar = lista.flatMap((rol) => {
+      const nuevos = borrador[rol.key];
+      return nuevos ? [{ key: rol.key, permissions: nuevos }] : [];
+    });
+    if (porGuardar.length === 0) return;
+    enviando.current = true;
     setGuardando(true);
     setError(null);
     try {
-      for (const rol of lista) {
-        const nuevos = borrador[rol.key];
-        if (nuevos) await api.patch(`/v1/admin/roles/${rol.key}`, { permissions: nuevos });
-      }
+      await api.patch('/v1/admin/roles', { codigo, cambios: porGuardar });
       setBorrador({});
+      setCodigo('');
       toast.push({
         tone: 'positive',
         title: 'Permisos guardados',
         description: 'Quien tenga esos roles ve el cambio desde su siguiente acción, sin volver a entrar.',
       });
     } catch (causa) {
+      // El código ya se gastó o era malo: hay que escribir el siguiente.
+      setCodigo('');
       setError(causa instanceof ApiError ? causa.message : 'No se pudo guardar. Inténtelo de nuevo.');
     } finally {
       await Promise.all([qc.invalidateQueries({ queryKey: ['roles'] }), qc.invalidateQueries({ queryKey: ['usuarios'] })]);
+      enviando.current = false;
       setGuardando(false);
     }
   };
@@ -118,8 +151,8 @@ export function RolesAdmin() {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-base text-ink-secondary">
-            Qué puede cambiar cada rol. Ver la operación —tablero, carreras, flota y mapa— es de todos. Mueva los
-            interruptores y guarde al final.
+            Qué puede ver y cambiar cada rol: cada persona solo ve las secciones que su rol tiene. Operación y
+            Carreras son de todos. Mueva los interruptores y guarde al final.
           </p>
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditor({ tipo: 'nuevo' })}>
             Nuevo rol
@@ -173,9 +206,34 @@ export function RolesAdmin() {
             cambios={cambios}
             error={error}
             guardando={guardando}
+            listo={codigo.length === 6}
+            extra={
+              cambios.length > 0 ? (
+                <label className="flex items-center gap-2 text-caption text-on-ink-muted">
+                  Código de su aplicación
+                  <Input
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="000000"
+                    maxLength={6}
+                    aria-label="Código de su aplicación de autenticación"
+                    title="Cambiar permisos se confirma con su teléfono, aunque ya tenga la sesión abierta."
+                    disabled={guardando}
+                    value={codigo}
+                    onChange={(e) => {
+                      setCodigo(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      setError(null);
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && void guardar()}
+                    className="w-32 font-mono text-base tracking-[0.3em]"
+                  />
+                </label>
+              ) : null
+            }
             onDescartar={() => {
               setBorrador({});
               setError(null);
+              setCodigo('');
             }}
             onGuardar={() => void guardar()}
           />
@@ -193,7 +251,7 @@ export function RolesAdmin() {
               : editor.rol.usuarios === 1
                 ? '1 persona activa lo tiene'
                 : `${editor.rol.usuarios} personas activas lo tienen`
-            : 'Elige solo lo que ese puesto necesita cambiar.'
+            : 'Elija solo lo que ese puesto necesita cambiar.'
         }
         width="lg"
       >
@@ -269,7 +327,7 @@ function AreaDeTabla({
             <p className="text-base font-medium text-ink">{permiso.nombre}</p>
             <p className="text-micro text-ink-muted">
               {permiso.descripcion}
-              {'requiere' in permiso ? ' Incluye ver reportes.' : ''}
+              {incluye(permiso)}
             </p>
           </td>
           {roles.map((rol) => {
@@ -309,6 +367,7 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
   const [nombre, setNombre] = useState(rol?.name ?? '');
   const [descripcion, setDescripcion] = useState(rol?.description ?? '');
   const [permisos, setPermisos] = useState<Permiso[]>(rol?.permissions ?? []);
+  const [codigo, setCodigo] = useState('');
   const [error, setError] = useState<string>();
   const [confirmarBorrado, setConfirmarBorrado] = useState(false);
 
@@ -318,8 +377,9 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
     return () => window.clearTimeout(t);
   }, [confirmarBorrado]);
 
+  const cambianPermisos = !rol || [...permisos].sort().join() !== [...rol.permissions].sort().join();
   const nombreValido = nombre.trim().length >= 3;
-  const puedeGuardar = nombreValido;
+  const puedeGuardar = nombreValido && (!cambianPermisos || codigo.length === 6);
 
   /** Exportar sin poder abrir Reportes sería un botón inalcanzable. */
   const alternar = (clave: Permiso, encender: boolean) => {
@@ -340,6 +400,7 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
         name: nombre.trim(),
         description: descripcion.trim(),
         permissions: permisos,
+        ...(cambianPermisos ? { codigo } : {}),
       };
       return rol ? api.patch(`/v1/admin/roles/${rol.key}`, cuerpo) : api.post('/v1/admin/roles', cuerpo);
     },
@@ -358,9 +419,23 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
       onListo();
     },
     onError: (causa: unknown) => {
-      setError(causa instanceof ApiError ? causa.message : 'No se pudo guardar. Inténtalo de nuevo.');
+      setCodigo('');
+      setError(causa instanceof ApiError ? causa.message : 'No se pudo guardar. Intente de nuevo.');
     },
   });
+
+  /*
+   * Con el código del teléfono: un doble Enter no guarda dos veces
+   * (03/12/2026). El segundo envío llevaba el código gastado y sumaba un
+   * fallo hacia el cierre de sesión. La referencia, porque dos Enter
+   * seguidos llegan antes de que `isPending` se pinte.
+   */
+  const enviando = useRef(false);
+  const enviar = () => {
+    if (!puedeGuardar || guardar.isPending || enviando.current) return;
+    enviando.current = true;
+    guardar.mutate(undefined, { onSettled: () => { enviando.current = false; } });
+  };
 
   const borrar = useMutation({
     mutationFn: () => api.del(`/v1/admin/roles/${rol!.key}`),
@@ -370,7 +445,7 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
       onListo();
     },
     onError: (causa: unknown) =>
-      setError(causa instanceof ApiError ? causa.message : 'No se pudo borrar. Inténtalo de nuevo.'),
+      setError(causa instanceof ApiError ? causa.message : 'No se pudo borrar. Intente de nuevo.'),
   });
 
   return (
@@ -430,11 +505,11 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
                   {/* Alineado con el texto del interruptor: riel de 36 px más 10 de separación. */}
                   <p className="mt-0.5 pl-[46px] text-micro text-ink-muted">
                     {permiso.descripcion}
-                    {'requiere' in permiso ? ' Incluye ver reportes.' : ''}
+                    {incluye(permiso)}
                   </p>
                   {!loTengo ? (
                     <p className="mt-0.5 flex items-center gap-1 pl-[46px] text-micro text-ink-muted">
-                      <Lock className="size-3" /> Tu rol no lo tiene: no lo puedes dar.
+                      <Lock className="size-3" /> Su rol no lo tiene: no lo puede dar.
                     </p>
                   ) : null}
                 </div>
@@ -443,6 +518,17 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
           </fieldset>
         ))}
       </div>
+
+      {cambianPermisos ? (
+        <CodigoDeConfirmacion
+          value={codigo}
+          onChange={(c) => {
+            setCodigo(c);
+            setError(undefined);
+          }}
+          onEnter={enviar}
+        />
+      ) : null}
 
       {error ? <Banner tone="critical">{error}</Banner> : null}
 
@@ -453,7 +539,7 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
           className="flex-1"
           disabled={!puedeGuardar}
           loading={guardar.isPending}
-          onClick={() => guardar.mutate()}
+          onClick={enviar}
         >
           {rol ? 'Guardar cambios' : 'Crear rol'}
         </Button>
@@ -471,7 +557,7 @@ function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
       </div>
       {rol && !rol.system && !rol.borrable ? (
         <p className="text-micro text-ink-muted">
-          Para borrarlo, primero cámbiale el rol a quien lo tenga, incluidas las cuentas desactivadas.
+          Para borrarlo, primero cámbiele el rol a quien lo tenga, incluidas las cuentas desactivadas.
         </p>
       ) : null}
     </div>

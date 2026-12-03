@@ -160,7 +160,8 @@ async function main() {
       const titular = datos.body.titular as Json;
       const carreras = datos.body.carreras as Json[];
       assert(datos.status === 200 && titular.telefono === telefono && carreras.length === 3, 'trae teléfono, nombre y sus 3 carreras', datos.body);
-      assert(carreras.every((c) => c.recogida === 'Calle 25 # 18-40, casa azul' && c.notas === 'Lleva una maleta'), 'con direcciones y notas');
+      // Si el punto cae en un lugar del catálogo, la API antepone su nombre («Plaza de la Villa. Calle 25…»).
+      assert(carreras.every((c) => String(c.recogida).endsWith('Calle 25 # 18-40, casa azul') && c.notas === 'Lleva una maleta'), 'con direcciones y notas', carreras.map((c) => ({ recogida: c.recogida, notas: c.notas })));
       assert((titular.autorizacion as Json | null)?.version === '2', 'y la autorización que dio');
       const [bitacora] = await pool
         .query(`select count(*)::int n from audit_log where entity_id = $1 and action like 'Entregó los datos%'`, [id])

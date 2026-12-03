@@ -28,7 +28,7 @@ import { CENTRO } from './coordenadas';
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const KEY = process.argv[2];
 const KEY_SIN_LISTA = process.argv[3];
-const PIN = '4821';
+const PIN = 'SG4821';
 
 let fallos = 0;
 function assert(condicion: boolean, mensaje: string, contexto?: unknown): void {

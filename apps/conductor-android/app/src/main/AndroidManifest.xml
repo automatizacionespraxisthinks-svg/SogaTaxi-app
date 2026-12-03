@@ -29,9 +29,15 @@
          privada se puede pedir. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Sin respaldo ni copia a otro teléfono (03/12/2026). Desde Android 12,
+         allowBackup="false" ya no frena la copia directa de un celular a
+         otro: eso lo deciden las reglas de extracción. Con el installId
+         copiado, el teléfono nuevo se hacía pasar por el viejo. -->
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/reglas_de_extraccion"
+        android:fullBackupContent="@xml/reglas_de_respaldo"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"

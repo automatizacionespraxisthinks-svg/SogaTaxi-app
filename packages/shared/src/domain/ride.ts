@@ -8,6 +8,12 @@ import { pointSchema, type WaveConfig } from './geo';
  * usados por el UPDATE atómico de exclusividad (§5.1).
  */
 export const RIDE_STATUSES = [
+  /**
+   * Reservada (02/12/2026): la oficina la dejó para una fecha y hora. No
+   * busca taxi ni ocupa al cliente hasta que le llega la hora de lanzarse;
+   * entonces pasa a `PENDING` y sigue como cualquier otra.
+   */
+  'SCHEDULED',
   'PENDING',
   'NOTIFIED',
   'ASSIGNED',
@@ -49,6 +55,24 @@ export const OPEN_RIDE_STATUSES: RideStatus[] = [
  */
 export const MAX_CARRERAS_ACTIVAS = 5;
 
+/** Reservas (02/12/2026): con cuántos minutos de anticipación se busca el taxi. */
+export const RESERVA_ANTICIPACION_MIN = 10;
+export const RESERVA_ANTICIPACION_MINIMA = 5;
+export const RESERVA_ANTICIPACION_MAXIMA = 120;
+/** Hasta con cuántos días de anticipación se puede reservar. */
+export const RESERVA_MAX_DIAS = 30;
+/**
+ * Pasada la hora del servicio por más de estos minutos, la reserva va tarde.
+ * Desde el 03/12/2026 se lanza sola igual (antes se quedaba esperando a la
+ * oficina); el registro dice que salió con retraso.
+ */
+export const RESERVA_TOLERANCIA_MIN = 15;
+
+/** Cuándo empieza a buscarse el taxi de una reserva. */
+export function lanzamientoDeReserva(para: string | Date, anticipacionMin: number): Date {
+  return new Date(new Date(para).getTime() - anticipacionMin * 60_000);
+}
+
 export type TransitionActor = 'system' | 'driver' | 'operator' | 'customer';
 
 export interface RideTransition {
@@ -65,6 +89,19 @@ export interface RideTransition {
  * ninguna pantalla ofrece una acción que no esté aquí.
  */
 export const RIDE_TRANSITIONS: RideTransition[] = [
+  {
+    from: 'SCHEDULED',
+    to: 'PENDING',
+    // El sistema, cuando llega la hora; la oficina, con «Buscar taxi ya».
+    by: ['system', 'operator'],
+    condition: 'Llegó la hora de buscar el taxi de la reserva',
+  },
+  {
+    from: 'SCHEDULED',
+    to: 'CANCELLED',
+    by: ['operator'],
+    condition: 'Motivo obligatorio: la oficina cancela la reserva',
+  },
   {
     from: 'PENDING',
     to: 'NOTIFIED',
@@ -143,7 +180,9 @@ export const RIDE_TRANSITIONS: RideTransition[] = [
   {
     from: 'IN_PROGRESS',
     to: 'COMPLETED',
-    by: ['driver'],
+    // La oficina también (03/12/2026), con motivo, cuando el conductor no
+    // puede finalizarla: si no, el taxi quedaba «en carrera» para siempre.
+    by: ['driver', 'operator'],
     condition: 'El conductor vuelve a Disponible',
   },
   {
@@ -220,7 +259,7 @@ export const VEHICULOS_QUE_ATIENDEN: Record<VehicleType, readonly VehicleType[]>
 };
 
 export const rideAddressSchema = z.object({
-  text: z.string().min(3, 'Escribe al menos 3 caracteres'),
+  text: z.string().min(3, 'Escriba al menos 3 caracteres'),
   reference: z.string().optional(),
   point: pointSchema.optional(),
   placeId: z.string().optional(),
@@ -347,8 +386,8 @@ export const crearCarreraOficinaSchema = z.object({
   customerPhone: z
     .string()
     .transform(telefonoColombiano)
-    .pipe(z.string().regex(/^\+\d{8,15}$/, 'Escribe el celular del cliente, por ejemplo 300 123 4567')),
-  customerName: z.string().trim().min(2, 'Escribe el nombre del cliente').max(80),
+    .pipe(z.string().regex(/^\+\d{8,15}$/, 'Escriba el celular del cliente, por ejemplo 300 123 4567')),
+  customerName: z.string().trim().min(2, 'Escriba el nombre del cliente').max(80),
   pickup: rideAddressSchema,
   dropoff: rideAddressSchema.optional(),
   vehicleType: z.enum(VEHICLE_TYPES).default('sedan'),
@@ -365,6 +404,32 @@ export const crearCarreraOficinaSchema = z.object({
    * carrera en curso no puede tener otra.
    */
   otroTaxi: z.coerce.number().int().min(1).max(MAX_CARRERAS_ACTIVAS - 1).optional(),
+  /**
+   * Reserva (02/12/2026): el servicio es para esa fecha y hora, y el taxi se
+   * empieza a buscar `anticipacionMin` minutos antes. Sin esto, es para ya.
+   */
+  reserva: z
+    .object({
+      para: z.string().datetime({ offset: true, message: 'Falta la fecha y la hora de la reserva' }),
+      anticipacionMin: z.coerce
+        .number()
+        .int()
+        .min(RESERVA_ANTICIPACION_MINIMA, `Mínimo ${RESERVA_ANTICIPACION_MINIMA} minutos antes`)
+        .max(RESERVA_ANTICIPACION_MAXIMA, `Máximo ${RESERVA_ANTICIPACION_MAXIMA} minutos antes`)
+        .default(RESERVA_ANTICIPACION_MIN),
+    })
+    .optional(),
+});
+
+/** Cambiar la hora de una reserva que todavía no se ha lanzado. */
+export const cambiarReservaSchema = z.object({
+  para: z.string().datetime({ offset: true, message: 'Falta la fecha y la hora de la reserva' }),
+  anticipacionMin: z.coerce
+    .number()
+    .int()
+    .min(RESERVA_ANTICIPACION_MINIMA, `Mínimo ${RESERVA_ANTICIPACION_MINIMA} minutos antes`)
+    .max(RESERVA_ANTICIPACION_MAXIMA, `Máximo ${RESERVA_ANTICIPACION_MAXIMA} minutos antes`)
+    .default(RESERVA_ANTICIPACION_MIN),
 });
 
 export interface RideStatusEntry {
@@ -408,6 +473,17 @@ export const RONDAS_DE_DESPACHO: (WaveConfig & { wave: 1 | 2 | 3 })[] = [
   { wave: 1, radiusKm: 1, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 25 },
   { wave: 2, radiusKm: 2, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 30 },
   { wave: 3, radiusKm: 3, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 40 },
+];
+
+/**
+ * Las rondas de fábrica de las veredas (03/12/2026): fuera del casco urbano
+ * los taxis están más lejos y tardan más en contestar, así que se busca más
+ * lejos y se espera más. Se cambian en el panel, aparte de las del casco.
+ */
+export const RONDAS_RURALES_DE_DESPACHO: (WaveConfig & { wave: 1 | 2 | 3 })[] = [
+  { wave: 1, radiusKm: 3, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 40 },
+  { wave: 2, radiusKm: 6, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 50 },
+  { wave: 3, radiusKm: 12, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 60 },
 ];
 
 /**
@@ -481,14 +557,30 @@ export interface Ride {
   /** Columna `version`: bloqueo optimista y orden de eventos hacia n8n (§7.1). */
   version: number;
   createdAt: string;
+  /**
+   * Reserva (02/12/2026): para cuándo es el servicio y con cuántos minutos
+   * de anticipación se busca el taxi. Ausentes en una carrera para ya.
+   * `reservadaEn` aparece cuando ya se lanzó: es cuándo se hizo la reserva
+   * (`createdAt` pasa a ser la hora en que empezó a buscarse el taxi).
+   */
+  scheduledFor?: string;
+  scheduledLeadMinutes?: number;
+  reservadaEn?: string;
   customerPhone: string;
   customerName: string;
   customerId?: string;
   /** Teléfono del equipo de pruebas: Reportes puede dejar fuera sus carreras. */
   customerEsPrueba?: boolean;
+  /**
+   * La nota de la oficina sobre este cliente (02/12/2026). Solo la trae la
+   * ficha del panel: no viaja al conductor, a n8n ni a la API pública.
+   */
+  notaDelCliente?: { texto: string; por: string | null; en: string | null } | null;
   pickup: RideAddress;
   dropoff?: RideAddress;
   zoneId: string;
+  /** Casco urbano o vereda (03/12/2026): con qué rondas se le buscó taxi. */
+  ambito?: 'urbano' | 'rural';
   vehicleType: VehicleType;
   passengers: number;
   /** Paga con pago electrónico; ausente o falso, en efectivo. */

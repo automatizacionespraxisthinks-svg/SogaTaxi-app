@@ -29,7 +29,7 @@ const APARTADOS = [
   { code: '102', plate: 'TQR118' },
   { code: '103', plate: 'SVM903' },
 ];
-const PIN = '4821';
+const PIN = 'SG4821';
 
 /** Unos 19 km al norte: fuera de los 3 km de la tercera oleada urbana. */
 const LEJOS = { lat: 5.95, lng: -72.9279 };

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { Driver, Place, Ride, WahaSession, Zone } from '@tax/shared';
+import type { Driver, Place, Ride, WahaSession, WaveLogEntry, Zone } from '@tax/shared';
 import { OPEN_RIDE_STATUSES, pointInPolygon, type Point } from '@tax/shared';
 import { ApiError, api } from '../api/client';
 import { connectOfficeSocket, type OfficeAlert } from '../api/socket';
@@ -108,7 +108,50 @@ export function useLive<T>(selector: (snapshot: LiveState) => T): T {
  */
 const conDetalle = new Set<string>();
 
+/**
+ * Turnos del listado (03/12/2026). Dos cargas pueden cruzarse —un refresco
+ * por evento y otro por reconexión— y la que empezó antes puede volver
+ * después. Cada carga toma un turno al salir; al volver, si ya se aplicó una
+ * que salió más tarde, su respuesta es vieja y se descarta.
+ */
+let turnoDelListado = 0;
+let ultimoTurnoAplicado = 0;
+
+/** La misma ronda, aunque venga una vez del listado y otra del detalle. */
+function claveDeRonda(entrada: WaveLogEntry): string {
+  return `${entrada.intento ?? ''}|${entrada.wave}|${entrada.startedAt}`;
+}
+
+/**
+ * Junta el registro de rondas del detalle (entero) con el del listado (solo
+ * el intento en curso, quizá con rondas nuevas: anotar una ronda no sube la
+ * versión). Las rondas solo se añaden al final, así que basta con la unión.
+ */
+function unirRondas(previas: WaveLogEntry[], nuevas: WaveLogEntry[]): WaveLogEntry[] {
+  const vistas = new Set(previas.map(claveDeRonda));
+  const faltan = nuevas.filter((entrada) => !vistas.has(claveDeRonda(entrada)));
+  if (faltan.length === 0) return previas;
+  return [...previas, ...faltan].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+}
+
+/**
+ * La fila del listado con lo que solo trae el detalle (03/12/2026): historial,
+ * ofertas, el registro entero de rondas y la nota del cliente. Antes solo se
+ * conservaban historial y ofertas, y con cada refresco la ficha perdía la
+ * nota y las rondas de intentos anteriores.
+ */
+function conLoDelDetalle(nueva: Ride, previa: Ride): Ride {
+  return {
+    ...nueva,
+    history: previa.history,
+    offers: previa.offers,
+    waveLog: unirRondas(previa.waveLog ?? [], nueva.waveLog ?? []),
+    notaDelCliente: nueva.notaDelCliente ?? previa.notaDelCliente,
+  };
+}
+
 async function loadRides(): Promise<void> {
+  const turno = ++turnoDelListado;
   /*
    * Las abiertas aparte de las recientes (17/11/2026). Antes eran solo las
    * últimas 300 de cualquier día: una carrera activa más vieja que esas 300
@@ -119,27 +162,93 @@ async function loadRides(): Promise<void> {
     api.get<ApiRide[]>(`/v1/admin/rides?status=${OPEN_RIDE_STATUSES.join(',')}&limit=500`),
     api.get<ApiRide[]>('/v1/admin/rides?limit=300'),
   ]);
+  // Una carga que salió antes que la última aplicada trae datos viejos.
+  if (turno < ultimoTurnoAplicado) return;
+  ultimoTurnoAplicado = turno;
+
   const porId = new Map<string, ApiRide>();
   for (const row of [...recientes, ...abiertas]) porId.set(row.id, row);
   const rows = [...porId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const previas = new Map(state.rides.map((ride) => [ride.id, ride]));
 
-  emit({
-    rides: rows.map((row) => {
-      const nueva = toRide(row);
-      const previa = previas.get(nueva.id);
-      return previa && conDetalle.has(nueva.id)
-        ? { ...nueva, history: previa.history, offers: previa.offers }
-        : nueva;
-    }),
+  const listadas = rows.map((row) => {
+    const nueva = toRide(row);
+    const previa = previas.get(nueva.id);
+    // Lo que ya hay es más nuevo —llegó por el socket o con el detalle
+    // mientras esta respuesta viajaba—: se queda (03/12/2026).
+    if (previa && previa.version > nueva.version) return previa;
+    // Una cerrada ya no cambia: si su detalle se cargó, se conserva aunque
+    // haya salido de `conDetalle` (03/12/2026).
+    const conservar = previa && (conDetalle.has(nueva.id) || (cerrada(nueva) && previa.history.length > 0));
+    return conservar && previa ? conLoDelDetalle(nueva, previa) : nueva;
   });
+
+  /*
+   * `conDetalle` ya no crece sin límite (03/12/2026): cada ficha abierta
+   * dejaba su carrera ahí toda la jornada, y cada evento de cualquiera de
+   * ellas volvía a pedir su detalle. Se quitan las cerradas —ya no cambian—
+   * y las que salieron del listado.
+   */
+  const porIdListada = new Map(listadas.map((ride) => [ride.id, ride]));
+  for (const id of conDetalle) {
+    // Con la ficha abierta no se poda (03/12/2026): seguiría pidiéndose su detalle.
+    if (fichasAbiertas.has(id)) continue;
+    const ride = porIdListada.get(id) ?? previas.get(id);
+    if (!ride || !porIdListada.has(id) || cerrada(ride)) conDetalle.delete(id);
+  }
+
+  /*
+   * Una carrera abierta por su enlace (`/carreras/<id>`) puede no venir en el
+   * listado: ni abierta ni entre las 300 recientes (03/12/2026). Antes se
+   * perdía en cada refresco; la ficha se cerraba y se volvía a abrir en
+   * «Resumen», sin bitácora ni rondas. Si su detalle está cargado, se queda.
+   */
+  const fuera = [...conDetalle]
+    .filter((id) => !porIdListada.has(id))
+    .map((id) => previas.get(id))
+    .filter((ride): ride is Ride => ride !== undefined);
+
+  emit({ rides: fuera.length === 0 ? listadas : [...listadas, ...fuera] });
+}
+
+/**
+ * Fichas abiertas ahora mismo, con cuántas veces (la misma carrera puede
+ * estar abierta en dos lugares). Mientras una ficha está abierta su carrera
+ * no sale de `conDetalle` ni del estado, aunque el listado no la traiga.
+ */
+const fichasAbiertas = new Map<string, number>();
+
+/** La ficha de `rideId` se abrió; devuelve con qué avisar que se cerró. */
+export function mantenerFicha(rideId: string): () => void {
+  fichasAbiertas.set(rideId, (fichasAbiertas.get(rideId) ?? 0) + 1);
+  return () => {
+    const quedan = (fichasAbiertas.get(rideId) ?? 1) - 1;
+    if (quedan > 0) fichasAbiertas.set(rideId, quedan);
+    else fichasAbiertas.delete(rideId);
+  };
+}
+
+/**
+ * La API contesta `INVALID_TRANSITION` («… esta está en NOTIFIED») cuando se
+ * relanza una carrera que ya no está sin asignar. Si está buscando taxi, el
+ * relanzamiento ya ocurrió: no hay nada que avisar como error.
+ */
+function yaBuscaTaxi(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.code === 'INVALID_TRANSITION' &&
+    /\b(PENDING|NOTIFIED)\b|«(Pendiente|Notificada)»/.test(error.problem.detail ?? error.message)
+  );
+}
+
+function cerrada(ride: Ride): boolean {
+  return ride.status === 'COMPLETED' || ride.status === 'CANCELLED';
 }
 
 async function loadDrivers(): Promise<void> {
   const rows = await api.get<ApiDriver[]>('/v1/admin/drivers');
   emit({ drivers: rows.map(toDriver) });
 }
-
 
 async function loadReference(): Promise<void> {
   const zones = await api.get<ApiZone[]>('/v1/admin/zones');
@@ -158,7 +267,22 @@ let siguienteAlerta = 1;
 export async function loadRideDetail(rideId: string): Promise<Ride> {
   conDetalle.add(rideId);
   const row = await api.get<ApiRideDetail>(`/v1/admin/rides/${rideId}`);
-  const detailed = toRideDetail(row);
+  const recibida = toRideDetail(row);
+  /*
+   * Si mientras se pedía llegó por el socket o el listado una versión más
+   * nueva, se queda esa y solo se le pone lo que trae el detalle (03/12/2026).
+   */
+  const actual = state.rides.find((ride) => ride.id === rideId);
+  const detailed =
+    actual && actual.version > recibida.version
+      ? {
+          ...actual,
+          history: recibida.history,
+          offers: recibida.offers,
+          waveLog: unirRondas(recibida.waveLog ?? [], actual.waveLog ?? []),
+          notaDelCliente: recibida.notaDelCliente,
+        }
+      : recibida;
   emit({
     rides: state.rides.some((ride) => ride.id === rideId)
       ? state.rides.map((ride) => (ride.id === rideId ? detailed : ride))
@@ -179,9 +303,32 @@ function scheduleRefresh(): void {
   if (refreshTimer !== undefined) return;
   refreshTimer = window.setTimeout(() => {
     refreshTimer = undefined;
-    void loadRides().catch(reportError);
+    void loadRides()
+      // Si el listado vuelve a cargar, el letrero de error ya no es verdad.
+      .then(() => {
+        if (state.error) emit({ error: null });
+      })
+      .catch(reportError);
   }, 400);
 }
+
+/**
+ * La flota se vuelve a pedir cuando el servidor avisa que un conductor
+ * cambió de estado (02/12/2026). Varios avisos seguidos —una oleada que
+ * acepta, tres que abren turno— hacen una sola petición.
+ */
+let flotaTimer: number | undefined;
+
+function scheduleFlota(): void {
+  if (flotaTimer !== undefined) return;
+  flotaTimer = window.setTimeout(() => {
+    flotaTimer = undefined;
+    void loadDrivers().catch(() => undefined);
+  }, 400);
+}
+
+/** Los que suenan pero no tienen letrero propio en la lista: no ocupan cupo. */
+const AVISOS_SIN_LETRERO = new Set(['no_driver', 'line_down']);
 
 /* ------------------------------------------ posiciones en vivo, por lotes --- */
 
@@ -242,6 +389,12 @@ function reportError(error: unknown): void {
 /* ------------------------------------------------------------ acciones --- */
 
 export const actions = {
+  /** Vuelve a pedirlo todo; lo usa el letrero de error del panel (03/12/2026). */
+  async reintentar() {
+    emit({ error: null, loading: true });
+    await bootstrap();
+  },
+
   /** Las zonas otra vez, después de crear una o cambiar sus oleadas. */
   async refreshZones() {
     const zones = await api.get<ApiZone[]>('/v1/admin/zones');
@@ -259,13 +412,28 @@ export const actions = {
     await loadDrivers();
   },
 
-  /** Relanza el despacho de una carrera sin asignar (§5.3, operador). */
-  async relaunch(rideId: string) {
-    await api.post(`/v1/admin/rides/${rideId}/redispatch`);
+  /**
+   * Relanza el despacho de una carrera sin asignar (§5.3, operador).
+   *
+   * Si ya estaba buscando taxi —otra operadora la relanzó, o el sistema lo
+   * hizo solo— no es un error (03/12/2026): devuelve `'ya-buscaba'` y se
+   * refresca el listado para que la fila deje de decir «Sin taxi».
+   */
+  async relaunch(rideId: string): Promise<'relanzada' | 'ya-buscaba'> {
+    try {
+      await api.post(`/v1/admin/rides/${rideId}/redispatch`);
+    } catch (error) {
+      if (yaBuscaTaxi(error)) {
+        scheduleRefresh();
+        return 'ya-buscaba';
+      }
+      throw error;
+    }
     const ride = state.rides.find((r) => r.id === rideId);
     emit({ pulseRideId: rideId, sweepZoneId: ride?.zoneId ?? null });
     window.setTimeout(() => emit({ pulseRideId: null, sweepZoneId: null }), 2600);
     scheduleRefresh();
+    return 'relanzada';
   },
 
   /** Asignación manual a un conductor concreto (RF-41). */
@@ -306,28 +474,32 @@ export const actions = {
     await api.del(`/v1/admin/waha/${encodeURIComponent(id)}`);
     await loadWaha();
   },
-
 };
 
 /* --------------------------------------------------------- arranque --- */
 
 let started = false;
 
+/**
+ * La carga completa: zonas, líneas, carreras y flota. Fuera de `startLive`
+ * (03/12/2026) para que el letrero de error del panel la pueda repetir con
+ * «Reintentar».
+ */
+async function bootstrap(): Promise<void> {
+  try {
+    // Sin el outbox (17/11/2026): se pedía en cada refresco y nadie lo
+    // mostraba, y ahora solo lo ve quien tiene `sistema.tecnico`.
+    await Promise.all([loadReference(), loadRides(), loadDrivers()]);
+    emit({ loading: false, error: null });
+  } catch (error) {
+    emit({ loading: false });
+    reportError(error);
+  }
+}
+
 export function startLive(): () => void {
   if (started || typeof window === 'undefined') return () => {};
   started = true;
-
-  const bootstrap = async () => {
-    try {
-      // Sin el outbox (17/11/2026): se pedía en cada refresco y nadie lo
-      // mostraba, y ahora solo lo ve quien tiene `sistema.tecnico`.
-      await Promise.all([loadReference(), loadRides(), loadDrivers()]);
-      emit({ loading: false, error: null });
-    } catch (error) {
-      emit({ loading: false });
-      reportError(error);
-    }
-  };
 
   void bootstrap();
 
@@ -377,6 +549,8 @@ export function startLive(): () => void {
       // Con la ficha abierta, que se vea quien acepto sin tener que reabrirla.
       if (conDetalle.has(event.id)) void loadRideDetail(event.id).catch(reportError);
       scheduleRefresh();
+      // Quien tomó o soltó la carrera cambió de estado con ella.
+      scheduleFlota();
     },
 
     onRideWave: (event) => {
@@ -386,9 +560,7 @@ export function startLive(): () => void {
       // oleada, no cuando termina de volver una peticion.
       emit({
         rides: state.rides.map((ride) =>
-          ride.id === rideId
-            ? { ...ride, wave: entrada.wave, waveLog: [...(ride.waveLog ?? []), entrada] }
-            : ride,
+          ride.id === rideId ? { ...ride, wave: entrada.wave, waveLog: [...(ride.waveLog ?? []), entrada] } : ride,
         ),
       });
 
@@ -401,6 +573,8 @@ export function startLive(): () => void {
       encolarMovimiento(event.driverId, { lat: event.lat, lng: event.lng });
     },
 
+    onDriverChanged: () => scheduleFlota(),
+
     onAlert: (alert) => {
       const recibida = { ...alert, id: siguienteAlerta++, at: Date.now() };
       // Si una línea vuelve, la alerta de su caída ya no tiene sentido.
@@ -408,10 +582,25 @@ export function startLive(): () => void {
         alert.kind === 'line_up'
           ? state.alerts.filter((a) => !(a.kind === 'line_down' && a.lineId === alert.lineId))
           : state.alerts;
-      emit({ alerts: [recibida, ...vigentes].slice(0, 5) });
+      /*
+       * Los que suenan pero no tienen letrero propio no se guardan; del resto,
+       * los cinco más nuevos. Desde el 03/12/2026 todos los letreros se quitan
+       * solos a los 4 segundos (`SeVaSolo`), así que ya no hace falta apartar
+       * los que antes se cerraban a mano.
+       */
+      if (!AVISOS_SIN_LETRERO.has(alert.kind)) {
+        emit({ alerts: [recibida, ...vigentes].slice(0, 5) });
+      }
       // Suena lo que necesita a alguien ya: una línea que dejó de atender, una
-      // carrera que se quedó sin conductor o una que el conductor canceló.
-      if (alert.kind === 'line_down' || alert.kind === 'no_driver' || alert.kind === 'driver_cancelled') sonarAlarma();
+      // carrera que se quedó sin conductor, una que el conductor canceló o una
+      // reserva que se acerca sin taxi. El letrero dura poco; el sonido avisa.
+      if (
+        alert.kind === 'line_down' ||
+        alert.kind === 'no_driver' ||
+        alert.kind === 'driver_cancelled' ||
+        alert.kind === 'reserva_sin_taxi'
+      )
+        sonarAlarma();
       if (alert.kind === 'line_down' || alert.kind === 'line_up') void loadWaha().catch(reportError);
     },
   });
@@ -447,4 +636,3 @@ export function startLive(): () => void {
 export function zoneOf(point: Point): Zone | undefined {
   return state.zones.find((zone) => pointInPolygon(point, zone.polygon));
 }
-

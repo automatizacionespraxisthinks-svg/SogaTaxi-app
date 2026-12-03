@@ -6,6 +6,7 @@ const BASE = {
   REDIS_URL: 'redis://localhost:16379',
   SESSION_SECRET: '9f2c4e7a1b3d5f6081a2c3e4f5061728394a5b6c7d8e9f00',
   ENCRYPTION_KEY: '3f9a1c7e5b2d8046a1c3e5f7092b4d6f8a0c2e4f6b8d0a1c3e5f7092b4d6f8a0',
+  PUBLIC_ORIGINS: 'https://panel.sogataxi.example,https://conductor.sogataxi.example',
 };
 
 function errores(env: Record<string, string>): string[] {
@@ -16,6 +17,12 @@ function errores(env: Record<string, string>): string[] {
 describe('validación del entorno', () => {
   it('acepta secretos aleatorios en producción', () => {
     expect(errores({ ...BASE, NODE_ENV: 'production' })).toEqual([]);
+  });
+
+  it('rechaza en producción los orígenes de localhost o sin definir (03/12/2026)', () => {
+    const { PUBLIC_ORIGINS: _sinOrigenes, ...sinOrigenes } = BASE;
+    expect(errores({ ...sinOrigenes, NODE_ENV: 'production' })).toContain('PUBLIC_ORIGINS');
+    expect(errores({ ...BASE, NODE_ENV: 'production', PUBLIC_ORIGINS: 'http://localhost:5173' })).toContain('PUBLIC_ORIGINS');
   });
 
   it('rechaza en producción la ENCRYPTION_KEY de ceros del .env.example', () => {

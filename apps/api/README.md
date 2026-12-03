@@ -84,8 +84,10 @@ es lo que impide que el agente prometa algo que no ocurrió, y que algo ocurra
 sin que nadie avise.
 
 El relay entrega con cabeceras firmadas (`X-Tax-Event-Id`, `X-Tax-Timestamp`,
-`X-Tax-Signature`), reintenta con backoff de 1 s a 15 min durante 10 intentos
-y entierra el evento en cola muerta, visible en el panel. Un barrido cada 30 s
+`X-Tax-Signature`), reintenta a 1, 2, 4… segundos y luego cada minuto mientras
+el aviso sirva (`OUTBOX_MAX_AGE_MINUTES`, 30 de fábrica), y pasado ese plazo
+lo descarta sin mandarlo —llegaría tarde al cliente— y lo deja en cola muerta,
+visible en el panel. Un barrido cada 30 s
 recoge lo que quedara pendiente tras un reinicio: el aviso por Redis es una
 optimización, la verdad está en Postgres.
 
@@ -200,9 +202,10 @@ Lo que cambia para quien despliega o para n8n:
   límite responde 429 `RATE_LIMITED` (antes salía como 500).
 - **`TRUST_PROXY`** (por defecto `loopback, linklocal, uniquelocal`): solo se
   cree el `X-Forwarded-For` que viene de redes privadas, donde vive Traefik.
-- **Permiso `sistema.tecnico`** para el QR de WAHA, el listado del outbox,
-  `GET /v1/admin/system` y `POST /v1/admin/system/whatsapp/revisar`. El panel
-  ya no pide el outbox.
+- **Permiso `sistema.tecnico`** para el listado del outbox y
+  `POST /v1/admin/system/whatsapp/revisar`. El panel ya no pide el outbox. El
+  QR de WAHA y `GET /v1/admin/system` se quitaron el 03/12/2026: nada los
+  llamaba (el panel usa `/v1/admin/system/conexiones`).
 - **`GET /v1/rides`** (todas las carreras de todos los clientes) pide el ámbito
   `rides:list`, que la clave de n8n no lleva.
 - **Foto por enlace**: cada redirección se revisa (máximo tres), no se baja
@@ -399,26 +402,69 @@ del documento y es razonable.
 PWA manda posición cada dos segundos (`POSITION_REPORT_*`), pero **no se
 guarda cada envío**: a la tabla se muestrea cada
 `POSITION_SAMPLE_RIDE_SECONDS` en carrera y cada
-`POSITION_SAMPLE_IDLE_SECONDS` en espera —10 y 30 segundos—, así que 62 taxis
-a 12 horas de carrera son **267.840 filas al día**, y ese es el techo.
+`POSITION_SAMPLE_IDLE_SECONDS` en espera —10 y 30 segundos—, y además cada
+vez que el taxi avanza `POSITION_SAMPLE_DISTANCE_METERS` (20 m). Con la regla
+de los 20 m, un conductor deja entre **5.400 y 8.200 lecturas al día**
+(medido en las pruebas del 01/12/2026); con los **300 conductores** de
+SOGATAXI, hasta 2,5 millones de lecturas diarias.
 
 La separación es a propósito: el mapa de la oficina va en vivo porque cada
 envío se reparte por el socket en cuanto llega, sin que el histórico crezca
 con él. Guardar los dos segundos serían 1,3 millones de filas al día, quince
 veces las 90.000 que deja un turno en espera.
 
-Medido, cada fila ocupa unos 142 bytes con sus índices, así que con el plazo
-de seis meses del documento la tabla se estabiliza en torno a **6,4 GB** — y
-sin purga, crece sin tope.
+Medido, cada fila suelta ocupa unos 181 bytes con sus índices: unos 160 GB
+al año con 300 conductores. Por eso los turnos cerrados se empacan (abajo):
+empacados son unos 2,5 GB al año.
+
+(El cálculo anterior de este apartado, 62 taxis y 6,4 GB a seis meses, venía
+de otra instalación y no aplica a SOGATAXI; se rehízo el 03/12/2026.)
 
 Pero el motivo no es el disco, es lo que hay dentro: el recorrido minuto a
 minuto de 62 personas. Pasados unos meses no sirve para operar —el mapa en
 vivo mira Redis, y las excepciones se revisan en días— y sigue siendo un
 riesgo si alguien se lleva un volcado.
 
-El plazo del documento son **6 meses**, marcado ahí mismo como «a confirmar
-con la empresa». Vive en `POSITION_RETENTION_DAYS`, no incrustado en el
-código, porque cambiarlo es una decisión suya.
+El documento proponía **6 meses** «a confirmar con la empresa». La empresa
+decidió guardar el recorrido **10 años** (02/12/2026), y ese es ahora el valor
+de fábrica de `POSITION_RETENTION_DAYS`. Con ese plazo el recorrido no se
+estabiliza hasta dentro de diez años y crece en proporción a los conductores
+en turno. Empacado, son entre 16 y 26 GB al cabo de los diez años (tabla de
+abajo); hay que vigilar igual el disco del servidor de la base y sus copias.
+
+### Recorridos empacados (03/12/2026)
+
+Para que los diez años quepan, el recorrido de cada turno cerrado se empaca en
+una sola fila de `driver_tracks`. Mientras el turno está abierto cada lectura va
+en su fila de `driver_positions`, como siempre; cada diez minutos el trabajo
+`empacar-recorridos` toma los turnos cerrados hace más de diez minutos, guarda
+sus lecturas en `driver_tracks.datos` y las borra de `driver_positions`, todo en
+una transacción. El formato está en `modules/fleet/empaque.ts`: por cada punto,
+cuánto se movió y cuántos segundos pasaron desde el anterior, comprimido.
+
+No se pierde nada: la misma hora al milisegundo, la misma precisión del GPS, la
+misma carrera, y las coordenadas al centímetro (diezmillonésimas de grado). El
+panel y el informe leen las dos tablas juntas, así que el recorrido de un turno
+abierto, de uno ya empacado o de un día con los dos se dibuja igual.
+
+Medido sobre la muestra del 01/12/2026 (5.850 lecturas de dos turnos). La
+estimación es para 300 conductores con 5.400 a 8.200 lecturas al día cada uno:
+
+| | por lectura | al año | 10 años |
+| --- | --- | --- | --- |
+| Una fila por lectura | 181 bytes | 107 – 162 GB | 1,1 – 1,6 TB |
+| Empacado | **2,7 – 2,8 bytes** | 1,6 – 2,5 GB | **16 – 25 GB** |
+
+Lo que queda suelto en `driver_positions` es solo lo de los turnos abiertos y
+los cerrados hace menos de diez minutos: unos 450 MB en el peor momento del
+día, que se vacían solos.
+
+Los turnos muy cortos salen algo peor por lectura (la cabecera pesa más), pero
+siguen ocupando una fracción de lo de antes. La purga borra los paquetes cuyo
+último punto pasó el plazo, igual que las lecturas sueltas.
+
+El primer despliegue empaca lo que ya hubiera guardado, en tandas de 200 turnos
+cada diez minutos; no hace falta hacer nada a mano.
 
 ### Por qué por lotes
 
@@ -456,7 +502,7 @@ Dos trampas que esa prueba aprendió a evitar, porque las dos dieron un
 resultado estupendo sin haber medido nada:
 
 - **Medir contra un endpoint que no toca la base.** La primera versión usaba
-  `/v1/zones`, que responde 401 antes de llegar a Postgres: estaba midiendo el
+  `/v1/zones` (ya quitado), que respondía 401 antes de llegar a Postgres: estaba midiendo el
   guardia de autenticación. Ahora exige un 200 y aborta si no lo recibe.
 - **Medir el limitador de tasa.** Muestreando a 20 peticiones por segundo
   contra un límite de 240 por minuto, la mitad salían 429. El muestreo va a
@@ -517,7 +563,7 @@ grupos de rutas:
 
 | Prefijo | Quién | Autentica con |
 | --- | --- | --- |
-| `/v1/rides`, `/v1/quotes`, `/v1/zones` | n8n (el agente) | Clave de API con ámbitos |
+| `/v1/rides` | n8n (el agente) | Clave de API con ámbitos |
 | `/v1/admin/*`, `/v1/reports/*`, `/v1/audit` | Panel de oficina | Cookie de sesión |
 | `/v1/driver/*` | PWA del conductor | Token al portador del dispositivo |
 

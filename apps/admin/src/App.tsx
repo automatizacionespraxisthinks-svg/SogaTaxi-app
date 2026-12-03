@@ -9,6 +9,7 @@ import { AppShell } from './app/AppShell';
 import { AuthGate } from './app/AuthGate';
 import { startLive } from './live/store';
 import { usePuede, useSesion } from './api/queries';
+import { cuandoFaltePermiso } from './api/client';
 import { Operacion } from './pages/Operacion';
 import { Carreras } from './pages/Carreras';
 import { NuevaCarrera } from './pages/NuevaCarrera';
@@ -19,6 +20,7 @@ import { Zonas } from './pages/Zonas';
 import { Documentos } from './pages/Documentos';
 import { Reportes } from './pages/Reportes';
 import { Operadoras } from './pages/Operadoras';
+import { Mensajes } from './pages/Mensajes';
 import { Sistema } from './pages/Sistema';
 
 const queryClient = new QueryClient({
@@ -36,6 +38,10 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// Un 403 `FORBIDDEN` puede ser un rol cambiado: se vuelve a pedir la sesión
+// para que el menú y los botones muestren los permisos de ahora (03/12/2026).
+cuandoFaltePermiso(() => void queryClient.invalidateQueries({ queryKey: ['sesion'] }));
 
 /**
  * Las rutas se cruzan dentro del marco: la barra lateral y la superior no se
@@ -73,11 +79,18 @@ function AnimatedRoutes() {
               </ConPermiso>
             }
           />
-          <Route path="/flota" element={<Flota />} />
-          <Route path="/flota/conductor/:driverId" element={<FichaConductor />} />
-          <Route path="/flota/vehiculo/:vehicleId" element={<FichaVehiculo />} />
-          <Route path="/zonas" element={<Zonas />} />
-          <Route path="/documentos" element={<Documentos />} />
+          {/* Cada sección con su permiso de «ver» (03/12/2026). */}
+          <Route path="/flota" element={<ConPermiso permiso="flota.ver"><Flota /></ConPermiso>} />
+          <Route
+            path="/flota/conductor/:driverId"
+            element={<ConPermiso permiso="flota.ver"><FichaConductor /></ConPermiso>}
+          />
+          <Route
+            path="/flota/vehiculo/:vehicleId"
+            element={<ConPermiso permiso="flota.ver"><FichaVehiculo /></ConPermiso>}
+          />
+          <Route path="/zonas" element={<ConPermiso permiso="zonas.ver"><Zonas /></ConPermiso>} />
+          <Route path="/documentos" element={<ConPermiso permiso="documentos.ver"><Documentos /></ConPermiso>} />
           {/* «Avisos» pasó a ser «Documentos» (29/11/2026): los enlaces guardados siguen llegando. */}
           <Route path="/avisos" element={<Navigate to="/documentos" replace />} />
           <Route
@@ -85,6 +98,14 @@ function AnimatedRoutes() {
             element={
               <ConPermiso permiso="reportes.ver">
                 <Reportes />
+              </ConPermiso>
+            }
+          />
+          <Route
+            path="/mensajes"
+            element={
+              <ConPermiso permiso="mensajes.conductores">
+                <Mensajes />
               </ConPermiso>
             }
           />

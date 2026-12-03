@@ -7,6 +7,7 @@ import {
   Ban,
   BarChart3,
   BellRing,
+  CalendarClock,
   CircleDot,
   Headset,
   LayoutGrid,
@@ -20,18 +21,22 @@ import {
   ServerCog,
   Smartphone,
   Users,
+  TriangleAlert,
   WifiOff,
   X,
+  MessageSquare,
 } from 'lucide-react';
 import { WAHA_STATUS_LABEL, WAHA_STATUS_TONE, formatTime, type Permiso, type StatusTone } from '@tax/shared';
-import { Banner, LiveDot, StatusPill, cn, spring, transition } from '@tax/ui';
+import { Banner, Button, LiveDot, StatusPill, cn, spring, transition, useToast } from '@tax/ui';
 import { actions, useLive, type AlertaRecibida } from '../live/store';
 import { api } from '../api/client';
 import { usePuede, useSesion } from '../api/queries';
+import { useAlLlegarMensaje, useConversaciones } from '../api/mensajes';
 import { useAgenda } from '../api/documentos';
 import { CambiarClave } from '../components/CambiarClave';
 import { EVENTO_DE_FOCO } from '../pages/NuevaCarrera';
 import { GeocodificadorCaido, IndicadorDeDirecciones } from '../components/Geocodificador';
+import { SeVaSolo } from '../components/SeVaSolo';
 import logo from '../assets/logo-sogataxi.png';
 
 interface NavItem {
@@ -39,7 +44,10 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   end?: boolean;
-  /** Se enseña si el rol tiene alguno de estos. Sin lista, todos lo ven. */
+  /**
+   * Se enseña si el rol tiene alguno de estos. Sin lista, todos lo ven: solo
+   * Operación y Carreras, la base de cualquier cuenta (03/12/2026).
+   */
   permisos?: Permiso[];
 }
 
@@ -47,16 +55,19 @@ const NAV: NavItem[] = [
   { to: '/', label: 'Operación', icon: LayoutGrid, end: true },
   { to: '/carreras', label: 'Carreras', icon: RouteIcon },
   { to: '/nueva', label: 'Nueva carrera', icon: CirclePlus, permisos: ['carreras.crear'] },
-  { to: '/flota', label: 'Flota', icon: Users },
-  { to: '/zonas', label: 'Despacho y zonas', icon: Map },
-  { to: '/documentos', label: 'Documentos', icon: BellRing },
+  { to: '/flota', label: 'Flota', icon: Users, permisos: ['flota.ver'] },
+  { to: '/mensajes', label: 'Mensajes', icon: MessageSquare, permisos: ['mensajes.conductores'] },
+  { to: '/zonas', label: 'Despacho y zonas', icon: Map, permisos: ['zonas.ver'] },
+  { to: '/documentos', label: 'Documentos', icon: BellRing, permisos: ['documentos.ver'] },
   { to: '/reportes', label: 'Reportes', icon: BarChart3, permisos: ['reportes.ver'] },
   { to: '/operadoras', label: 'Operadoras', icon: Headset, permisos: ['operadoras.ver'] },
   {
     to: '/sistema',
     label: 'Sistema',
     icon: ServerCog,
-    permisos: ['usuarios.gestionar', 'roles.gestionar', 'auditoria.ver'],
+    // Las mismas que abren alguna pestaña de Sistema (03/12/2026): faltaban
+    // Conexiones (`sistema.tecnico`) y Datos personales (`clientes.datos`).
+    permisos: ['usuarios.gestionar', 'roles.gestionar', 'sistema.tecnico', 'auditoria.ver', 'clientes.datos'],
   },
 ];
 
@@ -69,6 +80,7 @@ const TITLES: Record<string, string> = {
   '/documentos': 'Documentos',
   '/reportes': 'Reportes',
   '/operadoras': 'Operadoras',
+  '/mensajes': 'Mensajes',
   '/sistema': 'Sistema',
 };
 
@@ -92,7 +104,8 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
 
   /*
    * Los avisos rojos se pueden quitar (26/11/2026): tapaban la pantalla
-   * mientras la operadora atendía otra cosa. Quitarlos no los apaga para
+   * mientras la operadora atendía otra cosa. Desde el 03/12/2026 además se
+   * quitan solos a los 4 segundos (`SeVaSolo`). Quitarlos no los apaga para
    * siempre: vuelven si la situación empeora o se repite.
    *  - «Sin conexión»: vuelve en la siguiente caída.
    *  - «Sin asignar»: vuelve cuando hay más carreras sin asignar que las que
@@ -116,10 +129,11 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
         collapsed={recogido}
         onToggle={() => (enNueva ? setAbiertoEnNueva((a) => !a) : setCollapsed((c) => !c))}
         pending={pending}
+        sinTaxi={unassigned}
         userName={userName}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="relative flex min-w-0 flex-1 flex-col">
         <TopBar title={title} />
 
         <AnimatePresence>
@@ -131,43 +145,66 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
               transition={transition.base}
               className="overflow-hidden px-5"
             >
-              <Banner
-                tone="critical"
-                icon={<WifiOff className="size-4" />}
-                className="mt-3"
-                action={<QuitarAviso onClick={() => setSinConexionOculto(true)} />}
-              >
-                Sin conexión con el servidor. Las acciones quedan en espera y se reintentan al volver.
-              </Banner>
+              <SeVaSolo alCerrar={() => setSinConexionOculto(true)}>
+                <Banner
+                  tone="critical"
+                  icon={<WifiOff className="size-4" />}
+                  className="mt-3"
+                  action={<QuitarAviso onClick={() => setSinConexionOculto(true)} />}
+                >
+                  {/* No hay cola de acciones (03/12/2026): decir que se reintentan era falso. */}
+                  Sin conexión con el servidor. Lo que haga ahora no se guarda; espere a que vuelva la conexión.
+                </Banner>
+              </SeVaSolo>
             </motion.div>
           ) : null}
         </AnimatePresence>
 
-        {unassigned > sinAsignarVistas ? (
-          <div className="px-5 pt-3">
-            <Banner
-              tone="critical"
-              icon={<CircleDot className="size-4" />}
-              action={
-                <span className="flex items-center gap-1">
-                  <NavLink
-                    to="/carreras"
-                    className="text-caption font-medium underline underline-offset-2"
-                  >
-                    Ver carreras
-                  </NavLink>
-                  <QuitarAviso onClick={() => setSinAsignarVistas(unassigned)} />
-                </span>
-              }
+        {/*
+         * Flota sobre la pantalla (03/12/2026): antes empujaba todo hacia
+         * abajo justo cuando la operadora iba a tocar algo. El número rojo de
+         * «Carreras» en el menú se queda mientras haya alguna sin taxi.
+         */}
+        <AnimatePresence>
+          {unassigned > sinAsignarVistas ? (
+            <motion.div
+              key="sin-taxi"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={transition.base}
+              className="absolute right-5 top-[4.25rem] z-40 w-[min(22rem,calc(100%-2.5rem))]"
             >
-              <span className="font-medium">
-                {unassigned} {unassigned === 1 ? 'carrera sin asignar' : 'carreras sin asignar'}
-              </span>{' '}
-              tras agotar las oleadas.
-            </Banner>
-          </div>
-        ) : null}
+              {/* `key`: si suben mientras se ve, vuelve a contar los 4 segundos. */}
+              <SeVaSolo key={unassigned} alCerrar={() => setSinAsignarVistas(unassigned)}>
+                <div
+                  role="alert"
+                  className="rounded-lg border-2 border-[var(--danger-fill)] bg-surface-raised p-3 shadow-lg"
+                >
+                  <div className="flex items-start gap-2">
+                    <CircleDot className="mt-0.5 size-4 shrink-0 text-danger" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base font-semibold text-danger">
+                        {unassigned} {unassigned === 1 ? 'carrera sin taxi' : 'carreras sin taxi'}
+                      </p>
+                      <p className="text-caption text-ink-secondary">Se buscó en todas las rondas.</p>
+                      <NavLink
+                        to="/carreras"
+                        onClick={() => setSinAsignarVistas(unassigned)}
+                        className="mt-1 inline-block text-caption font-medium text-ink underline underline-offset-2"
+                      >
+                        Ver carreras
+                      </NavLink>
+                    </div>
+                    <QuitarAviso onClick={() => setSinAsignarVistas(unassigned)} />
+                  </div>
+                </div>
+              </SeVaSolo>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
 
+        <ErrorDeCarga />
         <LineasCaidas />
         <GeocodificadorCaido />
         <AvisosSueltos />
@@ -196,29 +233,69 @@ function QuitarAviso({ onClick }: { onClick: () => void }) {
 }
 
 /**
- * Una o más líneas de WhatsApp que no atienden. Es un estado, no un aviso:
- * se queda mientras dure y se va sola cuando el monitor la ve volver. La
- * caída en sí suena una vez (`sonarAlarma`), pero lo que hay que resolver
- * tiene que seguir a la vista aunque nadie estuviera mirando en ese momento.
+ * La carga del estado en vivo falló (03/12/2026). `state.error` se llenaba y
+ * nadie lo mostraba: con la carga caída, el tablero decía «Nada pendiente» y
+ * parecía que no había carreras. No se quita solo: mientras no carguen los
+ * datos, la oficina tiene que saberlo.
+ */
+function ErrorDeCarga() {
+  const error = useLive((s) => s.error);
+  const [reintentando, setReintentando] = useState(false);
+  if (!error) return null;
+  return (
+    <div className="px-5 pt-3">
+      <Banner
+        tone="critical"
+        icon={<TriangleAlert className="size-4" />}
+        action={
+          <Button
+            size="sm"
+            loading={reintentando}
+            onClick={() => {
+              setReintentando(true);
+              void actions.reintentar().finally(() => setReintentando(false));
+            }}
+          >
+            Reintentar
+          </Button>
+        }
+      >
+        <span className="font-medium">No se pudieron cargar los datos del panel.</span> Lo que ve puede estar
+        incompleto o viejo ({error}).
+      </Banner>
+    </div>
+  );
+}
+
+/**
+ * Una o más líneas de WhatsApp que no atienden. La caída suena una vez
+ * (`sonarAlarma`) y el letrero se quita solo a los 4 segundos (03/12/2026);
+ * vuelve si cae otra línea. El estado de cada una sigue en Sistema.
  */
 function LineasCaidas() {
   const sesiones = useLive((s) => s.wahaSessions);
   const caidas = sesiones.filter((sesion) => !sesion.connected);
   const huella = caidas.map((sesion) => sesion.id).sort().join('|');
   const [quitado, setQuitado] = useState('');
+  // El estado de las líneas está en Sistema › Conexiones, que pide
+  // `sistema.tecnico`: sin él, el enlace llevaba a una pestaña que no ve
+  // (03/12/2026).
+  const verLineas = usePuede()('sistema.tecnico');
   if (caidas.length === 0 || quitado === huella) return null;
 
   const [primera] = caidas;
   return (
-    <div className="px-5 pt-3">
+    <SeVaSolo key={huella} className="px-5 pt-3" alCerrar={() => setQuitado(huella)}>
       <Banner
         tone="critical"
         icon={<Smartphone className="size-4" />}
         action={
           <span className="flex items-center gap-1">
-            <NavLink to="/sistema" className="text-caption font-medium underline underline-offset-2">
-              Ver líneas
-            </NavLink>
+            {verLineas ? (
+              <NavLink to="/sistema?pestana=conexiones" className="text-caption font-medium underline underline-offset-2">
+                Ver líneas
+              </NavLink>
+            ) : null}
             <QuitarAviso onClick={() => setQuitado(huella)} />
           </span>
         }
@@ -232,7 +309,7 @@ function LineasCaidas() {
         clientes que escriban a {caidas.length === 1 ? 'ese número' : 'esos números'} no reciben
         respuesta.
       </Banner>
-    </div>
+    </SeVaSolo>
   );
 }
 
@@ -244,10 +321,9 @@ const TONO_AVISO: Record<AlertaRecibida['kind'], StatusTone> = {
   driver_no_gps: 'warning',
   // El cliente se quedó sin taxi: alguien tiene que llamarlo o pedirle otro.
   driver_cancelled: 'critical',
+  reserva_sin_taxi: 'critical',
+  reserva_tarde: 'critical',
 };
-
-/** Una línea que vuelve se anuncia y el aviso se cierra solo. */
-const CIERRE_LINEA_RECUPERADA_MS = 15_000;
 
 /**
  * Los avisos del servidor que no tienen ya su propio letrero. La caída de una
@@ -258,50 +334,55 @@ const CIERRE_LINEA_RECUPERADA_MS = 15_000;
 function AvisosSueltos() {
   const alerts = useLive((s) => s.alerts);
   const visibles = alerts.filter((a) => a.kind !== 'line_down' && a.kind !== 'no_driver');
-
-  useEffect(() => {
-    const temporizadores = alerts
-      .filter((a) => a.kind === 'line_up')
-      .map((a) =>
-        window.setTimeout(
-          () => actions.dismissAlert(a.id),
-          Math.max(0, CIERRE_LINEA_RECUPERADA_MS - (Date.now() - a.at)),
-        ),
-      );
-    return () => temporizadores.forEach((t) => window.clearTimeout(t));
-  }, [alerts]);
+  const irA = useNavigate();
 
   if (visibles.length === 0) return null;
   return (
     <div className="space-y-2 px-5 pt-3">
       <AnimatePresence initial={false}>
         {visibles.map((alerta) => (
-          <Banner
-            key={alerta.id}
-            tone={TONO_AVISO[alerta.kind]}
-            icon={
-              alerta.kind === 'line_up' ? (
-                <Smartphone className="size-4" />
-              ) : alerta.kind === 'driver_cancelled' ? (
-                <Ban className="size-4" />
-              ) : (
-                <CircleDot className="size-4" />
-              )
-            }
-            action={
-              <button
-                type="button"
-                aria-label="Cerrar aviso"
-                onClick={() => actions.dismissAlert(alerta.id)}
-                className="rounded p-0.5 opacity-70 hover:opacity-100"
-              >
-                <X className="size-3.5" />
-              </button>
-            }
-          >
-            {alerta.message}{' '}
-            <time className="tnum text-caption opacity-80">{formatTime(new Date(alerta.at))}</time>
-          </Banner>
+          <SeVaSolo key={alerta.id} alCerrar={() => actions.dismissAlert(alerta.id)}>
+            <Banner
+              tone={TONO_AVISO[alerta.kind]}
+              icon={
+                alerta.kind === 'line_up' ? (
+                  <Smartphone className="size-4" />
+                ) : alerta.kind === 'driver_cancelled' ? (
+                  <Ban className="size-4" />
+                ) : alerta.kind === 'reserva_sin_taxi' || alerta.kind === 'reserva_tarde' ? (
+                  <CalendarClock className="size-4" />
+                ) : (
+                  <CircleDot className="size-4" />
+                )
+              }
+              action={
+                <span className="flex items-center gap-1">
+                  {(alerta.kind === 'reserva_sin_taxi' || alerta.kind === 'reserva_tarde') && alerta.rideId ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        actions.dismissAlert(alerta.id);
+                        irA(`/carreras/${alerta.rideId}`);
+                      }}
+                      className="text-caption font-medium underline underline-offset-2"
+                    >
+                      Ver la reserva
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    aria-label="Cerrar aviso"
+                    onClick={() => actions.dismissAlert(alerta.id)}
+                    className="rounded p-0.5 opacity-70 hover:opacity-100"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </span>
+              }
+            >
+              {alerta.message} <time className="tnum text-caption opacity-80">{formatTime(new Date(alerta.at))}</time>
+            </Banner>
+          </SeVaSolo>
         ))}
       </AnimatePresence>
     </div>
@@ -314,11 +395,14 @@ function Sidebar({
   collapsed,
   onToggle,
   pending,
+  sinTaxi,
   userName,
 }: {
   collapsed: boolean;
   onToggle: () => void;
   pending: number;
+  /** Carreras sin taxi: número rojo en «Carreras» mientras haya alguna. */
+  sinTaxi: number;
   userName: string;
 }) {
   const puede = usePuede();
@@ -326,8 +410,28 @@ function Sidebar({
   // El número del menú: solo lo vencido, que es lo que no puede esperar.
   // El número rojo cuenta solo lo ya vencido, que es lo que pide acción; lo que
   // está por vencer se ve al entrar. Si la oficina apagó su aviso, no sale.
-  const agenda = useAgenda().data;
+  const agenda = useAgenda(puede('documentos.ver')).data;
   const avisosUrgentes = agenda?.reglas.avisarALaOficina === false ? 0 : (agenda?.resumen.vencidos ?? 0);
+  // Mensajes de conductores sin leer (02/12/2026), y un aviso en pantalla
+  // cuando llega uno: un «estoy varado» no puede depender de que alguien
+  // tenga abierta la sección.
+  const verMensajes = puede('mensajes.conductores');
+  const conductores = useLive((s) => s.drivers);
+  const mensajesSinLeer = (useConversaciones(verMensajes).data?.conversaciones ?? []).reduce(
+    (n, c) => n + c.sinLeer,
+    0,
+  );
+  const avisos = useToast();
+  const irA = useNavigate();
+  useAlLlegarMensaje((driverId) => {
+    if (!verMensajes || window.location.pathname === '/mensajes') return;
+    const d = conductores.find((x) => x.id === driverId);
+    avisos.push({
+      tone: 'info',
+      title: d ? `Mensaje de ${d.name}` : 'Mensaje de un conductor',
+      action: { label: 'Abrir', onClick: () => irA(`/mensajes?c=${driverId}`) },
+    });
+  });
   const initials = userName
     .split(' ')
     .slice(0, 2)
@@ -357,9 +461,7 @@ function Sidebar({
               transition={transition.fast}
               className="min-w-0"
             >
-              <p className="truncate text-base font-semibold tracking-[-0.01em] text-on-ink">
-                SOGATAXI
-              </p>
+              <p className="truncate text-base font-semibold tracking-[-0.01em] text-on-ink">SOGATAXI</p>
               <p className="truncate text-micro text-on-ink-muted">Panel de oficina</p>
             </motion.div>
           ) : null}
@@ -372,12 +474,15 @@ function Sidebar({
             key={item.to}
             item={item}
             collapsed={collapsed}
+            alerta={item.to === '/carreras' && sinTaxi > 0 ? sinTaxi : undefined}
             badge={
               item.to === '/carreras' && pending > 0
                 ? pending
                 : item.to === '/documentos' && avisosUrgentes > 0
                   ? avisosUrgentes
-                  : undefined
+                  : item.to === '/mensajes' && mensajesSinLeer > 0
+                    ? mensajesSinLeer
+                    : undefined
             }
           />
         ))}
@@ -436,7 +541,7 @@ function Sidebar({
           )}
         >
           <LogOut className="size-4 shrink-0" />
-          {!collapsed ? <span>Cerrar Sesión</span> : null}
+          {!collapsed ? <span>Cerrar sesión</span> : null}
         </button>
       </div>
     </motion.aside>
@@ -447,10 +552,13 @@ function SidebarLink({
   item,
   collapsed,
   badge,
+  alerta,
 }: {
   item: NavItem;
   collapsed: boolean;
   badge?: number;
+  /** En rojo: algo que hay que atender (carreras sin taxi). */
+  alerta?: number;
 }) {
   const Icon = item.icon;
 
@@ -488,6 +596,18 @@ function SidebarLink({
               )}
             >
               {badge}
+            </span>
+          ) : null}
+          {alerta ? (
+            <span
+              title={`${alerta} sin taxi`}
+              className={cn(
+                'relative tnum rounded-full bg-[var(--danger-fill)] px-1.5 text-micro font-semibold text-on-accent',
+                badge ? 'ml-1' : 'ml-auto',
+                collapsed && 'absolute -right-0.5 -top-0.5 ml-0 min-w-4 px-1 text-center',
+              )}
+            >
+              {alerta}
             </span>
           ) : null}
         </span>

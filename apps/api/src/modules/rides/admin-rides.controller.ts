@@ -6,17 +6,20 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Put,
   Post,
   Query,
   Req,
   Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   MEDIOS_DE_PAGO_ACEPTADOS,
   RIDE_STATUSES,
+  cambiarReservaSchema,
   crearCarreraOficinaSchema,
   pointSchema,
   telefonoColombiano,
@@ -26,6 +29,7 @@ import {
 } from '@tax/shared';
 import { zodBody } from '../../common/zod.pipe';
 import { AppError } from '../../common/problem';
+import { IdempotencyInterceptor } from '../../common/idempotency.interceptor';
 import { RequierePermiso, SessionGuard } from '../identity/guards';
 import { LINEA_OFICINA, RidesService, type Actor } from './rides.service';
 import { DispatchService } from '../dispatch/dispatch.service';
@@ -39,7 +43,12 @@ const clienteSchema = z.object({
     .string()
     .trim()
     .transform((v) => telefonoColombiano(v))
-    .refine((v) => /^\+\d{8,15}$/.test(v), 'Escribe el celular completo'),
+    .refine((v) => /^\+\d{8,15}$/.test(v), 'Escriba el celular completo'),
+});
+
+/** La nota de la oficina sobre un cliente. Vacía, la borra. */
+const notaSchema = clienteSchema.extend({
+  nota: z.string().trim().max(500, 'La nota no puede pasar de 500 caracteres'),
 });
 
 const listQuerySchema = z.object({
@@ -68,16 +77,8 @@ const listQuerySchema = z.object({
   creadaPor: z.string().uuid().optional(),
 });
 
-const addressSchema = z.object({
-  // Sin texto vale si llega la indicación o la ubicación: el agente a veces
-  // solo tiene la indicación del mismo sitio (30/11/2026).
-  text: z.string().trim().min(3).optional(),
-  reference: z.string().max(300).optional(),
-  point: pointSchema.optional(),
-  link: z.string().max(2000).optional(),
-});
-
 const cancelSchema = z.object({ reason: z.string().min(3, 'El motivo es obligatorio') });
+const finalizarSchema = z.object({ motivo: z.string().trim().min(3, 'Diga por qué la finaliza la oficina').max(300) });
 const assignSchema = z.object({ driverId: z.string().uuid() });
 /**
  * El medio de pago nuevo: el exacto (`medioPago`) o, de un cliente sin
@@ -119,6 +120,9 @@ export class AdminRidesController {
    */
   @Post()
   @RequierePermiso('carreras.crear')
+  // Si se pierde la respuesta y la operadora repite (03/12/2026), no sale
+  // una segunda carrera: el panel manda la misma clave con el mismo pedido.
+  @UseInterceptors(IdempotencyInterceptor)
   crear(
     @Req() request: FastifyRequest,
     @Body(zodBody(crearCarreraOficinaSchema)) body: z.infer<typeof crearCarreraOficinaSchema>,
@@ -126,10 +130,12 @@ export class AdminRidesController {
     // `otroTaxi`: el cliente ya tiene una carrera y pide uno más. La carrera
     // nueva se numera después de las que tiene, que es lo que le permite
     // convivir con ellas; sin eso, la base rechaza la segunda.
-    const { otroTaxi, ...pedido } = body;
+    const { otroTaxi, reserva, ...pedido } = body;
     return this.rides.create(
       { ...pedido, numeroEnPedido: otroTaxi ? Math.min(otroTaxi + 1, MAX_CARRERAS_ACTIVAS) : 1, line: LINEA_OFICINA },
       operator(request),
+      // Reserva (02/12/2026): queda guardada y se lanza sola a su hora.
+      reserva ? { reserva: { para: new Date(reserva.para), anticipacionMin: reserva.anticipacionMin } } : {},
     );
   }
 
@@ -166,14 +172,26 @@ export class AdminRidesController {
     return { cliente: await this.rides.clienteParaLaOficina(body.telefono) };
   }
 
+  /** Guarda la nota de la oficina sobre ese cliente; no hace falta crearle una carrera. */
+  @Put('cliente/nota')
+  @RequierePermiso('carreras.crear')
+  guardarNota(@Req() request: FastifyRequest, @Body(zodBody(notaSchema)) body: z.infer<typeof notaSchema>) {
+    return this.rides.guardarNotaDelCliente(body.telefono, body.nota, operator(request));
+  }
+
   @Get()
   list(@Query(zodBody(listQuerySchema)) query: z.infer<typeof listQuerySchema>) {
     return this.rides.list(query.status, query.limit, { desde: query.desde, hasta: query.hasta, q: query.q, creadaPor: query.creadaPor });
   }
 
   @Get(':rideId')
-  detail(@Param('rideId', ParseUUIDPipe) rideId: string) {
-    return this.rides.detail(rideId);
+  async detail(@Param('rideId', ParseUUIDPipe) rideId: string) {
+    // La nota del cliente solo aquí: la API pública comparte `detail`.
+    const [carrera, notaDelCliente] = await Promise.all([
+      this.rides.detail(rideId),
+      this.rides.notaDelClienteDeLaCarrera(rideId),
+    ]);
+    return { ...carrera, notaDelCliente };
   }
 
   /** La foto del lugar, para la ficha de la carrera. */
@@ -185,17 +203,7 @@ export class AdminRidesController {
     return foto.content;
   }
 
-  @Patch(':rideId/address')
-  @RequierePermiso('carreras.corregir')
-  updateAddress(
-    @Req() request: FastifyRequest,
-    @Param('rideId', ParseUUIDPipe) rideId: string,
-    @Body(zodBody(addressSchema)) body: z.infer<typeof addressSchema>,
-  ) {
-    return this.rides.updateAddress(rideId, body, operator(request));
-  }
-
-  /** Efectivo o pago electrónico, con la carrera sin asignar. */
+  /** Efectivo o pago electrónico; con la carrera buscando o asignada, ver `RidesService.cambiarMedioDePago` (03/12/2026). */
   @Patch(':rideId/payment')
   @RequierePermiso('carreras.corregir')
   cambiarMedioDePago(
@@ -214,6 +222,40 @@ export class AdminRidesController {
     @Body(zodBody(cancelSchema)) body: z.infer<typeof cancelSchema>,
   ) {
     return this.rides.cancel(rideId, body.reason, operator(request));
+  }
+
+  /** Finaliza una carrera en curso que el conductor no pudo cerrar (03/12/2026). */
+  @Post(':rideId/finalizar')
+  @RequierePermiso('carreras.cancelar')
+  finalizar(
+    @Req() request: FastifyRequest,
+    @Param('rideId', ParseUUIDPipe) rideId: string,
+    @Body(zodBody(finalizarSchema)) body: z.infer<typeof finalizarSchema>,
+  ) {
+    return this.rides.finalizarPorLaOficina(rideId, body.motivo.trim(), operator(request));
+  }
+
+  /** Cambia la hora de una reserva que todavía no se ha lanzado. */
+  @Patch(':rideId/reserva')
+  @RequierePermiso('carreras.crear')
+  cambiarReserva(
+    @Req() request: FastifyRequest,
+    @Param('rideId', ParseUUIDPipe) rideId: string,
+    @Body(zodBody(cambiarReservaSchema)) body: z.infer<typeof cambiarReservaSchema>,
+  ) {
+    return this.rides.cambiarReserva(
+      rideId,
+      { para: new Date(body.para), anticipacionMin: body.anticipacionMin },
+      operator(request),
+    );
+  }
+
+  /** «Buscar taxi ya»: lanza la reserva sin esperar a su hora. */
+  @Post(':rideId/reserva/lanzar')
+  @HttpCode(200)
+  @RequierePermiso('carreras.despachar')
+  lanzarReserva(@Req() request: FastifyRequest, @Param('rideId', ParseUUIDPipe) rideId: string) {
+    return this.rides.lanzarReserva(rideId, operator(request));
   }
 
   /** Relanzar el despacho desde la oleada 1 (§5.3). */

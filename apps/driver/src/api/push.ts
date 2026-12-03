@@ -11,8 +11,18 @@ import { esIOS, instalada } from './instalacion';
  * queda fuera.
  */
 
+/*
+ * `activo` solo cuando la API confirmó la suscripción (03/12/2026). Antes
+ * bastaba el permiso del teléfono para decir «te avisamos aunque cierres la
+ * aplicación», aunque el registro en la API hubiera fallado sin que nadie se
+ * enterara. Ahora:
+ *  - `permitido`: hay permiso, la suscripción todavía no está confirmada.
+ *  - `error`: se intentó registrar y falló; el conductor lo ve y reintenta.
+ */
 export type PushState =
   | 'activo'
+  | 'permitido'
+  | 'error'
   | 'sin-permiso'
   | 'denegado'
   | 'requiere-instalar'
@@ -26,9 +36,34 @@ export function pushSupport(): PushState {
     return esIOS() && !instalada() ? 'requiere-instalar' : 'no-soportado';
   }
 
-  if (Notification.permission === 'granted') return 'activo';
+  if (Notification.permission === 'granted') return 'permitido';
   if (Notification.permission === 'denied') return 'denegado';
   return 'sin-permiso';
+}
+
+/**
+ * Pide el permiso de avisos YA, dentro del toque del conductor (03/12/2026).
+ *
+ * Safari en iPhone solo muestra la pregunta si `requestPermission()` se llama
+ * en el mismo gesto, sin ninguna espera antes: antes iba después de pedir la
+ * clave a la API y, con esa espera de red, iPhone no preguntaba nada. Por eso
+ * se llama lo primero en el manejador del toque, y la red viene después en
+ * `enablePush`. El costo: se pregunta aunque el servidor no tenga claves
+ * VAPID, cosa que en producción no pasa.
+ *
+ * Devuelve `undefined` si no hay nada que preguntar (ya decidido o sin soporte).
+ */
+export function pedirPermisoDeAvisos(): Promise<NotificationPermission> | undefined {
+  if (pushSupport() !== 'sin-permiso') return undefined;
+  try {
+    // Safari viejo usa la forma con función de retorno y no devuelve promesa.
+    return new Promise<NotificationPermission>((resolve) => {
+      const resultado = Notification.requestPermission(resolve);
+      if (resultado) void resultado.then(resolve, () => resolve(Notification.permission));
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -46,28 +81,32 @@ function keyToBytes(base64url: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * Pide permiso y registra el teléfono.
+ * Registra el teléfono en la API, con el permiso ya pedido.
  *
  * Se llama al abrir el turno, no al abrir la aplicación: pedir permiso de
  * notificaciones nada más entrar es la forma más rápida de que lo denieguen
  * para siempre, y denegado no se puede volver a preguntar desde la web.
+ *
+ * `permiso` es lo que devolvió `pedirPermisoDeAvisos()` en el toque; sin él
+ * vale el permiso que ya tenga el teléfono (aquí no se pregunta: fuera de un
+ * toque, iPhone no mostraría nada). Si la red o el registro fallan, lanza: el
+ * que llama muestra el estado `error` en vez de tragárselo (03/12/2026).
  */
-export async function enablePush(): Promise<PushState> {
+export async function enablePush(permiso?: Promise<NotificationPermission>): Promise<PushState> {
   const support = pushSupport();
   if (support === 'no-soportado' || support === 'requiere-instalar' || support === 'denegado') {
     return support;
   }
 
+  const permission = permiso ? await permiso : Notification.permission;
+  if (permission !== 'granted') return permission === 'denied' ? 'denegado' : 'sin-permiso';
+
   const { publicKey, enabled } = await api.get<{ publicKey: string | null; enabled: boolean }>(
     '/v1/driver/push/key',
   );
 
-  // El servidor no tiene claves VAPID configuradas: no se molesta al
-  // conductor con un permiso que no serviría de nada.
+  // El servidor no tiene claves VAPID configuradas: no hay avisos que dar.
   if (!enabled || !publicKey) return 'no-soportado';
-
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') return permission === 'denied' ? 'denegado' : 'sin-permiso';
 
   const registration = await navigator.serviceWorker.ready;
 

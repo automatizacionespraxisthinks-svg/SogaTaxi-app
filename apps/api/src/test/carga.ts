@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import { Pool } from 'pg';
 import { io, type Socket } from 'socket.io-client';
@@ -93,13 +93,14 @@ const medidas = {
 async function pedir(
   medida: Medida | null,
   ruta: string,
-  opciones: { cuerpo?: unknown; token?: string; clave?: boolean; idempotencia?: string; metodo?: string } = {},
+  opciones: { cuerpo?: unknown; token?: string; clave?: boolean; idempotencia?: string; metodo?: string; sesion?: string } = {},
 ): Promise<{ estado: number; cuerpo: Record<string, unknown> }> {
   const cabeceras: Record<string, string> = {};
   if (opciones.cuerpo !== undefined) cabeceras['content-type'] = 'application/json';
   if (opciones.token) cabeceras.authorization = `Bearer ${opciones.token}`;
   if (opciones.clave) cabeceras['x-api-key'] = API_KEY!;
   if (opciones.idempotencia) cabeceras['idempotency-key'] = opciones.idempotencia;
+  if (opciones.sesion) cabeceras.cookie = `tax_session=${opciones.sesion}`;
 
   const inicio = performance.now();
   let estado = 0;
@@ -159,7 +160,7 @@ interface Conductor {
   reloj?: NodeJS.Timeout;
 }
 
-const PIN = '4821';
+const PIN = 'SG4821';
 
 async function prepararFlota(db: Pool, flota: Conductor[]): Promise<void> {
   const base = await db.query<{ pin_hash: string }>(`select pin_hash from drivers where code = '101'`);
@@ -175,7 +176,10 @@ async function prepararFlota(db: Pool, flota: Conductor[]): Promise<void> {
       `insert into drivers (id, code, name, phone, pin_hash, es_prueba)
        values ($1, $2, $3, $4, $5, true)
        on conflict (code) do update
-         set active = true, failed_attempts = 0, locked_until = null, suspendido_hasta = null`,
+         set active = true, failed_attempts = 0, locked_until = null, suspendido_hasta = null,
+             -- La flota de una pasada anterior puede tener el PIN viejo de
+             -- cuatro dígitos, que desde el 02/12/2026 ya no entra.
+             pin_hash = excluded.pin_hash`,
       [randomUUID(), c.codigo, `Carga ${c.codigo}`, `+57319${c.codigo}000`, pinHash],
     );
     await db.query(
@@ -210,6 +214,20 @@ async function main(): Promise<void> {
 
   const db = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
   const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:16379');
+
+  // `/status` pide sesión de la oficina desde el 03/12/2026: una temporal
+  // para leer la memoria de la API durante la prueba.
+  const vigilante = randomUUID();
+  const sesionVigia = `token-carga-${randomUUID()}`;
+  await db.query(
+    `insert into users (id, email, name, password_hash, role, totp_enabled)
+     values ($1, $2, 'Prueba Carga', 'x', 'administrador', true)`,
+    [vigilante, `carga-${vigilante}@sogataxi.local`],
+  );
+  await db.query(
+    `insert into sessions (id, user_id, token_hash, expires_at) values (gen_random_uuid(), $1, $2, now() + interval '2 hours')`,
+    [vigilante, createHash('sha256').update(sesionVigia).digest('hex')],
+  );
 
   // Toda la flota sale de esta máquina: sin esto, el límite por IP (pensado
   // para un teléfono) corta la prueba en el segundo acceso número 21.
@@ -328,7 +346,7 @@ async function main(): Promise<void> {
       }, Math.random() * POSICION_CADA_S * 1000);
     }
     const vigia = setInterval(() => {
-      void pedir(null, '/status').then((r) => {
+      void pedir(null, '/status', { sesion: sesionVigia }).then((r) => {
         const rss = (r.cuerpo.process as { rssMb?: number } | undefined)?.rssMb;
         if (rss) memoria.push(rss);
       });
@@ -365,6 +383,8 @@ async function main(): Promise<void> {
     clearInterval(vigia);
   } finally {
     corriendo = false;
+    await db.query('delete from sessions where user_id = $1', [vigilante]).catch(() => undefined);
+    await db.query('delete from users where id = $1', [vigilante]).catch(() => undefined);
     for (const c of flota) if (c.reloj) clearInterval(c.reloj);
 
     console.log('6. Limpieza: cancelar carreras, cerrar turnos y apartar la flota de prueba…');

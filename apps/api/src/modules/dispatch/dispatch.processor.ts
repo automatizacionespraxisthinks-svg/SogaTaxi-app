@@ -53,12 +53,8 @@ export class DispatchProcessor extends WorkerHost {
     }
 
     if (job.name === EXPIRE_UNASSIGNED_JOB) {
-      await this.dispatch.expireStaleUnassigned();
-      // En la misma pasada de cada minuto: los turnos que se quedaron
-      // abiertos sin enviar ubicación (30/11/2026).
-      await this.dispatch
-        .cerrarTurnosSinUbicacion()
-        .catch((error: unknown) => this.logger.warn({ err: error }, 'Falló el cierre de turnos sin ubicación'));
+      // Una pasada a la vez (03/12/2026): ver `conCerrojoDelBarrido`.
+      await this.dispatch.conCerrojoDelBarrido(() => this.barrido());
       return;
     }
 
@@ -72,5 +68,34 @@ export class DispatchProcessor extends WorkerHost {
       // podría saltarse una oleada.
       this.logger.error({ err: error, rideId, wave }, 'Fallo al vencer la oleada');
     }
+  }
+
+  /** El barrido de cada minuto. */
+  private async barrido(): Promise<void> {
+    // Lo primero: las reservas a las que ya les llegó la hora (02/12/2026).
+    await this.dispatch
+      .lanzarReservas()
+      .catch((error: unknown) => this.logger.warn({ err: error }, 'Falló el lanzamiento de reservas'));
+    await this.dispatch
+      .avisarReservasSinTaxi()
+      .catch((error: unknown) => this.logger.warn({ err: error }, 'Falló el aviso de reservas sin taxi'));
+    await this.dispatch
+      .expireStaleUnassigned()
+      .catch((error: unknown) => this.logger.warn({ err: error }, 'Falló el cierre de carreras sin asignar'));
+    // Los que ya cumplieron la sanción automática vuelven solos (03/12/2026).
+    // Va antes del cierre por falta de ubicación: así la pausa de la sanción
+    // queda cerrada y el silencio se cuenta desde ahí, no desde la sanción.
+    await this.dispatch
+      .reactivarSancionesCumplidas()
+      .catch((error: unknown) => this.logger.warn({ err: error }, 'Falló la reactivación de sancionados'));
+    // En la misma pasada de cada minuto: los turnos que se quedaron
+    // abiertos sin enviar ubicación (30/11/2026).
+    await this.dispatch
+      .cerrarTurnosSinUbicacion()
+      .catch((error: unknown) => this.logger.warn({ err: error }, 'Falló el cierre de turnos sin ubicación'));
+    // Y los que quedaron «en carrera» sin carrera (02/12/2026).
+    await this.dispatch
+      .liberarEnCarreraSinCarrera()
+      .catch((error: unknown) => this.logger.warn({ err: error }, 'Falló la liberación de conductores colgados'));
   }
 }

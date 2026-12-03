@@ -72,7 +72,7 @@ export function EditarConductor({ driver, onCerrar }: { driver: Driver; onCerrar
       open
       onClose={onCerrar}
       title={`Editar a ${driver.name}`}
-      subtitle={`Código ${driver.code}. El código y el PIN no se cambian aquí.`}
+      subtitle={`Código ${driver.code}. El código de conductor y el de acceso no se cambian aquí.`}
       footer={
         <>
           <Button size="lg" onClick={onCerrar}>

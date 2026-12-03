@@ -142,7 +142,7 @@ async function main(): Promise<void> {
     assert(alta.status === 201, `creado (HTTP ${alta.status})`, alta.body);
 
     const { id: driverId, pin } = alta.body as { id: string; code: string; pin: string };
-    assert(/^\d{4}$/.test(pin), 'devuelve un PIN de cuatro dígitos');
+    assert(/^[A-Z0-9]{6}$/.test(pin) && /[A-Z]/.test(pin) && /\d/.test(pin), 'devuelve un código de acceso de seis caracteres, con letra y número');
 
     const repetido = await admin.call('/v1/admin/drivers', {
       method: 'POST',
@@ -150,14 +150,14 @@ async function main(): Promise<void> {
     });
     assert(code(repetido.body) === 'VALIDATION_FAILED', 'un código repetido se rechaza');
 
-    console.log('\n3. El PIN generado sirve para entrar a la PWA');
+    console.log('\n3. El código generado sirve para entrar');
     const accesoConductor = await fetch(`${BASE}/v1/auth/driver`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: CODIGO, plate: PLACA, pin, device: 'prueba', install: 'prueba-flota' }),
     });
     const sesionConductor = (await accesoConductor.json()) as { token?: string };
-    assert(Boolean(sesionConductor.token), 'el conductor entra con ese PIN');
+    assert(Boolean(sesionConductor.token), 'el conductor entra con ese código');
 
     console.log('\n4. Revocar el celular lo deja fuera de inmediato');
     const dispositivos = await admin.call(`/v1/admin/drivers/${driverId}/devices`);
@@ -174,7 +174,7 @@ async function main(): Promise<void> {
     });
     assert(conTokenRevocado.status === 401, 'su token deja de valer en la siguiente petición');
 
-    console.log('\n5. Reiniciar el PIN invalida el anterior');
+    console.log('\n5. Generar un código nuevo invalida el anterior');
     const nuevo = await admin.call(`/v1/admin/drivers/${driverId}/pin`, { method: 'POST' });
     const { pin: pinNuevo } = nuevo.body as { pin: string };
     assert(pinNuevo !== pin, 'genera uno distinto');
@@ -184,7 +184,21 @@ async function main(): Promise<void> {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: CODIGO, plate: PLACA, pin, device: 'prueba' }),
     });
-    assert(conViejo.status === 401, 'el PIN anterior ya no entra');
+    assert(conViejo.status === 401, 'el código anterior ya no entra');
+
+    // Generar otro también cierra la sesión que estuviera abierta (02/12/2026).
+    const conNuevo = await fetch(`${BASE}/v1/auth/driver`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: CODIGO, pin: pinNuevo, device: 'prueba', install: 'prueba-flota' }),
+    });
+    const sesionNueva = (await conNuevo.json()) as { token?: string };
+    assert(Boolean(sesionNueva.token), 'con el nuevo sí entra');
+    await admin.call(`/v1/admin/drivers/${driverId}/pin`, { method: 'POST' });
+    const trasOtroCodigo = await fetch(`${BASE}/v1/driver/rides/me`, {
+      headers: { authorization: `Bearer ${sesionNueva.token}` },
+    });
+    assert(trasOtroCodigo.status === 401, 'y al generarle otro, la sesión que tenía abierta se cierra');
 
     console.log('\n6. Desactivar lo saca de las oleadas');
     const desactivar = await admin.call(`/v1/admin/drivers/${driverId}`, {

@@ -43,8 +43,11 @@ export interface ViaLeida {
 
 export interface DireccionLeida {
   via: ViaLeida;
-  /** La vía que cruza, el «14» de «# 14-20». */
-  cruce?: { numero: number; letra?: string };
+  /**
+   * La vía que cruza, el «14» de «# 14-20». Con su «bis» (02/12/2026): la
+   * «17 bis» queda media cuadra más allá de la 17, y antes se perdía.
+   */
+  cruce?: { numero: number; letra?: string; bis?: boolean };
   /** El número de la puerta, el «20» de «# 14-20». */
   puerta?: number;
   /** La otra vía de una esquina: «calle 12 con carrera 10». */
@@ -181,19 +184,24 @@ export function leerDireccion(texto: string): DireccionLeida | null {
    * «carrera 11a # 14b-20». El «#» puede faltar o ser un guion: «cra 11
    * 14-20», «cra 11-14-20». Si el texto trae además una esquina, manda esta.
    */
+  /*
+   * El «bis» de la vía que cruza se captura (02/12/2026). Antes se reconocía
+   * pero se botaba: «Calle 19 # 17 bis-15» se le preguntaba a Google como
+   * «calle 19 # 17-15» y se aceptaba una respuesta en la 17, a media cuadra.
+   */
   const placa = new RegExp(
-    `\\b${VIA}\\s*(?:#|-)?\\s*(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*bis\\b)?\\s*(?:-|\\s)\\s*(\\d{1,4})(?!\\d)(?:\\s+(sur|este)(?=\\s*(?:$|[,.;])))?`,
+    `\\b${VIA}\\s*(?:#|-)?\\s*(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?\\s*(?:-|\\s)\\s*(\\d{1,4})(?!\\d)(?:\\s+(sur|este)(?=\\s*(?:$|[,.;])))?`,
   ).exec(t);
   if (placa) {
     const via = viaDe(placa, 1);
-    if (!via.cardinal && placa[10]) via.cardinal = placa[10] as ViaLeida['cardinal'];
-    const cruce = { numero: Number(placa[7]), ...(placa[8] ? { letra: placa[8] } : {}) };
-    const puerta = Number(placa[9]);
+    if (!via.cardinal && placa[11]) via.cardinal = placa[11] as ViaLeida['cardinal'];
+    const cruce = { numero: Number(placa[7]), ...(placa[8] ? { letra: placa[8] } : {}), ...(placa[9] ? { bis: true } : {}) };
+    const puerta = Number(placa[10]);
     return {
       via,
       cruce,
       puerta,
-      nucleo: `${textoDeVia({ ...via, cardinal: undefined })} # ${cruce.numero}${cruce.letra ?? ''}-${puerta}${via.cardinal ? ` ${via.cardinal}` : ''}`,
+      nucleo: `${textoDeVia({ ...via, cardinal: undefined })} # ${cruce.numero}${cruce.letra ?? ''}${cruce.bis ? ' bis' : ''}-${puerta}${via.cardinal ? ` ${via.cardinal}` : ''}`,
     };
   }
 
@@ -220,6 +228,42 @@ export function leerDireccion(texto: string): DireccionLeida | null {
     if (tipo) return esquinaDe(via, { tipo, numero: Number(conNumero[7]), ...(conNumero[8] ? { letra: conNumero[8] } : {}) });
   }
   return null;
+}
+
+/**
+ * ¿La vía que cruza de una placa («# 17b bis-15») es esta vía? Mismo número,
+ * misma letra y mismo «bis» (02/12/2026: el «bis» no se comparaba).
+ */
+export function mismoCruce(cruce: NonNullable<DireccionLeida['cruce']>, via: ViaLeida): boolean {
+  return cruce.numero === via.numero && (cruce.letra ?? '') === (via.letra ?? '') && Boolean(cruce.bis) === Boolean(via.bis);
+}
+
+/**
+ * Las dos esquinas de la cuadra de una dirección con puerta (02/12/2026):
+ * «calle 19a # 17b-15» queda sobre la calle 19A, entre la carrera 17B y la
+ * carrera 18. Sirve para ubicar la casa cuando el mapa no conoce la puerta.
+ *
+ * Null cuando la cuadra no se puede saber, y entonces NO se inventa:
+ *
+ *  - la vía es diagonal, transversal, circular o avenida con nombre: no se
+ *    sabe qué tipo de vía la cruza (`QUE_CRUZA` solo tiene la cuadrícula);
+ *  - la vía trae sur, este…: el cruce no guarda cardinal, y la esquina caería
+ *    en la calle del norte;
+ *  - el cruce trae «bis»: la «17 bis» no tiene una siguiente que se pueda
+ *    deducir.
+ *
+ * Si el cruce trae letra, la esquina siguiente es el número siguiente sin
+ * letra: de la 17B se pasa a la 18 (la 17C puede no existir).
+ */
+export function cuadraDe(direccion: DireccionLeida): { primera: ViaLeida; segunda: ViaLeida } | null {
+  const { via, cruce, puerta } = direccion;
+  if (!cruce || puerta === undefined) return null;
+  const tipo = QUE_CRUZA[via.tipo];
+  if (!tipo || via.cardinal || cruce.bis) return null;
+  return {
+    primera: { tipo, numero: cruce.numero, ...(cruce.letra ? { letra: cruce.letra } : {}) },
+    segunda: { tipo, numero: cruce.numero + 1 },
+  };
 }
 
 /** La primera vía que nombra un texto, aunque no traiga número de puerta: «Cra. 11A» → carrera 11 A. */

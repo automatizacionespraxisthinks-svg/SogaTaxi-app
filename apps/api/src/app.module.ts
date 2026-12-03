@@ -38,6 +38,31 @@ const env = loadEnv();
         // Un identificador por carrera que sigue el flujo desde el webhook de
         // n8n hasta la aceptación (§10.4).
         genReqId: (req) => (req.headers['x-tax-event-id'] as string) ?? undefined,
+        /*
+         * Lo que no se anota. La ubicación llega cada dos segundos por
+         * conductor: con trescientos en turno eran unas 150 líneas por segundo
+         * y varios gigas al día en el disco que comparte con la base. Un
+         * error inesperado en esas rutas sí queda: lo anota el filtro de errores.
+         */
+        autoLogging: {
+          ignore: (req) => {
+            const ruta = (req.url ?? '').split('?')[0];
+            return ruta === '/v1/driver/position' || ruta === '/health' || ruta === '/ready';
+          },
+        },
+        /*
+         * Una línea corta por petición. Sin esto cada una llevaba todas las
+         * cabeceras (1,4 KB) y la dirección completa, con lo que viaja después
+         * del «?»: el teléfono del cliente en `/v1/customers/conocido`.
+         */
+        serializers: {
+          req: (req: { id?: unknown; method?: string; url?: string }) => ({
+            id: req.id,
+            method: req.method,
+            url: (req.url ?? '').split('?')[0],
+          }),
+          res: (res: { statusCode?: number }) => ({ statusCode: res.statusCode }),
+        },
         redact: {
           // Nunca salen a los logs: Dokploy los recoge y Sentry los recibe.
           paths: [

@@ -74,7 +74,7 @@ async function main(): Promise<void> {
     );
 
     console.log(`\nConductor creado: ${name} · código ${codigo} · placa ${plate.toUpperCase()} (${tipo})`);
-    console.log(`PIN (no se vuelve a mostrar):\n\n  ${pin}\n`);
+    console.log(`Código de acceso (no se vuelve a mostrar):\n\n  ${pin}\n`);
     console.log('Entrégaselo por un canal distinto del que usa para su código.');
   } finally {
     await app.close();

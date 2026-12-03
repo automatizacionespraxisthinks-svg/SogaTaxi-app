@@ -168,8 +168,8 @@ nueva. El conductor ve una franja «Hay una versión nueva» con el botón
 4. En el entorno de la API, poner el número y el enlace, y redesplegar:
 
    ```
-   APP_ANDROID_VERSION_CODE=4
-   APP_ANDROID_VERSION_NAME=1.0.1
+   APP_ANDROID_VERSION_CODE=15
+   APP_ANDROID_VERSION_NAME=0.8.1
    APP_ANDROID_URL=https://conductor.tu-dominio/sogataxi-conductor.apk
    ```
 
@@ -236,7 +236,7 @@ La app declara el modo de fondo `location`, que Apple revisa al publicar.
 ### En la app
 
 1. Entrar con la dirección `http://<IP del PC>:3000`, un código del seed
-   (101–105) y su PIN.
+   (101–105) y el código de acceso de desarrollo.
 2. Completar la lista **Antes del turno**: ubicación, notificaciones, ofertas
    a pantalla completa y sin límite de batería. En Xiaomi, Huawei y Oppo
    además hay que activar el **inicio automático** en los ajustes de la app.

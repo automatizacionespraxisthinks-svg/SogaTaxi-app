@@ -118,7 +118,7 @@ async function main(): Promise<void> {
     // con él un guardia que necesita media aplicación.
     assert(sinErrorDeNest(conductor.salida), 'arranca sin errores de inyección', conductor.salida);
     assert(conductor.ok, 'termina bien', conductor.salida);
-    assert(/\n\s{2}\d{4}\n/.test(conductor.salida), 'imprime un PIN de cuatro dígitos');
+    assert(/\n\s{2}[A-Z0-9]{6}\n/.test(conductor.salida), 'imprime un código de acceso de seis caracteres');
 
     const [enBase] = await db
       .select({ code: schema.drivers.code })

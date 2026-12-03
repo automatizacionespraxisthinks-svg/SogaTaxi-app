@@ -1,6 +1,7 @@
 import type { Capacidad } from '@tax/shared';
 import { relations, sql } from 'drizzle-orm';
 import {
+  customType,
   boolean,
   date,
   doublePrecision,
@@ -52,7 +53,15 @@ export const drivers = pgTable(
     /** A quién llamar si le pasa algo en la calle. */
     emergencyName: text('emergency_name'),
     emergencyPhone: text('emergency_phone'),
+    /** El código de acceso (antes, el PIN), en Argon2. */
     pinHash: text('pin_hash').notNull(),
+    /**
+     * Cuándo y quién generó el código de acceso de seis caracteres
+     * (02/12/2026). Nulo: todavía tiene el PIN viejo de cuatro dígitos, que ya
+     * no sirve para entrar; la oficina le debe generar uno.
+     */
+    accessCodeAt: timestamp('access_code_at', { withTimezone: true }),
+    accessCodeBy: text('access_code_by'),
     status: driverStatus('status').notNull().default('OFF_SHIFT'),
     active: boolean('active').notNull().default(true),
     /**
@@ -268,9 +277,17 @@ export const driverShifts = pgTable(
      * deje a nadie sin trabajar— y la oficina lo ve marcado en Flota.
      */
     fueraDeListado: boolean('fuera_de_listado').notNull().default(false),
+    /**
+     * Por qué se cerró (02/12/2026): `conductor`, `inactividad`,
+     * `suspension`, `oficina`, `cambio_de_carro`, `cambio_de_conductor` o
+     * `relevo`. Nulo en los turnos de antes: no quedó registrado.
+     */
+    cierre: text('cierre'),
   },
   (table) => [
     index('driver_shifts_driver_idx').on(table.driverId, table.startedAt),
+    /* El historial de un carro: quién lo manejó y cuándo. */
+    index('driver_shifts_vehicle_idx').on(table.vehicleId, table.startedAt),
     /* Un conductor no puede tener dos turnos abiertos a la vez. */
     uniqueIndex('one_open_shift_per_driver')
       .on(table.driverId)
@@ -283,9 +300,72 @@ export const driverShifts = pgTable(
 );
 
 /**
- * Histórico de posiciones. La última posición vive en Redis; esto es el
- * registro, con muestreo de 30 s fuera de carrera y 10 s en carrera, y borrado
- * automático al cumplir el plazo de retención (§6, §9.3).
+ * Las pausas de cada turno (02/12/2026). Antes la pausa era solo el estado
+ * del conductor en ese momento; para decir «estuvo en pausa de 1:10 a 1:40»
+ * hay que guardarlas. Los turnos de antes de esta tabla no tienen ninguna, y
+ * el panel lo dice en vez de inventarlas.
+ */
+export const driverPauses = pgTable(
+  'driver_pauses',
+  {
+    id: uuid('id').primaryKey(),
+    driverId: uuid('driver_id')
+      .notNull()
+      .references(() => drivers.id),
+    shiftId: uuid('shift_id')
+      .notNull()
+      .references(() => driverShifts.id),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('driver_pauses_shift_idx').on(table.shiftId),
+    index('driver_pauses_open_idx').on(table.driverId).where(sql`${table.endedAt} is null`),
+  ],
+);
+
+/**
+ * Mensajes entre la oficina y el conductor (02/12/2026). Una conversación por
+ * conductor. `delivered_at` solo lo pone la aplicación cuando confirma que lo
+ * recibió, y `read_at` cuando se vio en pantalla: nunca se marcan al enviar.
+ * Se borran solos a los 90 días.
+ */
+export const driverMessages = pgTable(
+  'driver_messages',
+  {
+    id: uuid('id').primaryKey(),
+    driverId: uuid('driver_id')
+      .notNull()
+      .references(() => drivers.id, { onDelete: 'cascade' }),
+    /** `oficina` o `conductor`: quién lo escribió. */
+    de: text('de').notNull(),
+    texto: text('texto').notNull(),
+    /** Respuesta de un toque del conductor: `entendido` o `no_puedo`. */
+    rapida: text('rapida'),
+    /** Quién de la oficina lo escribió. Sin llave foránea: el usuario puede borrarse. */
+    userId: uuid('user_id'),
+    userName: text('user_name'),
+    /** Lo pone quien envía, para que un reintento no lo duplique. */
+    clientId: text('client_id').notNull(),
+    /** El mismo en todos los mensajes de un «a todos los que están en turno». */
+    difusionId: uuid('difusion_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    readAt: timestamp('read_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('driver_messages_driver_idx').on(table.driverId, table.createdAt),
+    uniqueIndex('driver_messages_client_idx').on(table.driverId, table.de, table.clientId),
+    index('driver_messages_unread_idx').on(table.driverId, table.de).where(sql`${table.readAt} is null`),
+    index('driver_messages_created_idx').on(table.createdAt),
+  ],
+);
+
+/**
+ * Histórico de posiciones del turno abierto. La última posición vive en
+ * Redis; esto es el registro: una lectura cada 20 metros andando, y cada 10 s
+ * en carrera o 30 s libre si está quieto. Al cerrarse el turno sus lecturas se
+ * empacan en `driver_tracks` y salen de aquí (§6, §9.3).
  */
 export const driverPositions = pgTable(
   'driver_positions',
@@ -304,6 +384,51 @@ export const driverPositions = pgTable(
   (table) => [
     index('driver_positions_recorded_idx').on(table.recordedAt),
     index('driver_positions_driver_idx').on(table.driverId, table.recordedAt),
+    // Para empacar un turno al cerrarse: sus lecturas, sin recorrer las del resto.
+    index('driver_positions_shift_idx').on(table.shiftId, table.recordedAt),
+    // El recorrido de una carrera (02/12/2026): sin esto había que leer todo
+    // el turno del conductor para sacar los puntos de un servicio.
+    index('driver_positions_ride_idx')
+      .on(table.rideId, table.recordedAt)
+      .where(sql`${table.rideId} is not null`),
+  ],
+);
+
+/** `bytea` de Postgres como `Buffer`: drizzle no lo trae de fábrica. */
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => 'bytea',
+});
+
+/**
+ * El recorrido de un turno cerrado, empacado en una fila (03/12/2026).
+ *
+ * Al cerrarse el turno, sus lecturas salen de `driver_positions` y quedan aquí,
+ * todas, comprimidas (ver `modules/fleet/empaque.ts`): de 181 bytes por punto
+ * a menos de diez, sin perder ninguno. El mapa lo desempaca solo cuando
+ * alguien pide ver ese recorrido.
+ */
+export const driverTracks = pgTable(
+  'driver_tracks',
+  {
+    shiftId: uuid('shift_id')
+      .primaryKey()
+      .references(() => driverShifts.id),
+    driverId: uuid('driver_id')
+      .notNull()
+      .references(() => drivers.id),
+    /** Primera y última lectura: para saber sin desempacar si toca un rango de horas. */
+    desde: timestamp('desde', { withTimezone: true }).notNull(),
+    hasta: timestamp('hasta', { withTimezone: true }).notNull(),
+    puntos: integer('puntos').notNull(),
+    /** La última lectura, para «Ubicar móvil» sin desempacar nada. */
+    ultimaLat: doublePrecision('ultima_lat').notNull(),
+    ultimaLng: doublePrecision('ultima_lng').notNull(),
+    datos: bytea('datos').notNull(),
+    empacadoAt: timestamp('empacado_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('driver_tracks_driver_idx').on(table.driverId, table.hasta),
+    index('driver_tracks_hasta_idx').on(table.hasta),
   ],
 );
 
@@ -336,12 +461,24 @@ export const driverDevices = pgTable(
      * (29/11/2026). Nulo en la PWA y en las apps anteriores, que no lo mandan.
      */
     appVersion: integer('app_version'),
+    /**
+     * Cuándo se entró con cédula y código en este celular (02/12/2026). Con el
+     * último turno, dice si la sesión lleva demasiados días sin usarse.
+     */
+    loginAt: timestamp('login_at', { withTimezone: true }).notNull().defaultNow(),
+    /** La sesión se cerró sola por pasar los días sin abrir turno. */
+    expiredAt: timestamp('expired_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('driver_devices_driver_idx').on(table.driverId),
+    /*
+     * Cada petición del conductor busca su celular por aquí. Sin índice se
+     * leía la tabla entera cada vez, y la ubicación llega cada dos segundos.
+     */
+    index('driver_devices_token_idx').on(table.refreshTokenHash),
     // Una instalación viva por conductor. Parcial: los dispositivos revocados
     // se quedan en la tabla como historial y no estorban a uno nuevo.
     uniqueIndex('one_live_device_per_install')

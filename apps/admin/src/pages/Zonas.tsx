@@ -22,7 +22,7 @@ type Tab = 'despacho' | 'zonas' | 'lugares';
  *  - Lugares: los sitios que los clientes nombran sin dirección («la
  *    terminal»), con las palabras con que el asistente los reconoce.
  *
- * Cambiar el despacho o las zonas pide «Gestionar zonas y oleadas»; los
+ * Cambiar el despacho o las zonas pide «Gestionar zonas y rondas»; los
  * lugares, «Gestionar lugares». Sin ellos se ve todo pero no se toca.
  */
 export function Zonas() {
@@ -99,7 +99,7 @@ function Lugares({
         <EmptyState
           icon={<MapPin className="size-4" />}
           title="Catálogo vacío"
-          description="Agrega los sitios que los clientes nombran sin dirección: la terminal, el parque, los hoteles. El asistente los reconoce por sus palabras clave."
+          description="Agregue los sitios que los clientes nombran sin dirección: la terminal, el parque, los hoteles. El asistente los reconoce por sus palabras clave."
           action={
             onNuevo ? (
               <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={onNuevo}>
@@ -131,7 +131,7 @@ function Lugares({
           <h2 className="text-base font-semibold text-ink">Catálogo de lugares</h2>
           <p className="text-micro text-ink-muted">
             Cuando el cliente no manda ubicación ni dirección, el asistente busca aquí el lugar que nombró.
-            {onAbrir ? ' Toca uno para editarlo.' : ''}
+            {onAbrir ? ' Toque uno para editarlo.' : ''}
           </p>
         </div>
         <Input

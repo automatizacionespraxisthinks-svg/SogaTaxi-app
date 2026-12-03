@@ -63,6 +63,12 @@ export interface Driver {
   /** Si tiene la cédula registrada. La cédula en sí no viaja al panel. */
   tieneCedula?: boolean;
   /**
+   * Cuándo y quién le generó el código de acceso de seis caracteres
+   * (02/12/2026). Sin fecha: todavía tiene el PIN viejo, que ya no entra.
+   */
+  codigoDeAccesoEn?: string | null;
+  codigoDeAccesoPor?: string | null;
+  /**
    * Lo primero que se le vence (`AAAA-MM-DD`): su licencia, los papeles de
    * sus carros o lo que la oficina haya agregado. Nulo si no tiene ninguna
    * fecha registrada.

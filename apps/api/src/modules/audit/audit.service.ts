@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { desc, sql } from 'drizzle-orm';
+import { desc, gt, sql } from 'drizzle-orm';
 import { DB, type Database } from '../../db/db.module';
 import { auditLog } from '../../db/schema';
 import { sha256Hex } from '../../common/crypto';
@@ -75,7 +75,36 @@ export function sello(fila: Sellable): string {
  */
 export function selloValido(fila: Sellable, hash: string): boolean {
   const ordenada = { ...fila, before: ordenJsonb(fila.before ?? null), after: ordenJsonb(fila.after ?? null) };
-  return sello(ordenada) === hash || selloAntiguo(ordenada, hash);
+  if (sello(ordenada) === hash) return true;
+  const busqueda = buscarSelloAntiguo(ordenada, hash);
+  let paso = busqueda.next();
+  while (!paso.done) paso = busqueda.next();
+  return paso.value;
+}
+
+/** Cada cuántas combinaciones probadas se le cede el turno al resto de la API. */
+const COMBINACIONES_POR_TURNO = 1000;
+
+/**
+ * Lo mismo que `selloValido`, pero cediendo el turno mientras prueba órdenes
+ * de claves (03/12/2026): una fila vieja puede pedir hasta 200 000 sellos, y
+ * hechos de corrido frenaban el despacho mientras se verificaba la bitácora.
+ * `permuto` dice si hizo falta buscar el orden, para ceder también después.
+ */
+export async function selloValidoCediendo(fila: Sellable, hash: string): Promise<{ valido: boolean; permuto: boolean }> {
+  const ordenada = { ...fila, before: ordenJsonb(fila.before ?? null), after: ordenJsonb(fila.after ?? null) };
+  if (sello(ordenada) === hash) return { valido: true, permuto: false };
+  const busqueda = buscarSelloAntiguo(ordenada, hash);
+  let paso = busqueda.next();
+  while (!paso.done) {
+    await cederTurno();
+    paso = busqueda.next();
+  }
+  return { valido: paso.value, permuto: true };
+}
+
+function cederTurno(): Promise<void> {
+  return new Promise<void>((listo) => setImmediate(listo));
 }
 
 /** La «forma» de un objeto: sus claves, sin importar el orden. */
@@ -121,16 +150,26 @@ const MAX_COMBINACIONES = 200_000;
  * actualizados» del listado). Probar cada objeto por separado multiplicaba
  * las combinaciones hasta los millones.
  */
-function selloAntiguo(fila: Sellable, hash: string): boolean {
-  const todas = formas(fila.after, formas(fila.before));
-  const grupos = [...todas.entries()].map(([forma, claves]) => ({ forma, ordenes: permutaciones(claves) }));
-  const total = grupos.reduce((n, g) => n * g.ordenes.length, 1);
-  if (total > MAX_COMBINACIONES) return false;
+function* buscarSelloAntiguo(fila: Sellable, hash: string): Generator<void, boolean> {
+  const todas = [...formas(fila.after, formas(fila.before)).entries()];
+  // El total se cuenta ANTES de generar nada (03/12/2026): un objeto de once
+  // claves son casi 40 millones de órdenes, y generarlos para luego ver que
+  // pasaban del tope dejaba la API sin memoria.
+  let total = 1;
+  for (const [, claves] of todas) {
+    for (let k = 2; k <= claves.length; k++) {
+      total *= k;
+      if (total > MAX_COMBINACIONES) return false;
+    }
+  }
+  const grupos = todas.map(([forma, claves]) => ({ forma, ordenes: permutaciones(claves) }));
 
   const indices = grupos.map(() => 0);
   for (let n = 0; n < total; n++) {
     const orden = new Map(grupos.map((g, i) => [g.forma, g.ordenes[indices[i]!]!]));
     if (sello({ ...fila, before: reordenar(fila.before, orden), after: reordenar(fila.after, orden) }) === hash) return true;
+    // Una pausa cada tanto: quien recorre la búsqueda decide si cede el turno.
+    if (n % COMBINACIONES_POR_TURNO === COMBINACIONES_POR_TURNO - 1) yield;
     for (let i = 0; i < indices.length; i++) {
       indices[i]! += 1;
       if (indices[i]! < grupos[i]!.ordenes.length) break;
@@ -214,33 +253,52 @@ export class AuditService {
    * Recorre la cadena y devuelve la primera fila que no cuadra.
    * Lo usa el administrador para demostrar que la bitácora no se ha tocado.
    */
-  async verifyChain(limit = 5000): Promise<{ ok: true } | { ok: false; brokenAtSeq: number }> {
-    const rows = await this.db
-      .select()
-      .from(auditLog)
-      .orderBy(auditLog.seq)
-      .limit(limit);
-
+  async verifyChain(): Promise<{ ok: true; revisadas: number } | { ok: false; brokenAtSeq: number }> {
+    /*
+     * Toda la cadena, por tandas (03/12/2026). Antes se leían solo las
+     * primeras 5000 filas y se respondía «ok»: lo reciente, que es lo que
+     * importa, nunca se revisaba. Entre tanda y tanda se le cede el turno al
+     * resto de la API, para no frenar el despacho mientras se verifica.
+     */
+    const TANDA = 2000;
+    const FILAS_POR_TURNO = 100;
     let expectedPrev = GENESIS;
-    for (const row of rows) {
-      if (row.prevHash !== expectedPrev) return { ok: false, brokenAtSeq: row.seq };
+    let ultimo = 0;
+    let revisadas = 0;
+    for (;;) {
+      const rows = await this.db
+        .select()
+        .from(auditLog)
+        .where(gt(auditLog.seq, ultimo))
+        .orderBy(auditLog.seq)
+        .limit(TANDA);
+      if (rows.length === 0) return { ok: true, revisadas };
 
-      const fila: Sellable = {
-        prevHash: row.prevHash,
-        actorName: row.actorName,
-        role: row.role,
-        action: row.action,
-        entity: row.entity,
-        entityId: row.entityId ?? null,
-        before: row.before ?? null,
-        after: row.after ?? null,
-        at: row.at,
-      };
+      for (const row of rows) {
+        if (row.prevHash !== expectedPrev) return { ok: false, brokenAtSeq: row.seq };
 
-      if (!selloValido(fila, row.hash)) return { ok: false, brokenAtSeq: row.seq };
-      expectedPrev = row.hash;
+        const fila: Sellable = {
+          prevHash: row.prevHash,
+          actorName: row.actorName,
+          role: row.role,
+          action: row.action,
+          entity: row.entity,
+          entityId: row.entityId ?? null,
+          before: row.before ?? null,
+          after: row.after ?? null,
+          at: row.at,
+        };
+
+        const { valido, permuto } = await selloValidoCediendo(fila, row.hash);
+        if (!valido) return { ok: false, brokenAtSeq: row.seq };
+        expectedPrev = row.hash;
+        ultimo = row.seq;
+        revisadas++;
+        // También dentro de la tanda (03/12/2026): dos mil sellos seguidos, o
+        // una fila vieja que pidió buscar el orden, frenaban igual el despacho.
+        if (permuto || revisadas % FILAS_POR_TURNO === 0) await cederTurno();
+      }
+      await cederTurno();
     }
-
-    return { ok: true };
   }
 }

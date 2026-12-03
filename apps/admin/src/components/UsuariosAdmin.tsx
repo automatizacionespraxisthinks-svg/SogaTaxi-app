@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
-import { Check, ChevronDown, Clock, Copy, KeyRound, Lock, MessageSquareText, UserMinus, UserPlus, UserRoundCheck } from 'lucide-react';
+import { Check, ChevronDown, Clock, Copy, KeyRound, Lock, MessageSquareText, Shield, ShieldCheck, ShieldOff, UserMinus, UserPlus, UserRoundCheck } from 'lucide-react';
 import {
   LOGIN_HINT,
   ROL_ADMINISTRADOR,
@@ -15,7 +15,7 @@ import {
 import { Banner, Button, Card, Field, Input, Sheet, Skeleton, cn, transition, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { useSesion } from '../api/queries';
-import { SelectorDeRol, type RolAsignable } from './Permisos';
+import { CodigoDeConfirmacion, SelectorDeRol, type RolAsignable } from './Permisos';
 
 /**
  * Usuarios de la oficina (§8.1). Con «Gestionar usuarios».
@@ -74,15 +74,17 @@ function mensajeParaEnviar(clave: ClaveEntregable): string {
   const primerNombre = clave.nombre.split(' ')[0] ?? clave.nombre;
   return [
     clave.nueva
-      ? `Hola ${primerNombre}, ya tienes cuenta en el panel de SOGATAXI.`
-      : `Hola ${primerNombre}, esta es tu nueva contraseña del panel de SOGATAXI.`,
+      ? `Hola ${primerNombre}, ya tiene cuenta en el panel de SOGATAXI.`
+      : `Hola ${primerNombre}, esta es su nueva contraseña del panel de SOGATAXI.`,
     '',
-    `Entra en: ${window.location.origin}`,
+    `Entre en: ${window.location.origin}`,
     `Usuario: ${clave.login}`,
     `Contraseña temporal: ${clave.password}`,
     '',
-    `Caduca el ${formatDateTime(clave.expiresAt)}. Al entrar te pedirá elegir una contraseña tuya` +
-      '.',
+    `Caduca el ${formatDateTime(clave.expiresAt)}. Al entrar se le pedirá elegir una contraseña propia` +
+      (clave.nueva
+        ? ' y después activar el segundo factor con una aplicación como Google Authenticator en su teléfono.'
+        : '.'),
   ].join('\n');
 }
 
@@ -107,7 +109,7 @@ function ClaveUnaVez({ clave, onCerrar }: { clave: ClaveEntregable; onCerrar: ()
       className="space-y-4"
     >
       <Banner tone="warning">
-        Esta contraseña no se vuelve a mostrar. Entrégasela a {clave.nombre} por un canal privado.
+        Esta contraseña no se vuelve a mostrar. Entréguesela a {clave.nombre} por un canal privado.
       </Banner>
 
       <dl className="space-y-3 rounded-lg border border-line bg-surface-sunk p-5">
@@ -131,7 +133,9 @@ function ClaveUnaVez({ clave, onCerrar }: { clave: ClaveEntregable; onCerrar: ()
 
       <Banner tone="info">
         Al entrar tendrá que cambiarla por una suya
-        {clave.nueva ? '.' : '. Sus sesiones abiertas quedaron cerradas.'}
+        {clave.nueva
+          ? ', y después activar el segundo factor con su teléfono.'
+          : '. Su segundo factor no se toca, y sus sesiones abiertas quedaron cerradas.'}
       </Banner>
 
       <div className="flex flex-wrap gap-2">
@@ -170,14 +174,17 @@ function NuevoUsuario({
   const [nombre, setNombre] = useState('');
   const [login, setLogin] = useState('');
   const [rol, setRol] = useState<string>(ROL_OPERADOR);
+  const [codigo, setCodigo] = useState('');
   const [error, setError] = useState<string>();
   const qc = useQueryClient();
 
   const loginValido = isValidLogin(login);
+  // Con el rol de operador, como siempre; con otro, se confirma con el teléfono.
+  const pideCodigo = rol !== ROL_OPERADOR;
   // Los administradores no ocupan cupo.
   const sinCupo = cupoLleno && rol !== ROL_ADMINISTRADOR;
   const puedeCrear =
-    nombre.trim().length >= 3 && loginValido && !sinCupo;
+    nombre.trim().length >= 3 && loginValido && !sinCupo && (!pideCodigo || codigo.length === 6);
 
   const crear = useMutation({
     mutationFn: () =>
@@ -185,15 +192,30 @@ function NuevoUsuario({
         name: nombre.trim(),
         login,
         role: rol,
+        ...(pideCodigo ? { codigo } : {}),
       }),
     onSuccess: async (r) => {
       onCreado({ nombre: nombre.trim(), login: r.login, password: r.password, expiresAt: r.expiresAt, nueva: true });
       await qc.invalidateQueries({ queryKey: ['usuarios'] });
     },
     onError: (causa: unknown) => {
-      setError(causa instanceof ApiError ? causa.message : 'No se pudo crear. Inténtalo de nuevo.');
+      setCodigo('');
+      setError(causa instanceof ApiError ? causa.message : 'No se pudo crear. Intente de nuevo.');
     },
   });
+
+  /*
+   * Un doble Enter con el código no envía dos veces (03/12/2026): el segundo
+   * llevaba el código ya gastado y sumaba un fallo hacia el cierre de sesión.
+   * Con una referencia además de `isPending`, porque dos Enter seguidos
+   * llegan antes de que React vuelva a pintar.
+   */
+  const enviando = useRef(false);
+  const enviar = () => {
+    if (!puedeCrear || crear.isPending || enviando.current) return;
+    enviando.current = true;
+    crear.mutate(undefined, { onSettled: () => { enviando.current = false; } });
+  };
 
   return (
     <div className="space-y-4">
@@ -240,17 +262,28 @@ function NuevoUsuario({
 
       {sinCupo ? (
         <Banner tone="info" icon={<UserMinus className="size-4" />}>
-          El cupo está lleno. Desactiva a alguien que ya no esté en la oficina, o da el rol de
+          El cupo está lleno. Desactive a alguien que ya no esté en la oficina, o dé el rol de
           administrador, que no ocupa cupo.
         </Banner>
       ) : null}
 
+      {pideCodigo ? (
+        <CodigoDeConfirmacion
+          value={codigo}
+          onChange={(c) => {
+            setCodigo(c);
+            setError(undefined);
+          }}
+          onEnter={enviar}
+        />
+      ) : null}
+
       <ul className="space-y-1.5 rounded-md border border-line p-3 text-caption text-ink-secondary">
         <li>
-          Recibirás una contraseña temporal que se muestra una sola vez y caduca a las{' '}
+          Recibirá una contraseña temporal que se muestra una sola vez y caduca a las{' '}
           {TEMP_PASSWORD_HOURS} horas.
         </li>
-        <li>Al entrar, le pedirá cambiarla por una suya.</li>
+        <li>Al entrar, le pedirá cambiarla y después activar el segundo factor.</li>
       </ul>
 
       {error ? <Banner tone="critical">{error}</Banner> : null}
@@ -262,7 +295,7 @@ function NuevoUsuario({
         icon={<UserPlus className="size-4" />}
         disabled={!puedeCrear}
         loading={crear.isPending}
-        onClick={() => crear.mutate()}
+        onClick={enviar}
       >
         Crear usuario
       </Button>
@@ -309,7 +342,13 @@ function Puestos({ ocupados, total }: { ocupados: number; total: number }) {
 }
 
 export function UsuariosAdmin() {
-  type Panel = { tipo: 'nuevo' } | { tipo: 'reiniciar'; usuario: Usuario };
+  type Panel =
+    | { tipo: 'nuevo' }
+    | { tipo: 'reiniciar'; usuario: Usuario }
+    | { tipo: 'rol'; usuario: Usuario; rol: RolAsignable }
+    | { tipo: 'segundoFactor'; usuario: Usuario };
+  const [codigoDeRol, setCodigoDeRol] = useState('');
+  const [errorDeRol, setErrorDeRol] = useState<string>();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [clave, setClave] = useState<ClaveEntregable | null>(null);
   const [confirmando, setConfirmando] = useState<string | null>(null);
@@ -367,11 +406,13 @@ export function UsuariosAdmin() {
       }),
   });
 
-  // El rol se cambia en la misma fila: se guarda al elegirlo.
+  // El rol se elige en la fila y se confirma con el código del teléfono.
   const cambiarRol = useMutation({
-    mutationFn: (v: { usuario: Usuario; rol: RolAsignable }) =>
-      api.patch(`/v1/admin/users/${v.usuario.id}/role`, { role: v.rol.key }),
+    mutationFn: (v: { usuario: Usuario; rol: RolAsignable; codigo: string }) =>
+      api.patch(`/v1/admin/users/${v.usuario.id}/role`, { role: v.rol.key, codigo: v.codigo }),
     onSuccess: async (_, v) => {
+      setPanel(null);
+      setCodigoDeRol('');
       toast.push({
         tone: 'positive',
         title: `${v.usuario.name} ahora es ${v.rol.name}`,
@@ -379,13 +420,53 @@ export function UsuariosAdmin() {
       });
       await refrescar();
     },
-    onError: (causa: unknown) =>
-      toast.push({
-        tone: 'critical',
-        title: 'No se pudo cambiar el rol',
-        description: causa instanceof ApiError ? causa.message : undefined,
-      }),
+    onError: (causa: unknown) => {
+      setCodigoDeRol('');
+      setErrorDeRol(causa instanceof ApiError ? causa.message : 'No se pudo cambiar el rol. Intente de nuevo.');
+    },
   });
+
+  // Reiniciar el segundo factor de otro (03/12/2026): perdió o cambió el
+  // celular. Pide el código del teléfono de quien lo hace, como el rol.
+  const [codigoDeFactor, setCodigoDeFactor] = useState('');
+  const [errorDeFactor, setErrorDeFactor] = useState<string>();
+  const reiniciarFactor = useMutation({
+    mutationFn: (v: { usuario: Usuario; codigo: string }) =>
+      api.post(`/v1/admin/users/${v.usuario.id}/segundo-factor/reiniciar`, { codigo: v.codigo }),
+    onSuccess: async (_, v) => {
+      setPanel(null);
+      setCodigoDeFactor('');
+      toast.push({
+        tone: 'positive',
+        title: `Segundo factor de ${v.usuario.name} reiniciado`,
+        description: 'Al entrar con su contraseña tendrá que activarlo otra vez en su celular nuevo.',
+      });
+      await refrescar();
+    },
+    onError: (causa: unknown) => {
+      setCodigoDeFactor('');
+      setErrorDeFactor(causa instanceof ApiError ? causa.message : 'No se pudo reiniciar. Intente de nuevo.');
+    },
+  });
+
+  /*
+   * Cambiar el rol y reiniciar el segundo factor llevan el código del
+   * teléfono: un doble Enter no los envía dos veces (03/12/2026), como en
+   * `RolesAdmin.guardar`. El segundo envío gastaba un intento hacia el cierre
+   * de sesión.
+   */
+  const enviandoRol = useRef(false);
+  const enviarRol = (usuario: Usuario, rol: RolAsignable) => {
+    if (codigoDeRol.length !== 6 || cambiarRol.isPending || enviandoRol.current) return;
+    enviandoRol.current = true;
+    cambiarRol.mutate({ usuario, rol, codigo: codigoDeRol }, { onSettled: () => { enviandoRol.current = false; } });
+  };
+  const enviandoFactor = useRef(false);
+  const enviarFactor = (usuario: Usuario) => {
+    if (codigoDeFactor.length !== 6 || reiniciarFactor.isPending || enviandoFactor.current) return;
+    enviandoFactor.current = true;
+    reiniciarFactor.mutate({ usuario, codigo: codigoDeFactor }, { onSettled: () => { enviandoFactor.current = false; } });
+  };
 
   const cupo = usuarios.data?.cupo;
   const cupoLleno = cupo ? cupo.active >= cupo.max : false;
@@ -429,7 +510,11 @@ export function UsuariosAdmin() {
                 disabled={cambiandoRol}
                 onChange={(e) => {
                   const rol = roles.find((r) => r.key === e.target.value);
-                  if (rol && rol.key !== u.role) cambiarRol.mutate({ usuario: u, rol });
+                  if (rol && rol.key !== u.role) {
+                    setCodigoDeRol('');
+                    setErrorDeRol(undefined);
+                    setPanel({ tipo: 'rol', usuario: u, rol });
+                  }
                 }}
                 className="h-9 cursor-pointer appearance-none rounded-md border border-line-strong bg-surface pl-3 pr-8 text-base font-medium text-ink transition-colors duration-150 hover:border-ink disabled:opacity-60"
               >
@@ -452,6 +537,21 @@ export function UsuariosAdmin() {
           )}
         </td>
         <td className="px-3 py-3">
+          {!u.active ? (
+            <span className="text-base text-ink-muted">—</span>
+          ) : u.totpEnabled ? (
+            <span className="flex items-center gap-1.5 text-base font-medium text-ink">
+              <ShieldCheck className="size-4 shrink-0" />
+              Activo
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 text-base font-medium text-[var(--t-warning-ink)]">
+              <Shield className="size-4 shrink-0" />
+              Sin activar
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-3">
           <span className={cn('flex items-center gap-2 text-base', estado.clase)}>
             <span className={cn('size-2.5 shrink-0 rounded-full', estado.punto)} />
             {estado.texto}
@@ -462,6 +562,20 @@ export function UsuariosAdmin() {
             {(u.gestionable || esYo) && u.active ? (
               <Button size="sm" icon={<KeyRound className="size-4" />} onClick={() => setPanel({ tipo: 'reiniciar', usuario: u })}>
                 Nueva contraseña
+              </Button>
+            ) : null}
+            {u.gestionable && u.active && u.totpEnabled && !esYo ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<ShieldOff className="size-4" />}
+                onClick={() => {
+                  setCodigoDeFactor('');
+                  setErrorDeFactor(undefined);
+                  setPanel({ tipo: 'segundoFactor', usuario: u });
+                }}
+              >
+                Reiniciar segundo factor
               </Button>
             ) : null}
             {u.gestionable && u.active ? (
@@ -519,11 +633,12 @@ export function UsuariosAdmin() {
             <Skeleton className="m-4 h-48" />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[52rem] text-left">
+              <table className="w-full min-w-[60rem] text-left">
                 <thead>
                   <tr className="border-b border-line bg-surface-sunk text-micro uppercase tracking-[0.06em] text-ink-muted">
                     <th className="py-2.5 pl-4 pr-3 font-medium">Persona</th>
                     <th className="px-3 py-2.5 font-medium">Rol</th>
+                    <th className="px-3 py-2.5 font-medium">Segundo factor</th>
                     <th className="px-3 py-2.5 font-medium">Estado</th>
                     <th className="py-2.5 pl-3 pr-4" />
                   </tr>
@@ -532,7 +647,7 @@ export function UsuariosAdmin() {
                 {desactivados.length > 0 ? (
                   <tbody>
                     <tr className="border-y border-line bg-surface-sunk">
-                      <td colSpan={4} className="px-4 py-2">
+                      <td colSpan={5} className="px-4 py-2">
                         <button
                           type="button"
                           onClick={() => setVerDesactivados((v) => !v)}
@@ -564,8 +679,8 @@ export function UsuariosAdmin() {
         // Con la contraseña a la vista no se cierra por accidente: no se
         // vuelve a mostrar.
         onClose={clave ? () => undefined : cerrarPanel}
-        title={clave ? (clave.nueva ? 'Usuario creado' : 'Contraseña reiniciada') : panel?.tipo === 'nuevo' ? 'Nuevo usuario' : 'Nueva contraseña'}
-        subtitle={clave ? clave.nombre : panel?.tipo === 'reiniciar' ? panel.usuario.email : undefined}
+        title={clave ? (clave.nueva ? 'Usuario creado' : 'Contraseña reiniciada') : panel?.tipo === 'nuevo' ? 'Nuevo usuario' : panel?.tipo === 'rol' ? 'Cambiar el rol' : panel?.tipo === 'segundoFactor' ? 'Reiniciar el segundo factor' : 'Nueva contraseña'}
+        subtitle={clave ? clave.nombre : panel?.tipo === 'reiniciar' || panel?.tipo === 'rol' || panel?.tipo === 'segundoFactor' ? panel.usuario.email : undefined}
       >
         {clave ? (
           <ClaveUnaVez
@@ -587,11 +702,73 @@ export function UsuariosAdmin() {
             <ul className="space-y-2 rounded-md border border-line p-3 text-base text-ink-secondary">
               <li>Sus sesiones abiertas se cerrarán.</li>
               <li>Al entrar tendrá que cambiarla por una suya.</li>
+              <li>
+                Su segundo factor {panel.usuario.totpEnabled ? 'sigue activo' : 'sigue sin activarse'}: se reinicia
+                aparte, con «Reiniciar segundo factor».
+              </li>
               <li>La contraseña anterior deja de servir de inmediato.</li>
             </ul>
 
             <Button variant="primary" size="lg" className="w-full" loading={reiniciar.isPending} onClick={() => reiniciar.mutate(panel.usuario)}>
               Generar contraseña temporal
+            </Button>
+          </div>
+        ) : panel?.tipo === 'rol' ? (
+          <div className="space-y-4">
+            <p className="text-base text-ink-secondary">
+              <strong className="text-ink">{panel.usuario.name}</strong> pasa de {panel.usuario.roleName} a{' '}
+              <strong className="text-ink">{panel.rol.name}</strong>. Vale desde su siguiente acción en el panel.
+            </p>
+            <CodigoDeConfirmacion
+              value={codigoDeRol}
+              onChange={(c) => {
+                setCodigoDeRol(c);
+                setErrorDeRol(undefined);
+              }}
+              onEnter={() => enviarRol(panel.usuario, panel.rol)}
+            />
+            {errorDeRol ? <Banner tone="critical">{errorDeRol}</Banner> : null}
+            <Button
+              variant="primary"
+              size="lg"
+              className="w-full"
+              disabled={codigoDeRol.length !== 6}
+              loading={cambiarRol.isPending}
+              onClick={() => enviarRol(panel.usuario, panel.rol)}
+            >
+              Cambiar el rol
+            </Button>
+          </div>
+        ) : panel?.tipo === 'segundoFactor' ? (
+          <div className="space-y-4">
+            <p className="text-base text-ink-secondary">
+              Úselo cuando <strong className="text-ink">{panel.usuario.name}</strong> perdió o cambió el celular donde
+              tiene la aplicación de autenticación.
+            </p>
+            <ul className="space-y-2 rounded-md border border-line p-3 text-base text-ink-secondary">
+              <li>Sus sesiones abiertas se cerrarán.</li>
+              <li>Su contraseña no cambia.</li>
+              <li>Al entrar tendrá que activar el segundo factor otra vez y guardar códigos de respaldo nuevos.</li>
+              <li>Queda en la bitácora con su nombre.</li>
+            </ul>
+            <CodigoDeConfirmacion
+              value={codigoDeFactor}
+              onChange={(c) => {
+                setCodigoDeFactor(c);
+                setErrorDeFactor(undefined);
+              }}
+              onEnter={() => enviarFactor(panel.usuario)}
+            />
+            {errorDeFactor ? <Banner tone="critical">{errorDeFactor}</Banner> : null}
+            <Button
+              variant="primary"
+              size="lg"
+              className="w-full"
+              disabled={codigoDeFactor.length !== 6}
+              loading={reiniciarFactor.isPending}
+              onClick={() => enviarFactor(panel.usuario)}
+            >
+              Reiniciar segundo factor
             </Button>
           </div>
         ) : null}

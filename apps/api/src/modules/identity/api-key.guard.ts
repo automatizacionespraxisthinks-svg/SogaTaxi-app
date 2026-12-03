@@ -28,8 +28,9 @@ declare module 'fastify' {
  * La clave se guarda como hash Argon2, que a propósito tarda unos 20 ms. n8n
  * llama varias veces por carrera, así que verificar en cada petición se nota:
  * una vez comprobada, el resultado se cachea en memoria 60 s indexado por el
- * SHA-256 de la clave. Una clave revocada deja de servir como mucho un minuto
- * después; para revocar en el acto está `IdentityService.forget()`.
+ * SHA-256 de la clave. Una clave revocada deja de servir como mucho 20
+ * segundos después (antes un minuto, y el comentario citaba una función para
+ * revocar en el acto que no existe).
  */
 @Injectable()
 export class ApiKeyGuard implements CanActivate, OnModuleDestroy {
@@ -86,7 +87,7 @@ export class ApiKeyGuard implements CanActivate, OnModuleDestroy {
       throw new AppError('UNAUTHORIZED', 'Clave de API inválida o revocada');
     }
 
-    this.cache.set(fingerprint, { principal, expiresAt: Date.now() + 60_000 });
+    this.cache.set(fingerprint, { principal, expiresAt: Date.now() + 20_000 });
     return principal;
   }
 

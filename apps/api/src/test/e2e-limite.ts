@@ -13,7 +13,7 @@ import Redis from 'ioredis';
  */
 
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
-const PIN = '4821';
+const PIN = 'SG4821';
 const TOPE = 240;
 
 function assert(condicion: boolean, mensaje: string, contexto?: unknown): void {
@@ -79,6 +79,7 @@ async function main(): Promise<void> {
     assert(
       anonimas.filter((s) => s === 401).length === TOPE && anonimas.filter((s) => s === 429).length === 5,
       `${TOPE} rechazadas por falta de token y las 5 de más frenadas`,
+      { '401': anonimas.filter((s) => s === 401).length, '429': anonimas.filter((s) => s === 429).length, otras: anonimas.filter((s) => s !== 401 && s !== 429) },
     );
 
     console.log('\nTodo correcto.\n');

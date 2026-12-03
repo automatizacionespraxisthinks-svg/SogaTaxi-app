@@ -1,4 +1,4 @@
-import { finDeSuspension } from '@tax/shared';
+import { AVISO_SESION_VENCIDA, finDeSuspension } from '@tax/shared';
 import { CanActivate, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
@@ -13,7 +13,10 @@ export const PERMISO_KEY = 'tax:permiso';
  * del usuario y se editan en el panel; el catálogo está en `@tax/shared`.
  * Sin esta marca, basta con tener sesión: ver la operación es de todos.
  */
-export const RequierePermiso = (permiso: Permiso) => SetMetadata(PERMISO_KEY, permiso);
+export const RequierePermiso = (...permisos: [Permiso, ...Permiso[]]) =>
+  SetMetadata(PERMISO_KEY, permisos);
+// Con varios, basta uno (03/12/2026): la ficha de un documento se lee desde
+// Flota y desde Documentos, y quien ve cualquiera de las dos la necesita.
 
 export const SESSION_COOKIE = 'tax_session';
 
@@ -77,21 +80,34 @@ export class SessionGuard implements CanActivate {
       if (!permitida) {
         throw new AppError(
           'PASSWORD_CHANGE_REQUIRED',
-          'Cambia la contraseña temporal antes de seguir',
+          'Cambie la contraseña temporal antes de seguir',
         );
       }
     }
 
-    // El segundo factor se retiró del panel (25/11/2026): basta la contraseña.
+    if (!user.totpEnabled) {
+      const permitida = this.reflector.getAllAndOverride<boolean>(ALLOW_WITHOUT_TOTP, [
+        context.getHandler(),
+        context.getClass(),
+      ]);
 
-    const requerido = this.reflector.getAllAndOverride<Permiso | undefined>(PERMISO_KEY, [
+      if (!permitida) {
+        throw new AppError(
+          'TOTP_SETUP_REQUIRED',
+          'Active el segundo factor antes de entrar al panel',
+        );
+      }
+    }
+
+    const requeridos = this.reflector.getAllAndOverride<Permiso[] | undefined>(PERMISO_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
 
-    if (requerido && !user.permissions.includes(requerido)) {
-      const nombre = PERMISOS.find((p) => p.clave === requerido)?.nombre ?? requerido;
-      throw new AppError('FORBIDDEN', `Tu rol no tiene el permiso «${nombre}»`);
+    if (requeridos && !requeridos.some((p) => user.permissions.includes(p))) {
+      const nombre = PERMISOS.find((p) => p.clave === requeridos[0])?.nombre ?? requeridos[0];
+      // De usted, como el resto del panel (03/12/2026).
+      throw new AppError('FORBIDDEN', `Su rol no tiene el permiso «${nombre}»`);
     }
 
     return true;
@@ -121,11 +137,18 @@ export class DriverGuard implements CanActivate {
       // con el motivo: «Está suspendido hasta…» empieza siempre igual, y por
       // esas palabras lo reconocen la PWA y la app.
       const hasta = await this.identity.suspensionDelToken(header.slice(7));
+      // Igual con la sesión que se cerró sola por falta de uso (02/12/2026):
+      // el aviso empieza siempre con las mismas palabras.
+      const vencida = !hasta && (await this.identity.sesionVencidaDelToken(header.slice(7)));
       throw new AppError(
         'UNAUTHORIZED',
         hasta
-          ? `Está suspendido hasta el ${finDeSuspension(hasta)}. Al cumplirse la hora puede volver a entrar; para cualquier duda, llame a la oficina.`
-          : 'Token inválido o dispositivo revocado',
+          ? // De tú, como el resto de la aplicación (03/12/2026). Las versiones
+            // nuevas reconocen «Estás suspendido» y «Está suspendido».
+            `Estás suspendido hasta el ${finDeSuspension(hasta)}. A esa hora puedes volver a entrar; para cualquier duda, llama a la oficina.`
+          : vencida
+            ? `${AVISO_SESION_VENCIDA}. Entra de nuevo con tu cédula y tu código.`
+            : 'Token inválido o dispositivo revocado',
       );
     }
 
@@ -138,7 +161,14 @@ function readCookie(header: string | undefined, name: string): string | undefine
   if (!header) return undefined;
   for (const part of header.split(';')) {
     const [key, ...rest] = part.trim().split('=');
-    if (key === name) return decodeURIComponent(rest.join('='));
+    if (key === name) {
+      // Una cookie mal escrita es «sin sesión», no un error del servidor.
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return undefined;
+      }
+    }
   }
   return undefined;
 }

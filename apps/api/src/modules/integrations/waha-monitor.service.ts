@@ -194,35 +194,6 @@ export class WahaMonitorService {
     return `Se cayó la línea ${linea}: ${motivo}`;
   }
 
-  /**
-   * El código QR de una línea que pide vincularse, para escanearlo desde el
-   * panel sin entrar a WAHA. WAHA solo lo da mientras la sesión está en
-   * SCAN_QR_CODE, y cambia cada pocos segundos: se pide justo al abrirlo.
-   */
-  async codigoQr(linea: string): Promise<{ ok: true; imagen: string } | { ok: false; error: string }> {
-    if (!this.configurado) return { ok: false, error: 'Falta WAHA_URL en la API' };
-    const url = new URL(`/api/${encodeURIComponent(linea)}/auth/qr?format=image`, this.env.WAHA_URL);
-    try {
-      const respuesta = await fetch(url, { headers: this.cabeceras(), signal: AbortSignal.timeout(8_000) });
-      if (!respuesta.ok) {
-        const detalle = await respuesta.text().catch(() => '');
-        const mensaje = /"message"\s*:\s*"([^"]+)"/.exec(detalle)?.[1];
-        return { ok: false, error: mensaje ?? `WAHA contestó HTTP ${respuesta.status}` };
-      }
-      // Según la versión, WAHA lo manda como imagen o como JSON con base64.
-      const tipo = respuesta.headers.get('content-type') ?? '';
-      if (tipo.startsWith('image/')) {
-        const base64 = Buffer.from(await respuesta.arrayBuffer()).toString('base64');
-        return { ok: true, imagen: `data:${tipo.split(';')[0]};base64,${base64}` };
-      }
-      const cuerpo = (await respuesta.json()) as { mimetype?: string; data?: string };
-      if (!cuerpo.data) return { ok: false, error: 'WAHA no devolvió la imagen' };
-      return { ok: true, imagen: `data:${cuerpo.mimetype ?? 'image/png'};base64,${cuerpo.data}` };
-    } catch (error) {
-      return { ok: false, error: describirFallo(error) };
-    }
-  }
-
   private cabeceras(): Record<string, string> {
     const headers: Record<string, string> = { accept: 'application/json' };
     if (this.env.WAHA_API_KEY) headers['x-api-key'] = this.env.WAHA_API_KEY;

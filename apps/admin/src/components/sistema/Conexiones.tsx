@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
 import { AlertTriangle, Check, MapPinned, MessageCircle, Minus, RefreshCw, Smartphone, Workflow } from 'lucide-react';
 import { WAHA_STATUS_LABEL, formatRelative, type ServiceCheck } from '@tax/shared';
 import { Button, Card, EmptyState, Sheet, Skeleton, cn, useToast } from '@tax/ui';
@@ -137,7 +138,7 @@ export function Conexiones() {
       toast.push(
         r.ok
           ? { tone: 'positive', title: `${r.conectadas} de ${r.lineas} líneas conectadas` }
-          : { tone: 'critical', title: 'WAHA no respondió', description: r.error ?? undefined },
+          : { tone: 'critical', title: 'El servicio de WhatsApp no respondió', description: r.error ?? undefined },
       );
     } catch (causa) {
       toast.push({ tone: 'critical', title: 'No se pudo revisar', description: causa instanceof ApiError ? causa.message : undefined });
@@ -225,7 +226,7 @@ export function Conexiones() {
 
         <Tarjeta
           icono={<Workflow className="size-5" />}
-          titulo="Asistente (n8n)"
+          titulo="Asistente de WhatsApp"
           paraQue="Lee los mensajes, crea las carreras y le avisa al cliente."
           estado={estadoN8n}
         >
@@ -239,7 +240,7 @@ export function Conexiones() {
         <Tarjeta
           icono={<Smartphone className="size-5" />}
           titulo="App de los conductores"
-          paraQue="La aplicación de Android y la del iPhone (PWA)."
+          paraQue="La aplicación de Android y la del iPhone, que se abre en el navegador."
           estado={estadoApp}
           sello={app.versionCode ? `Versión ${app.versionName ?? app.versionCode}` : 'Sin versión publicada'}
         >
@@ -249,7 +250,7 @@ export function Conexiones() {
               {app.minVersionCode ? `; por debajo del número ${app.minVersionCode} no deja abrir turno.` : '; ninguna versión está obligada todavía.'}
             </p>
           ) : (
-            <p>La API no tiene una versión publicada: la app no avisa de actualizaciones. Se configura en el servidor.</p>
+            <p>El servidor no tiene una versión publicada: la app no avisa de actualizaciones. Se configura en el servidor.</p>
           )}
           <dl className="grid grid-cols-3 gap-2 rounded-md bg-surface-sunk p-3">
             <Cifra titulo="Celulares con sesión" valor={app.dispositivos} />
@@ -266,7 +267,9 @@ export function Conexiones() {
         </Tarjeta>
       </div>
 
-      <Sheet open={verGoogle} onClose={() => setVerGoogle(false)} title="Ubicación de direcciones" subtitle="Google Geocoding">
+      <AvisosQueNoSalieron />
+
+      <Sheet open={verGoogle} onClose={() => setVerGoogle(false)} title="Ubicación de direcciones" subtitle="Google">
         {g ? <DetalleDeGoogle estado={g} /> : null}
       </Sheet>
     </div>
@@ -291,5 +294,137 @@ function Renglon({ titulo, check }: { titulo: string; check: ServiceCheck }) {
         <span className="font-medium text-ink">{titulo}:</span> {check.detail}
       </p>
     </div>
+  );
+}
+
+interface AvisoFallido {
+  eventId: string;
+  tipo: string;
+  rideId: string | null;
+  rideCode: string | null;
+  creado: string;
+  intentos: number;
+  estado: 'reintentando' | 'reenviable' | 'ya_no_sirve';
+  quePaso: string;
+}
+
+/** Qué le iba a decir al cliente, en palabras de la oficina. */
+const AVISO: Record<string, string> = {
+  'ride.created': 'Pedido recibido',
+  'ride.assigned': 'Taxi en camino',
+  'ride.reassigned': 'Cambio de taxi',
+  'ride.eta_updated': 'Tiempo de llegada',
+  'ride.driver_arrived': 'El taxi llegó',
+  'ride.started': 'Viaje iniciado',
+  'ride.completed': 'Viaje terminado',
+  'ride.cancelled': 'Carrera cancelada',
+  'ride.no_driver': 'No hay taxi',
+};
+
+const horaCorta = (iso: string) =>
+  new Date(iso).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Bogota' });
+
+/**
+ * Avisos al cliente que no salieron (03/12/2026): hasta ahora solo se veía un
+ * número. Las últimas 24 horas; se reenvía solo lo que todavía le sirve al
+ * cliente. Sin nombre ni celular: se llega a él desde la carrera.
+ */
+function AvisosQueNoSalieron() {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const fallidos = useQuery({
+    queryKey: ['avisos-fallidos'],
+    queryFn: () => api.get<AvisoFallido[]>('/v1/admin/outbox/fallidos'),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  const reenviar = useMutation({
+    mutationFn: (eventId: string) => api.post(`/v1/admin/outbox/${eventId}/retry`),
+    onSuccess: async () => {
+      toast.push({ tone: 'positive', title: 'Aviso reenviado', description: 'Si el asistente responde, le llega al cliente en segundos.' });
+      await qc.invalidateQueries({ queryKey: ['avisos-fallidos'] });
+    },
+    onError: (causa: unknown) =>
+      toast.push({ tone: 'critical', title: 'No se pudo reenviar', description: causa instanceof ApiError ? causa.message : undefined }),
+  });
+
+  const lista = fallidos.data ?? [];
+  const sinEnviar = lista.filter((a) => a.estado !== 'ya_no_sirve').length;
+
+  return (
+    <Card className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-lg font-semibold text-ink">Avisos al cliente que no salieron</p>
+          <p className="text-caption text-ink-muted">Últimas 24 horas. Lo que todavía le sirve al cliente se puede reenviar.</p>
+        </div>
+        {fallidos.isError ? (
+          <span className="text-caption font-semibold text-danger">No se pudo consultar</span>
+        ) : sinEnviar > 0 ? (
+          <span className="text-caption font-semibold text-danger">{sinEnviar === 1 ? '1 todavía le sirve al cliente' : `${sinEnviar} todavía le sirven al cliente`}</span>
+        ) : null}
+      </div>
+
+      {fallidos.isLoading ? (
+        <Skeleton className="h-16" />
+      ) : fallidos.isError ? (
+        <p className="text-base text-ink-secondary">
+          {fallidos.error instanceof ApiError ? fallidos.error.message : 'Revise la conexión y vuelva a intentarlo.'}
+        </p>
+      ) : lista.length === 0 ? (
+        <p className="flex items-center gap-2 text-base font-medium text-ink">
+          <Check className="size-4" /> Todos los avisos salieron.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[40rem] text-left text-base">
+            <thead>
+              <tr className="border-b border-line text-micro uppercase tracking-[0.06em] text-ink-muted">
+                <th className="py-2 pr-3 font-medium">Hora</th>
+                <th className="px-3 py-2 font-medium">Carrera</th>
+                <th className="px-3 py-2 font-medium">Aviso</th>
+                <th className="px-3 py-2 font-medium">Qué pasó</th>
+                <th className="py-2 pl-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {lista.map((a) => {
+                const gris = a.estado === 'ya_no_sirve';
+                return (
+                  <tr key={a.eventId} className={cn('border-b border-line last:border-b-0', gris && 'text-ink-muted')}>
+                    <td className="py-2 pr-3 tnum">{horaCorta(a.creado)}</td>
+                    <td className="px-3 py-2">
+                      {a.rideId && a.rideCode ? (
+                        <Link to={`/carreras/${a.rideId}`} className="font-medium underline underline-offset-2">
+                          {a.rideCode}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="px-3 py-2">{AVISO[a.tipo] ?? a.tipo}</td>
+                    <td className="px-3 py-2">{a.quePaso}</td>
+                    <td className="py-2 pl-3 text-right">
+                      {a.estado === 'reenviable' ? (
+                        <Button
+                          size="sm"
+                          icon={<RefreshCw className="size-3.5" />}
+                          loading={reenviar.isPending && reenviar.variables === a.eventId}
+                          onClick={() => reenviar.mutate(a.eventId)}
+                        >
+                          Reenviar
+                        </Button>
+                      ) : (
+                        <span className="text-caption">{a.estado === 'reintentando' ? 'Reintentando' : '—'}</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

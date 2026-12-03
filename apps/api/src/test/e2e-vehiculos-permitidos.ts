@@ -169,6 +169,11 @@ async function main(): Promise<void> {
       .from(schema.driverShifts)
       .where(and(eq(schema.driverShifts.driverId, driverId), isNull(schema.driverShifts.endedAt)));
     assert(abiertos.length === 0, 'su turno en el vehículo quitado quedó cerrado');
+    const cerrados = await db
+      .select({ cierre: schema.driverShifts.cierre })
+      .from(schema.driverShifts)
+      .where(eq(schema.driverShifts.driverId, driverId));
+    assert(cerrados.length > 0 && cerrados.every((t) => t.cierre === 'oficina'), 'y el cierre dice que lo cerró la oficina', cerrados);
     const ahora = await conductor('/v1/driver/vehicles', token);
     const placas = (ahora.body as unknown as { plate: string }[]).map((v) => v.plate).sort();
     assert(placas.join(',') === [PLACAS[1], PLACAS[2]].sort().join(','), `la PWA ve los nuevos (${placas.join(', ')})`);

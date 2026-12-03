@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { Fingerprint } from 'lucide-react';
 import { Card, EmptyState, Skeleton, Tabs, transition } from '@tax/ui';
@@ -18,8 +19,8 @@ type Tab = 'usuarios' | 'roles' | 'conexiones' | 'bitacora' | 'datos';
  * su permiso.
  *
  * Conexiones dice lo que la oficina necesita saber —si funciona y qué pasa
- * si no—, no versiones ni memoria del servidor: eso sigue en `/status` para
- * el monitoreo externo.
+ * si no—, no versiones ni memoria del servidor: eso está en `/status`, que
+ * pide sesión (el monitor externo usa `/ready`).
  */
 export function Sistema() {
   // Cada pestaña existe solo con su permiso. No es la barrera —el servidor
@@ -33,7 +34,26 @@ export function Sistema() {
     ...(puede('auditoria.ver') ? [{ value: 'bitacora' as const, label: 'Bitácora' }] : []),
     ...(puede('clientes.datos') ? [{ value: 'datos' as const, label: 'Datos personales' }] : []),
   ];
-  const [elegida, setElegida] = useState<Tab | null>(null);
+  // `?pestana=conexiones` abre esa pestaña: así llega «Ver líneas» del
+  // letrero de líneas caídas (03/12/2026).
+  // Tras aplicarla se quita de la dirección (03/12/2026): si no, volver a
+  // pulsar el mismo enlace después de cambiar de pestaña a mano no hacía nada,
+  // porque la dirección no cambiaba.
+  const [params, setParams] = useSearchParams();
+  const pedida = params.get('pestana') as Tab | null;
+  const [elegida, setElegida] = useState<Tab | null>(pedida);
+  useEffect(() => {
+    if (!pedida) return;
+    setElegida(pedida);
+    setParams(
+      (previos) => {
+        const siguientes = new URLSearchParams(previos);
+        siguientes.delete('pestana');
+        return siguientes;
+      },
+      { replace: true },
+    );
+  }, [pedida, setParams]);
   const tab = pestanas.find((p) => p.value === elegida)?.value ?? pestanas[0]?.value;
 
   // Sin saber aún el rol, cualquier pestaña sería un parpadeo: al recargar se
@@ -53,7 +73,7 @@ export function Sistema() {
         <Card>
           <EmptyState
             icon={<Fingerprint className="size-4" />}
-            title="Nada que ver aquí con tu rol"
+            title="Nada que ver aquí con su rol"
             description="Usuarios, roles, conexiones, bitácora y datos personales piden permisos que su rol no tiene."
           />
         </Card>
