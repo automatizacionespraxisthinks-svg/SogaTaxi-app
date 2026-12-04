@@ -517,6 +517,7 @@ const TODO_EL_DIA = 'todo-el-dia';
 export function TurnosYServicios({ driverId }: { driverId: string }) {
   const plazo = usePlazoDeUbicaciones();
   const hoy = diaLocal(new Date());
+  const ayer = diaLocal(new Date(Date.now() - 86_400_000));
   const [fecha, setFecha] = useState(hoy);
   const [elegido, setElegido] = useState<string | null>(null);
   const turnos = useTurnosDelDia(driverId, fecha);
@@ -542,9 +543,13 @@ export function TurnosYServicios({ driverId }: { driverId: string }) {
             className="mt-1 block w-44"
           />
         </label>
-        {fecha !== hoy ? (
-          <Button onClick={() => { setFecha(hoy); setElegido(null); }}>Hoy</Button>
-        ) : null}
+        {/* Hoy y Ayer a un clic (04/12/2026): son los días que más se consultan. */}
+        <Button variant={fecha === hoy ? 'primary' : 'secondary'} onClick={() => { setFecha(hoy); setElegido(null); }}>
+          Hoy
+        </Button>
+        <Button variant={fecha === ayer ? 'primary' : 'secondary'} onClick={() => { setFecha(ayer); setElegido(null); }}>
+          Ayer
+        </Button>
         <p className="pb-2 text-caption text-ink-muted">Las ubicaciones se conservan {plazo}; los turnos y servicios, siempre.</p>
       </div>
 

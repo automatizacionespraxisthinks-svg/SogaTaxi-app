@@ -64,6 +64,8 @@ interface Aviso {
   cuerpo?: string;
   /** Desde el segundo intento: la carrera ya dio una vuelta sin conductor. */
   urgente?: boolean;
+  /** En `oferta_retirada`: «tomada» si otro conductor la aceptó. */
+  motivo?: string;
   /** Acuse de recibo (21/11/2026): se devuelve a la API apenas llega. */
   ack?: { offerId: string; firma: string };
 }
@@ -131,9 +133,11 @@ worker.addEventListener('push', ((event: PushEvent) => {
      * (iPhone) le quita el permiso de avisos a la página que recibe pushes
      * sin mostrar nada, y desde entonces no le llegaría ninguna carrera.
      */
+    // Solo dice «otro la aceptó» si fue así (04/12/2026); la oficina también la retira al cancelarla.
+    const tomada = aviso.motivo === 'tomada';
     event.waitUntil(
-      worker.registration.showNotification('Carrera ya tomada', {
-        body: 'Otro conductor la aceptó.',
+      worker.registration.showNotification(tomada ? 'Carrera ya tomada' : 'Carrera retirada', {
+        body: tomada ? 'Otro conductor la aceptó.' : 'Ya no está disponible.',
         tag: aviso.rideId,
         renotify: false,
         silent: true,

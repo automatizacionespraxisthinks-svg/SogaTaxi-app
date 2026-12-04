@@ -136,6 +136,13 @@ object Mensajes {
         val recibidos = (respuesta["mensajes"] as? JsonArray).orEmpty()
             .mapNotNull { (it as? JsonObject)?.let(Mensaje::deJson) }
         val yaEstan = recibidos.mapNotNull { it.clientId }.toSet()
+        /*
+         * Lo que la oficina escribió mientras no había conexión (04/12/2026):
+         * nunca llegó a este teléfono y no estaba en la lista. Antes entraba
+         * mudo; ahora se avisa una vez, como si hubiera llegado por el socket.
+         */
+        val conocidos = estado.value.recibidos.map { it.id }.toSet()
+        val nuevo = recibidos.lastOrNull { it.deLaOficina && !it.entregado && !it.leido && it.id !in conocidos }
         estado.update {
             it.copy(
                 recibidos = recibidos,
@@ -146,6 +153,10 @@ object Mensajes {
             )
         }
         confirmarRecibidos(recibidos)
+        if (nuevo != null) {
+            Diagnostico.evento("Mensaje de la oficina (recuperado)")
+            if (Ofertas.flujo.value != null) porAnunciar = true else anunciar(nuevo)
+        }
         if (estado.value.sinLeer == 0) plataforma.quitarAviso(Avisos.MENSAJE)
     }
 

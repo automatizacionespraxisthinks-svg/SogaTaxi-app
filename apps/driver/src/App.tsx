@@ -587,6 +587,22 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', alVolver);
   }, [session.phase, restore]);
 
+  /*
+   * En turno y esperando ofertas, al volver a la aplicación (por ejemplo al
+   * tocar el aviso de una oferta) se pregunta de una vez por la oferta viva
+   * (04/12/2026). Antes se esperaba a que el socket reconectara, y con el
+   * teléfono recién desbloqueado eso podía tardar segundos: la oferta vencía
+   * con el conductor mirando la pantalla de espera.
+   */
+  useEffect(() => {
+    if (session.phase !== 'available') return;
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') void restore();
+    };
+    document.addEventListener('visibilitychange', alVolver);
+    return () => document.removeEventListener('visibilitychange', alVolver);
+  }, [session.phase, restore]);
+
   /* --- socket: ofertas y cambios de la carrera propia ---------------------- */
 
   /**
@@ -659,14 +675,16 @@ export function App() {
         if (seMuestra && push.offerId && push.firma) confirmarAviso(push.offerId, push.firma);
       },
 
-      onOfferRevoked: (rideId) => {
+      onOfferRevoked: (rideId, tomada) => {
         // Llega a todos los conductores; solo importa si es la que se está
         // mirando ahora mismo.
         const actual = sesionViva.current;
         if (aceptando.current === rideId) return;
         if (actual.phase === 'offer' && actual.offer?.rideId === rideId) {
           dispatch({ type: 'offer_rejected' });
-          setNotice('Otro conductor tomó la carrera.');
+          // Solo si otro la aceptó (04/12/2026): antes salía también cuando
+          // la oficina la cancelaba.
+          setNotice(tomada ? 'Otro conductor tomó la carrera.' : 'La carrera ya no está disponible.');
           // Como al rechazar o vencer (03/12/2026): otra oferta viva que llegó
           // mientras esta estaba en pantalla se descartó; se trae ahora.
           void restore(undefined, true);

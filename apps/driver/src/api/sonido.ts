@@ -32,8 +32,23 @@ function cargar(ctx: AudioContext): Promise<void> {
   return cargando;
 }
 
+/**
+ * En iPhone (Safari 17 o más), el audio de «reproducción» suena aunque el
+ * interruptor de silencio esté puesto (04/12/2026). Sin esto la oferta, que
+ * en iPhone tampoco vibra, llegaba solo en pantalla. Donde no existe, nada.
+ */
+function sonarAunEnSilencio(): void {
+  try {
+    const sesion = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (sesion && sesion.type !== 'playback') sesion.type = 'playback';
+  } catch {
+    // Navegador sin sesión de audio: no cambia nada.
+  }
+}
+
 function abrir(): AudioContext | undefined {
   try {
+    sonarAunEnSilencio();
     contexto ??= new AudioContext();
     // Todo lo que no sea 'running' (03/12/2026): en iPhone, tras una llamada
     // o con otra app usando el audio, queda en 'interrupted' (no en
@@ -75,7 +90,40 @@ const SEGUNDOS_DE_SONIDO = 3;
  */
 export function sonarOferta(): () => void {
   const ctx = abrir();
-  if (!ctx || ctx.state !== 'running') return () => {};
+  if (!ctx) return () => {};
+  if (ctx.state !== 'running') {
+    /*
+     * El audio estaba parado (llamada, teléfono bloqueado): `abrir` pidió
+     * reanudarlo, pero eso tarda un instante (04/12/2026). Antes la oferta se
+     * daba por perdida y salía muda; ahora suena en cuanto vuelve, salvo que
+     * ya la hayan contestado.
+     */
+    let callar: (() => void) | undefined;
+    let cancelada = false;
+    void esperarAudio(ctx).then((listo) => {
+      if (listo && !cancelada) callar = sonarYa(ctx);
+    });
+    return () => {
+      cancelada = true;
+      callar?.();
+    };
+  }
+  return sonarYa(ctx);
+}
+
+/** Espera hasta 1,5 s a que el audio vuelva a estar activo. */
+function esperarAudio(ctx: AudioContext): Promise<boolean> {
+  if (ctx.state === 'running') return Promise.resolve(true);
+  return Promise.race([
+    ctx.resume().then(
+      () => ctx.state === 'running',
+      () => false,
+    ),
+    new Promise<boolean>((r) => setTimeout(() => r(false), 1500)),
+  ]);
+}
+
+function sonarYa(ctx: AudioContext): () => void {
   if (!sonido) {
     void cargar(ctx);
     tonosDeRespaldo(ctx);
@@ -126,7 +174,12 @@ function tonosDeRespaldo(ctx: AudioContext): void {
  */
 export function sonarMensaje(): void {
   const ctx = abrir();
-  if (!ctx || ctx.state !== 'running') return;
+  if (!ctx) return;
+  // Igual que la oferta: si el audio estaba parado, suena al reanudarse.
+  if (ctx.state !== 'running') {
+    void esperarAudio(ctx).then((listo) => listo && sonarMensaje());
+    return;
+  }
   const inicio = ctx.currentTime + 0.02;
   [659, 784, 988].forEach((frecuencia, i) => {
     const oscilador = ctx.createOscillator();
@@ -150,7 +203,11 @@ export function sonarMensaje(): void {
  */
 export function sonarCambio(): void {
   const ctx = abrir();
-  if (!ctx || ctx.state !== 'running') return;
+  if (!ctx) return;
+  if (ctx.state !== 'running') {
+    void esperarAudio(ctx).then((listo) => listo && sonarCambio());
+    return;
+  }
   const inicio = ctx.currentTime + 0.02;
   [1047, 784].forEach((frecuencia, i) => {
     const oscilador = ctx.createOscillator();

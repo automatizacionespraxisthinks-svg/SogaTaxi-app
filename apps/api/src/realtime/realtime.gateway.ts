@@ -32,6 +32,11 @@ export interface OfferPush {
   etaMinutes: number;
   expiresAt: string;
   wave: number;
+  /** Desde el segundo intento: la carrera ya dio una vuelta sin conductor. */
+  urgente?: boolean;
+  /** Para confirmar que la oferta llegó (acuse de recibo, 21/11/2026). */
+  offerId?: string;
+  firma?: string;
 }
 
 export interface OfficeAlert {
@@ -236,8 +241,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.server?.to(`driver:${driverId}`).emit('ride:offer_revoked', { rideId });
   }
 
-  revokeOffer(rideId: string): void {
-    this.server?.emit('ride:offer_revoked', { rideId });
+  /** `motivo: 'tomada'` solo si otro conductor la aceptó (04/12/2026). */
+  revokeOffer(rideId: string, motivo?: 'tomada'): void {
+    this.server?.emit('ride:offer_revoked', motivo ? { rideId, motivo } : { rideId });
   }
 
   /** Cambio de estado de una carrera, para el panel. */

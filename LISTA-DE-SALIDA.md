@@ -17,12 +17,15 @@ purga corre a las 4:00 y el respaldo a las 4:30.
 
 - [ ] Commit y push a `main` de todo lo pendiente (unos 310 archivos:
       cambiados, nuevos y borrados). Entre ellos van las migraciones
-      `0039` a `0052` con sus `meta/*_snapshot.json`, y el APK 0.8.5 en
+      `0039` a `0052` con sus `meta/*_snapshot.json`, y el APK 0.8.6 en
       `apps/driver/public/sogataxi-conductor.apk`.
-- APK 0.8.5 (código 19), compilado el 03/12: firma
+- APK 0.8.6 (código 20), compilado el 04/12: firma
   `3b1d59a5…2ce0b5` (la clave de siempre); SHA-256 del archivo
-  `168DB242…C2BD1C58`. Si el archivo que se sube no da esa huella, no es
-  el revisado.
+  `59336A4F…EBC43AF5`. Si el archivo que se sube no da esa huella, no es
+  el revisado. Respecto de la 0.8.5: la vibración de la oferta va como
+  alarma y sale al instante, el turno vuelve solo al prender el celular o
+  al actualizar la app, y los mensajes de la oficina que llegan al
+  reconectar suenan.
 - `PROMPT-AUDITORIA-PREPRODUCCION.md` no se sube (decidido el 03/12): está
   en `.gitignore`. Los usuarios de prueba viven solo en la base local, no
   en el código.
@@ -42,8 +45,8 @@ Por SSH al servidor (`176.126.87.23`).
       valores de `PUESTA-EN-MARCHA.md` Paso 7.
 - [ ] Crear el tema privado de ntfy: un nombre largo y al azar, porque
       quien lo adivine lee los avisos. Instalar la app ntfy en el celular y
-      suscribirse. Ese mismo tema sirve para el respaldo
-      (`RESPALDO_AVISO_URL`) y para las alertas de n8n (paso 7).
+      suscribirse. Ese tema es para el respaldo (`RESPALDO_AVISO_URL`).
+      Las alertas de n8n van por Telegram (paso 7).
 - [ ] Correrlo a mano y ver «Listo.». Comprobar que el archivo quedó
       también fuera del servidor y que se puede leer:
       `pg_restore --list ARCHIVO | head`.
@@ -112,14 +115,14 @@ En Dokploy, pestaña *Environment*:
       redis en `true`. Si algo falla responde 503.
 - [ ] A los pocos minutos sale «Recorridos empacados».
 
-## 5. Desplegar conductor y panel, y obligar la versión 0.8.5
+## 5. Desplegar conductor y panel, y obligar la versión 0.8.6
 
 - [ ] Desplegar `sogataxi-conductor` (PWA y APK).
 - [ ] Comprobar que el APK baja: abrir
       `https://conductor.sogataxi.praxisia.org/sogataxi-conductor.apk`
       desde el navegador.
 - [ ] **Recién ahora**, en las variables de la API:
-      `APP_ANDROID_VERSION_CODE=19` y `APP_ANDROID_VERSION_NAME=0.8.5`.
+      `APP_ANDROID_VERSION_CODE=20` y `APP_ANDROID_VERSION_NAME=0.8.6`.
       Volver a desplegar `sogataxi-api`. Desde ese momento, un Android con
       una versión más vieja no deja abrir turno hasta actualizar.
 - [ ] Desplegar `sogataxi-panel`.
@@ -158,11 +161,12 @@ marcha». En resumen:
 - [ ] En el `Config` de Atención: `secretoChatwoot`, el mismo que se pone
       en el webhook de Chatwoot. Sin él, cualquiera que conozca la
       dirección puede crear carreras.
-- [ ] En el `Config` de Alertas de error: la dirección del tema de ntfy.
+- [x] Alertas de error por Telegram (04/12): bot @Alertas_taxisbot,
+      credencial `SogaTaxi Telegram`, llegan al chat privado con el bot.
 - [ ] En Atención y en Avisos: *Settings* → *Error workflow* → Alertas de
       error.
 - [ ] Activar Alertas, luego Avisos y por último Atención.
-- [ ] Probar que la alerta llega al celular (paso 8 del LEEME).
+- [ ] Probar que la alerta llega a Telegram (paso 8 del LEEME).
 - [ ] Conversación de prueba por WhatsApp. Tres pedidos: dirección del
       casco, ubicación compartida en una vereda y «vereda X + referencia».
       Luego cancelar uno. Deben llegar «va en camino», «ya llegó» y
@@ -188,13 +192,16 @@ Para enterarse si la API se cae aunque nadie esté mirando el panel.
 
 Con un conductor de prueba y uno real de confianza.
 
-**Android con el APK 0.8.5**
+**Android con el APK 0.8.6**
 - [ ] Instalar desde `https://conductor.sogataxi.praxisia.org/sogataxi-conductor.apk`
       (pide permitir apps de esta fuente).
 - [ ] Entrar con cédula y código.
 - [ ] Dar los permisos: ubicación «todo el tiempo», notificaciones y sin
       ahorro de batería.
 - [ ] Abrir turno, recibir una oferta con la pantalla apagada y aceptarla.
+      Con el teléfono en silencio también debe vibrar.
+- [ ] Con el turno abierto, apagar y prender el celular: en uno o dos
+      minutos vuelve la notificación «En turno» sin abrir la app.
 - [ ] Marcar «llegué», empezar y finalizar.
 - [ ] Mandar y recibir un mensaje con la oficina.
 - [ ] Pausar y volver.
@@ -256,7 +263,8 @@ contenedor de la API.
       `select pg_size_pretty(pg_total_relation_size('driver_positions'));`
 - [ ] El respaldo de la noche dijo «Listo.» y el archivo está fuera del
       servidor.
-- [ ] Ningún aviso inesperado en ntfy ni en el vigilante.
+- [ ] Ningún aviso inesperado en ntfy (respaldo), en Telegram (n8n) ni en
+      el vigilante.
 
 ---
 

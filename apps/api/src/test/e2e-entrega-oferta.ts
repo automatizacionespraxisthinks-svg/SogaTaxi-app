@@ -127,6 +127,21 @@ async function main(): Promise<void> {
     assert(anotadaA?.aviso === 'solo_app', 'queda como «salió por la aplicación», no «sin dispositivo»', anotadaA);
     assert(anotadaA?.recibida_at === null, 'y todavía sin confirmar');
 
+    /*
+     * 1b. El reenvío también va por el socket (04/12/2026): a la aplicación
+     * de Android, que no tiene avisos web, antes no le llegaba nada. Sale a
+     * los AVISO_REENVIO_SEG (15 s), antes de la ronda 2 (25 s): una segunda
+     * oferta de la misma ronda antes de los 24 s solo puede ser el reenvío.
+     */
+    console.log('1b. Sin confirmar: el reenvío llega también por el socket');
+    const lanzada = Date.now();
+    const reenviada = await hasta(
+      async () => (ofertas.filter((o) => o.rideId === rideA && o.offerId === porSocket!.offerId).length >= 2 ? true : undefined),
+      96,
+    );
+    const segundos = (Date.now() - lanzada) / 1000;
+    assert(Boolean(reenviada) && segundos < 24, `la misma oferta vuelve a llegar por el socket (${segundos.toFixed(1)} s)`);
+
     console.log('2. La aplicación confirma el recibido');
     const mala = await call('/v1/driver/push/recibido', { body: { offerId: porSocket!.offerId, firma: 'x'.repeat(32) } });
     assert(mala.status === 204 && (await ofertaDe(rideA, driverId))?.recibida_at === null, 'una firma falsa no la marca');

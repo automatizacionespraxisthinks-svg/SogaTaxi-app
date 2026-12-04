@@ -908,8 +908,8 @@ en el servidor en el paso 4.
 - En el entorno de la API (`tax-api`), al publicar un APK:
 
   ```
-  APP_ANDROID_VERSION_CODE=19
-  APP_ANDROID_VERSION_NAME=0.8.5
+  APP_ANDROID_VERSION_CODE=20
+  APP_ANDROID_VERSION_NAME=0.8.6
   APP_ANDROID_URL=https://conductor.tu-dominio/sogataxi-conductor.apk
   ```
 

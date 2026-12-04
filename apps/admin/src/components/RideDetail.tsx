@@ -1179,7 +1179,7 @@ function TelefonoDePrueba({ ride }: { ride: Ride }) {
         <p className="text-micro text-ink-muted">
           {marcado
             ? 'Sus carreras no cuentan en Reportes con «No incluir pruebas».'
-            : 'Márcalo si es del equipo y se usó para probar el servicio.'}
+            : 'Márquelo si es del equipo y se usó para probar el servicio.'}
         </p>
       </div>
       {editable ? (

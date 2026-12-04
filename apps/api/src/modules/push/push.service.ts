@@ -144,8 +144,10 @@ export class PushService implements OnModuleInit {
    * cerrarlo: Safari (iPhone) le quita el permiso de avisos a la página que
    * recibe pushes sin mostrar nada, y entonces dejarían de llegar todos.
    */
-  async revokeOffer(driverId: string, rideId: string): Promise<void> {
-    await this.send(driverId, { tipo: 'oferta_retirada', rideId }, 60);
+  async revokeOffer(driverId: string, rideId: string, motivo?: 'tomada'): Promise<void> {
+    // `motivo` solo cuando otro conductor la aceptó (04/12/2026): si la
+    // canceló la oficina o cambió, el teléfono no dice «otro la tomó».
+    await this.send(driverId, { tipo: 'oferta_retirada', rideId, ...(motivo ? { motivo } : {}) }, 60);
   }
 
   /**

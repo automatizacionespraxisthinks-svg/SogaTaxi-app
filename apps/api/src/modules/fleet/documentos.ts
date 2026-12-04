@@ -387,8 +387,13 @@ export class DocumentosService {
         internalNumber: vehicles.internalNumber,
         brand: vehicles.brand,
         modelYear: vehicles.modelYear,
+        capacity: vehicles.capacity,
         active: vehicles.active,
         role: vehicleDrivers.role,
+        soatExpiresOn: vehicles.soatExpiresOn,
+        soatNumber: vehicles.soatNumber,
+        rtoExpiresOn: vehicles.rtoExpiresOn,
+        rtoNumber: vehicles.rtoNumber,
         /** Lo primero que se le vence a ese carro. */
         vence: sql<string | null>`(
           select least(${vehicles.soatExpiresOn}, ${vehicles.rtoExpiresOn}, min(doc.vence_el))::text
@@ -424,7 +429,22 @@ export class DocumentosService {
       documentos: await this.documentosDe('conductor', id, {
         licencia: { venceEl: d.licenseExpiresOn, numero: d.licenseNumber },
       }),
-      vehiculos: carros,
+      /*
+       * Cada carro con sus documentos uno por uno (04/12/2026): la ficha los
+       * muestra en un cuadro vehículo × documento. Son pocos carros por
+       * conductor, así que se piden uno a uno.
+       */
+      vehiculos: await Promise.all(
+        carros.map(async ({ soatExpiresOn, soatNumber, rtoExpiresOn, rtoNumber, ...c }) => ({
+          ...c,
+          documentos: (
+            await this.documentosDe('vehiculo', c.id, {
+              soat: { venceEl: soatExpiresOn, numero: soatNumber },
+              tecnomecanica: { venceEl: rtoExpiresOn, numero: rtoNumber },
+            })
+          ).map((doc) => ({ clave: doc.clave, nombre: doc.nombre, venceEl: doc.venceEl })),
+        })),
+      ),
       excepcion: await this.excepcionDe('conductor', id),
       reglas: await this.fleet.reglasDeDocumentos(),
     };

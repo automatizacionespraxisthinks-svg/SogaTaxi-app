@@ -194,8 +194,8 @@ POSITION_PURGE_CRON=0 4 * * *
 PURGE_TIMEZONE=America/Bogota
 
 # Cuando se publique el APK (ver apps/conductor-android/README.md).
-# APP_ANDROID_VERSION_CODE=19
-# APP_ANDROID_VERSION_NAME=0.8.5
+# APP_ANDROID_VERSION_CODE=20
+# APP_ANDROID_VERSION_NAME=0.8.6
 # APP_ANDROID_URL=https://conductor.sogataxi.praxisia.org/sogataxi-conductor.apk
 # Cada versión publicada es obligatoria: con una más vieja la app no deja
 # abrir turno hasta actualizar. Solo para dar margen, una mínima más baja:
@@ -329,8 +329,8 @@ media mañana o media tarde, con poca demanda, y nunca durante la purga de las
    | `POSITION_RETENTION_DAYS` | `3650` (10 años, decisión del 02/12) |
    | `OUTBOX_MAX_AGE_MINUTES` | añadir, `30` |
    | `OUTBOX_MAX_ATTEMPTS` | borrar: ya no se usa |
-   | `APP_ANDROID_VERSION_CODE` | `19`, si se publica el APK nuevo (ver la nota de abajo) |
-   | `APP_ANDROID_VERSION_NAME` | `0.8.5`, igual |
+   | `APP_ANDROID_VERSION_CODE` | `20`, si se publica el APK nuevo (ver la nota de abajo) |
+   | `APP_ANDROID_VERSION_NAME` | `0.8.6`, igual |
 
    Las demás del Paso 3 que falten toman su valor de fábrica, que es el
    mismo que aparece allí.

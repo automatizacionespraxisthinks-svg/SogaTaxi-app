@@ -37,6 +37,8 @@ type Fila = typeof driverMessages.$inferSelect;
 const TOPE_DE_CONVERSACION = 200;
 /** Mensajes por minuto de una persona de la oficina (el «a todos» cuenta uno). */
 const TOPE_DE_LA_OFICINA = 30;
+/** Si la aplicación no confirma el mensaje en este tiempo, sale también el aviso al teléfono. */
+const ESPERA_ACUSE_MS = 10_000;
 
 const aMensaje = (m: Fila, paraElConductor: boolean): Mensaje => ({
   id: m.id,
@@ -123,10 +125,39 @@ export class MensajesService {
     return Boolean(turno);
   }
 
-  /** Lo saca por el socket si está conectado; si no, un aviso al teléfono (PWA instalada). */
+  /**
+   * Lo saca por el socket y, si el teléfono no está conectado, un aviso al
+   * teléfono (PWA instalada).
+   *
+   * Conectado no quiere decir que le llegó (04/12/2026): un iPhone con la PWA
+   * en segundo plano deja el socket colgado y el servidor tarda en notarlo, y
+   * el mensaje se quedaba mudo. Si en `ESPERA_ACUSE_MS` la aplicación no
+   * confirmó el recibido, sale también el aviso.
+   */
   private async entregar(fila: Fila): Promise<void> {
     this.realtime.mensajeAlConductor(fila.driverId, aMensaje(fila, true));
-    if (await this.realtime.conductorConectado(fila.driverId)) return;
+    if (!(await this.realtime.conductorConectado(fila.driverId))) {
+      await this.avisarAlTelefono(fila);
+      return;
+    }
+    const espera = setTimeout(() => void this.siNoLlego(fila), ESPERA_ACUSE_MS);
+    espera.unref?.();
+  }
+
+  private async siNoLlego(fila: Fila): Promise<void> {
+    try {
+      const [ahora] = await this.db
+        .select({ entregado: driverMessages.deliveredAt })
+        .from(driverMessages)
+        .where(eq(driverMessages.id, fila.id));
+      if (!ahora || ahora.entregado) return;
+      await this.avisarAlTelefono(fila);
+    } catch (error) {
+      this.logger.warn({ err: error, driverId: fila.driverId }, 'No se pudo revisar si llegó el mensaje');
+    }
+  }
+
+  private async avisarAlTelefono(fila: Fila): Promise<void> {
     await this.push
       .notifyAviso(fila.driverId, { clave: 'mensaje', titulo: 'Mensaje de la oficina', cuerpo: fila.texto.slice(0, 140) })
       .catch((error: unknown) => this.logger.warn({ err: error, driverId: fila.driverId }, 'No salió el aviso del mensaje'));

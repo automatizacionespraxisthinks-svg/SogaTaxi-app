@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import {
   AlertTriangle,
-  Banknote,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -80,8 +79,8 @@ import { movilDe, rotulo } from '../map/taxis';
 /** En los botones no cabe «Cables de inicio». */
 const SERVICIO_CORTO: Record<Servicio, string> = { mascotas: 'Mascota', licorera: 'Licorera', cables: 'Cables' };
 
-const GRANDE = 'h-14 px-4 text-[1.5rem] font-semibold';
-const MEDIANO = 'h-12 px-4 text-xl';
+const GRANDE = 'h-12 px-3 text-xl font-semibold';
+const MEDIANO = 'h-11 px-3 text-lg';
 
 /** El evento con que la barra de arriba (F2) devuelve el cursor al celular. */
 export const EVENTO_DE_FOCO = 'nueva-carrera:foco';
@@ -154,7 +153,7 @@ function Paso({
   return (
     <section
       className={cn(
-        'grid grid-cols-[2.5rem_minmax(0,1fr)] gap-3 border-b border-line px-4 py-4 last:border-b-0',
+        'grid grid-cols-[2rem_minmax(0,1fr)] gap-3 border-b border-line px-4 py-3 last:border-b-0',
         'transition-colors duration-150',
         actual && 'bg-accent-soft/40',
       )}
@@ -162,7 +161,7 @@ function Paso({
       <span
         aria-hidden
         className={cn(
-          'flex size-9 items-center justify-center rounded-full text-lg font-bold',
+          'flex size-8 items-center justify-center rounded-full text-base font-bold',
           listo
             ? 'bg-ink text-on-ink'
             : actual
@@ -170,17 +169,17 @@ function Paso({
               : 'border-2 border-line-strong bg-surface text-ink-muted',
         )}
       >
-        {listo ? <Check className="size-5" strokeWidth={3} /> : numero}
+        {listo ? <Check className="size-4" strokeWidth={3} /> : numero}
       </span>
-      <div className="min-w-0 space-y-3">{children}</div>
+      <div className="min-w-0 space-y-2.5">{children}</div>
     </section>
   );
 }
 
 function Pregunta({ children, lado }: { children: ReactNode; lado?: ReactNode }) {
   return (
-    <p className="mb-1.5 flex items-center justify-between gap-3 text-base font-semibold text-ink-secondary">
-      <span>{children}</span>
+    <p className="mb-1 flex items-center justify-between gap-3 text-base font-semibold text-ink-secondary">
+      <span className="shrink-0 whitespace-nowrap">{children}</span>
       {lado ? <span className="min-w-0 truncate font-medium text-ink">{lado}</span> : null}
     </p>
   );
@@ -192,7 +191,7 @@ function Pregunta({ children, lado }: { children: ReactNode; lado?: ReactNode })
  * creían que ya estaba lleno.
  */
 function Ejemplo({ children, visible }: { children: ReactNode; visible: boolean }) {
-  return visible ? <p className="mt-1 text-caption text-ink-muted">Ejemplo: {children}</p> : null;
+  return visible ? <p className="mt-0.5 truncate text-caption text-ink-muted">Ejemplo: {children}</p> : null;
 }
 
 /** Varias opciones a la vista, una elegida: se cambia con un clic o con las flechas. */
@@ -215,7 +214,7 @@ function Opciones<T extends string>({
           <label
             key={o.valor}
             className={cn(
-              'flex h-12 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-md border-2 px-2 text-lg font-semibold transition-colors duration-150',
+              'flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-md border-2 px-2 text-base font-semibold transition-colors duration-150',
               'has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-accent-soft',
               elegida
                 ? 'border-ink bg-ink text-on-ink'
@@ -616,6 +615,17 @@ export function NuevaCarrera() {
   const conductorDelMovil = movilBuscado
     ? drivers.find((d) => d.status !== 'OFF_SHIFT' && (movilDe(d) === movilBuscado || d.vehicle.plate === movilBuscado.toUpperCase()))
     : undefined;
+  /** Lo llenado en «Más opciones», para verlo con el panel cerrado: «destino · 2 taxis · notas». */
+  const resumenDeOpciones = [
+    destino.trim() ? 'destino' : '',
+    Number(cantidad) > 1 ? `${cantidad} taxis` : '',
+    movilBuscado ? `móvil ${movilBuscado}` : '',
+    Number(pasajeros) > 1 ? `${pasajeros} pasajeros` : '',
+    tipo !== 'sedan' ? VEHICLE_TYPE_LABEL[tipo].toLowerCase() : '',
+    notas.trim() ? 'notas' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   /* ------------------------------------------------------------- guardar */
 
@@ -838,7 +848,7 @@ export function NuevaCarrera() {
         void guardar();
       }}
     >
-      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-5 lg:grid-cols-[minmax(0,36rem)_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,44rem)_minmax(0,1fr)]">
         {/* ------------------------------------------------ los tres pasos */}
         <div className="self-start overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
           <Paso numero={1} listo={paso1} actual={pasoActual === 1}>
@@ -893,6 +903,7 @@ export function NuevaCarrera() {
               ) : null}
               {telefonoCompleto ? (
                 <NotaDelCliente
+                  compacta={masOpciones}
                   valor={nota}
                   guardada={notaGuardada}
                   guardando={guardandoNota}
@@ -925,7 +936,9 @@ export function NuevaCarrera() {
           ) : (
             <>
               <Paso numero={2} listo={paso2} actual={pasoActual === 2}>
-                <div>
+                {/* Dirección y referencia en una fila (04/12/2026): todo cabe sin bajar. */}
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+                <div className="min-w-0">
                   <Pregunta
                     lado={
                       <EstadoDeLaDireccion
@@ -1037,21 +1050,24 @@ export function NuevaCarrera() {
                   ) : null}
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <Pregunta lado={<span className="font-normal text-ink-muted">opcional</span>}>Referencia</Pregunta>
                   <Input
                     value={referencia}
                     autoComplete="off"
                     aria-label="Referencia"
                     onChange={(e) => setReferencia(e.target.value)}
-                    className={MEDIANO}
+                    className={GRANDE.replace('font-semibold', 'font-normal')}
                   />
                   <Ejemplo visible={!referencia}>portón verde, frente a la panadería</Ejemplo>
+                </div>
                 </div>
               </Paso>
 
               <Paso numero={3} listo={false} actual={pasoActual === 3}>
-                <div>
+                {/* «Para cuándo» y «Cómo paga» en una fila (04/12/2026). */}
+                <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                <div className="min-w-0">
                   <Pregunta
                     lado={
                       cliente?.reservas?.length ? (
@@ -1070,11 +1086,27 @@ export function NuevaCarrera() {
                     onCambiar={setCuando}
                     opciones={[
                       { valor: 'ahora', texto: 'Ahora' },
-                      { valor: 'reservar', texto: 'Reservar', icono: <CalendarClock className="size-5 shrink-0" /> },
+                      { valor: 'reservar', texto: 'Reservar' },
                     ]}
                   />
+                </div>
+                <div className="min-w-0">
+                  <Pregunta>¿Cómo paga?</Pregunta>
+                  <Opciones
+                    nombre="pago"
+                    valor={pago}
+                    onCambiar={setPago}
+                    opciones={MEDIOS_DE_PAGO.map((m) => ({
+                      valor: m,
+                      // Sin dibujos (04/12/2026): en la misma fila que «¿Para
+                      // cuándo?», el ícono cortaba «Efectivo» y «Reservar».
+                      texto: MEDIO_DE_PAGO_LABEL[m],
+                    }))}
+                  />
+                </div>
+                </div>
                   {reservando ? (
-                    <div className="mt-2 rounded-md border border-line p-3">
+                    <div className="rounded-md border border-line p-3">
                       <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2">
                         <label className="block min-w-0">
                           <span className="mb-1 block text-caption font-medium text-ink-secondary">Día</span>
@@ -1121,22 +1153,6 @@ export function NuevaCarrera() {
                       </p>
                     </div>
                   ) : null}
-                </div>
-                <div>
-                  <Pregunta>¿Cómo paga?</Pregunta>
-                  <Opciones
-                    nombre="pago"
-                    valor={pago}
-                    onCambiar={setPago}
-                    opciones={MEDIOS_DE_PAGO.map((m) => ({
-                      valor: m,
-                      texto: MEDIO_DE_PAGO_LABEL[m],
-                      // Solo el efectivo lleva dibujo: con cuatro botones, el ícono
-                      // les quitaba el sitio a «Daviplata».
-                      icono: m === 'efectivo' ? <Banknote className="size-5 shrink-0" /> : undefined,
-                    }))}
-                  />
-                </div>
                 <div>
                   <Pregunta lado={<span className="font-normal text-ink-muted">solo si lo pide</span>}>¿Algo especial?</Pregunta>
                   <div className="flex gap-2">
@@ -1150,7 +1166,7 @@ export function NuevaCarrera() {
                           // Es de uno solo: tocar el elegido lo quita.
                           onClick={() => setServicio(elegido ? 'normal' : s)}
                           className={cn(
-                            'h-12 min-w-0 flex-1 rounded-md border-2 px-2 text-lg font-semibold transition-colors duration-150',
+                            'h-11 min-w-0 flex-1 rounded-md border-2 px-2 text-base font-semibold transition-colors duration-150',
                             elegido
                               ? 'border-ink bg-ink text-on-ink'
                               : 'border-line bg-surface text-ink-secondary hover:border-line-strong',
@@ -1166,39 +1182,69 @@ export function NuevaCarrera() {
                   ) : null}
                 </div>
 
-                <div className="rounded-md border border-line">
+                {/*
+                  «Más opciones» (04/12/2026): la última fila, a todo el ancho.
+                  Cerrada resume lo que tiene y se pone negra si hay algo; abierta
+                  se despliega aquí mismo en tres filas.
+                */}
+                <div className={cn('overflow-hidden rounded-md border-2', masOpciones ? 'border-ink' : resumenDeOpciones ? 'border-ink' : 'border-line')}>
                   <button
                     type="button"
                     onClick={() => setMasOpciones((v) => !v)}
                     aria-expanded={masOpciones}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-base font-semibold text-ink-secondary hover:bg-surface-sunk"
+                    className={cn(
+                      'flex h-11 w-full items-center justify-between gap-2 px-3 text-left text-base font-semibold',
+                      !masOpciones && resumenDeOpciones ? 'bg-ink text-on-ink' : 'text-ink-secondary hover:bg-surface-sunk',
+                    )}
                   >
                     <span className="min-w-0 truncate">
                       Más opciones
-                      <span className="ml-2 font-normal text-ink-muted">
-                        {[
-                          destino.trim() ? 'con destino' : '',
-                          Number(cantidad) > 1 ? `${cantidad} taxis` : '',
-                          movilBuscado ? `móvil ${movilBuscado}` : '',
-                          notas.trim() ? 'con notas' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ') || 'destino, varios taxis, un móvil en particular'}
+                      <span className={cn('ml-2 font-normal', !masOpciones && resumenDeOpciones ? 'text-on-ink-muted' : 'text-ink-muted')}>
+                        {resumenDeOpciones ? `· ${resumenDeOpciones}` : 'destino, varios taxis, un móvil en particular'}
                       </span>
                     </span>
                     <ChevronDown className={cn('size-5 shrink-0 transition-transform', masOpciones && 'rotate-180')} />
                   </button>
                   {masOpciones ? (
-                    <div className="space-y-3 border-t border-line p-3">
-                      <div>
-                        <Pregunta lado={<span className="font-normal text-ink-muted">si no se sabe, se toma al finalizar</span>}>
-                          Destino
-                        </Pregunta>
-                        <Input value={destino} onChange={(e) => setDestino(e.target.value)} aria-label="Destino" className={MEDIANO} />
-                        <Ejemplo visible={!destino}>Hospital Regional</Ejemplo>
+                    <div className="space-y-2.5 border-t border-line p-3">
+                      <div className="grid gap-3 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+                        <div className="min-w-0">
+                          <Pregunta lado={<span className="font-normal text-ink-muted">si no se sabe, se toma al finalizar</span>}>
+                            Destino
+                          </Pregunta>
+                          <Input autoFocus value={destino} onChange={(e) => setDestino(e.target.value)} aria-label="Destino" className={MEDIANO} />
+                        </div>
+                        {/* Mandarla a un móvil es asignarla: pide «Relanzar y asignar». */}
+                        {puedeDespachar && !reservando ? (
+                          <div className="min-w-0">
+                            <Pregunta
+                              lado={
+                                movilBuscado ? (
+                                  conductorDelMovil ? (
+                                    <span className="truncate">{conductorDelMovil.name}</span>
+                                  ) : (
+                                    <span className="truncate text-[var(--t-critical-ink)]">no está en turno</span>
+                                  )
+                                ) : undefined
+                              }
+                            >
+                              {/* Rótulo corto: en dos líneas no cabía la pantalla (04/12/2026). */}
+                              Móvil
+                            </Pregunta>
+                            <Input
+                              value={movilPedido}
+                              inputMode="numeric"
+                              autoComplete="off"
+                              placeholder="045 o placa"
+                              onChange={(e) => setMovilPedido(e.target.value)}
+                              aria-label="Móvil o placa"
+                              className={cn(MEDIANO, 'tnum')}
+                            />
+                          </div>
+                        ) : null}
                       </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div>
+                      <div className="grid gap-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1fr)]">
+                        <div className="min-w-0">
                           <Pregunta>¿Cuántos taxis?</Pregunta>
                           <Opciones
                             nombre="taxis"
@@ -1210,40 +1256,37 @@ export function NuevaCarrera() {
                             }))}
                           />
                         </div>
-                        {/* Mandarla a un móvil es asignarla: pide «Relanzar y asignar». */}
-                        {puedeDespachar && !reservando ? (
-                        <div>
-                          <Pregunta
-                            lado={
-                              movilBuscado ? (
-                                conductorDelMovil ? (
-                                  <span>{conductorDelMovil.name}</span>
-                                ) : (
-                                  <span className="text-[var(--t-critical-ink)]">no está en turno</span>
-                                )
-                              ) : undefined
-                            }
-                          >
-                            Un móvil en particular
-                          </Pregunta>
-                          <Input
-                            value={movilPedido}
-                            inputMode="numeric"
-                            autoComplete="off"
-                            onChange={(e) => setMovilPedido(e.target.value)}
-                            aria-label="Móvil o placa"
-                            className={cn(MEDIANO, 'tnum')}
-                          />
-                          <Ejemplo visible={!movilPedido}>045, o la placa UBP472</Ejemplo>
-                        </div>
-                        ) : null}
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div>
+                        <div className="min-w-0">
                           <Pregunta>Pasajeros</Pregunta>
-                          <Input type="number" min={1} max={8} value={pasajeros} onChange={(e) => setPasajeros(e.target.value)} className={MEDIANO} />
+                          <div className="flex h-11 items-stretch gap-1">
+                            <button
+                              type="button"
+                              aria-label="Un pasajero menos"
+                              onClick={() => setPasajeros((p) => String(Math.max(1, (Number(p) || 1) - 1)))}
+                              className="w-10 shrink-0 rounded-md border-2 border-line bg-surface text-lg font-bold text-ink hover:border-line-strong"
+                            >
+                              −
+                            </button>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={8}
+                              value={pasajeros}
+                              aria-label="Pasajeros"
+                              onChange={(e) => setPasajeros(e.target.value)}
+                              className="tnum h-11 min-w-0 px-1 text-center text-lg"
+                            />
+                            <button
+                              type="button"
+                              aria-label="Un pasajero más"
+                              onClick={() => setPasajeros((p) => String(Math.min(8, (Number(p) || 0) + 1)))}
+                              className="w-10 shrink-0 rounded-md border-2 border-line bg-surface text-lg font-bold text-ink hover:border-line-strong"
+                            >
+                              +
+                            </button>
+                          </div>
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <Pregunta>Vehículo</Pregunta>
                           <Select value={tipo} onChange={(e) => setTipo(e.target.value as VehicleType)} className={MEDIANO}>
                             {VEHICLE_TYPES.map((t) => (
@@ -1255,8 +1298,15 @@ export function NuevaCarrera() {
                         </div>
                       </div>
                       <div>
-                        <Pregunta>Notas para el conductor</Pregunta>
-                        <Textarea rows={2} maxLength={280} value={notas} onChange={(e) => setNotas(e.target.value)} className="text-lg" />
+                        <Pregunta lado={<span className="font-normal text-ink-muted">las lee en la aplicación</span>}>Notas para el conductor</Pregunta>
+                        <Textarea
+                          rows={notas.includes('\n') || notas.length > 70 ? 2 : 1}
+                          maxLength={280}
+                          value={notas}
+                          onChange={(e) => setNotas(e.target.value)}
+                          // `!`: el Textarea trae `min-h-20 resize-y` y lo dejaba en 80 px.
+                          className="!min-h-11 !resize-none py-2 text-lg"
+                        />
                       </div>
                     </div>
                   ) : null}
@@ -1282,13 +1332,10 @@ export function NuevaCarrera() {
                 className="size-full"
               />
             </div>
+            {/* Sin dirección no tapa el mapa (04/12/2026): la ayuda ya está en la barra de abajo. */}
+            {puntoEnElMapa ? (
             <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg bg-ink px-4 py-3 text-on-ink shadow-lg">
-              {!puntoEnElMapa ? (
-                <p className="text-base text-on-ink-muted">
-                  Al escribir la dirección, el mapa va al sitio y dice qué taxi libre está más cerca. Un clic en el mapa fija
-                  el punto exacto.
-                </p>
-              ) : masCercano ? (
+              {masCercano ? (
                 <>
                   <p className="text-base text-on-ink-muted">
                     Taxi libre más cercano{queExige ? ` con ${queExige}` : ''}
@@ -1307,6 +1354,7 @@ export function NuevaCarrera() {
                 </p>
               )}
             </div>
+            ) : null}
           </div>
 
           {pendientes.length > 0 ? (
@@ -1376,6 +1424,7 @@ export function NuevaCarrera() {
             <Plus className="size-5" strokeWidth={3} />
           )}
           {reservando ? 'Guardar reserva' : 'Crear carrera'}
+          {Number(cantidad) > 1 ? ` · ${cantidad} taxis` : ''}
           <kbd className="ml-1 rounded border border-current px-1.5 font-mono text-base font-medium opacity-70">Enter</kbd>
         </button>
       </footer>

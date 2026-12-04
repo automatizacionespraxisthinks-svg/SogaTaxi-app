@@ -686,7 +686,13 @@ export class DispatchService {
     if (ride.status !== 'NOTIFIED' || ride.intentoDespacho !== intento) return 0;
 
     const sinConfirmar = await this.db
-      .select({ id: rideOffers.id, driverId: rideOffers.driverId, expiresAt: rideOffers.expiresAt })
+      .select({
+        id: rideOffers.id,
+        driverId: rideOffers.driverId,
+        expiresAt: rideOffers.expiresAt,
+        distanceKm: rideOffers.distanceKm,
+        etaMinutes: rideOffers.etaMinutes,
+      })
       .from(rideOffers)
       .where(
         and(
@@ -701,6 +707,32 @@ export class DispatchService {
       );
     const zona = ride.zoneId ? this.zones.byId(ride.zoneId)?.name : undefined;
     const esperandoMin = Math.round((Date.now() - new Date(ride.createdAt).getTime()) / 60000);
+    /*
+     * También por el socket (04/12/2026). La aplicación de Android no usa
+     * avisos web: sin esto el reenvío no le servía de nada, y una oferta
+     * emitida a un socket medio caído (cambio de antena) se perdía. Si ya le
+     * había llegado, la aplicación y la PWA reconocen la misma carrera y solo
+     * alargan el plazo, sin volver a sonar.
+     */
+    for (const o of sinConfirmar) {
+      this.realtime.offerToDriver(o.driverId, {
+        rideId,
+        urgente: intento >= 2,
+        offerId: o.id,
+        firma: this.push.firmaAcuse(o.id),
+        code: ride.code,
+        pickupText: ride.pickupText,
+        pickupReference: ride.pickupReference,
+        pagoElectronico: ride.pagoElectronico,
+        medioPago: ride.medioPago,
+        servicio: ride.servicio,
+        passengers: ride.passengers,
+        distanceKm: o.distanceKm,
+        etaMinutes: o.etaMinutes,
+        expiresAt: o.expiresAt.toISOString(),
+        wave,
+      });
+    }
     await Promise.all(
       sinConfirmar.map((o) =>
         this.avisar(
@@ -1577,9 +1609,9 @@ export class DispatchService {
     // Tras el commit, el socket retira la oferta de las otras pantallas en
     // menos de un segundo (§5.1), y el push la retira de los teléfonos que
     // la tengan en la pantalla bloqueada.
-    this.realtime.revokeOffer(rideId);
+    this.realtime.revokeOffer(rideId, 'tomada');
     for (const loser of revokedDrivers) {
-      void this.push.revokeOffer(loser, rideId).catch(() => undefined);
+      void this.push.revokeOffer(loser, rideId, 'tomada').catch(() => undefined);
     }
     // Las de otras carreras que tenía el que aceptó, solo a él (03/12/2026).
     for (const otra of new Set(otrasDelConductor)) {

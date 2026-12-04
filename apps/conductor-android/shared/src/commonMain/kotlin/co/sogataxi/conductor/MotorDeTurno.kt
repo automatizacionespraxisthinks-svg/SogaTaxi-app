@@ -364,6 +364,14 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
                     if (Ofertas.aceptando.value == rideId) return@launch
                     val enPantalla = Ofertas.flujo.value?.rideId == rideId
                     Ofertas.retirar(rideId, "La oficina retiró la oferta")
+                    // Qué pasó, como en la PWA (04/12/2026): «otro la tomó»
+                    // solo si fue así; si no, la oficina la canceló o cambió.
+                    if (enPantalla) {
+                        Sesion.avisoBreve(
+                            if (datos?.texto("motivo") == "tomada") "Otro conductor tomó la carrera."
+                            else "La carrera ya no está disponible.",
+                        )
+                    }
                     // Como al rechazar o vencer, y como la PWA (03/12/2026):
                     // otra oferta viva que llegó mientras tanto se trae ahora.
                     if (enPantalla) Sesion.refrescarLuego()

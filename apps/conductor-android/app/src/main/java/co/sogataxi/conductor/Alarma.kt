@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -25,57 +26,99 @@ import android.os.VibratorManager
  * Va por el canal de ALARMA (USAGE_ALARM), no el de notificaciones: suena
  * con el teléfono en silencio de notificaciones y respeta solo el volumen de
  * alarma. Es lo que la PWA no podía hacer.
+ *
+ * Desde el 04/12/2026:
+ *  - La vibración va primero y también como ALARMA. Antes salía sin tipo
+ *    («desconocida») y Android podía callarla con el teléfono en silencio o
+ *    en «No molestar», que deja pasar las alarmas.
+ *  - El sonido se prepara sin frenar: antes `prepare()` detenía todo hasta
+ *    tener el archivo listo, y la vibración salía 1,2 s tarde (medido en el
+ *    emulador).
  */
 object Alarma {
     private var reproductor: MediaPlayer? = null
     private var vibrador: Vibrator? = null
+    private var sonando = false
 
     /** Cuánto suena y vibra cada oferta. */
     private const val DURACION_MS = 3_000L
     private val reloj = Handler(Looper.getMainLooper())
     private val alVencer = Runnable { callar() }
 
-    fun sonar(context: Context) {
-        if (reproductor != null) return
-        reloj.removeCallbacks(alVencer)
-        val propio = Uri.parse("android.resource://${context.packageName}/${R.raw.oferta_sogataxi}")
-        val delTelefono = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        // El sonido propio dura lo justo y suena una vez; el del teléfono, en
-        // bucle hasta que el reloj lo calle.
-        reproductor = reproducir(context, propio, enBucle = false)
-            ?: delTelefono?.let { reproducir(context, it, enBucle = true) }
+    private val comoAlarma: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ALARM)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
 
-        vibrador = if (Build.VERSION.SDK_INT >= 31) {
+    fun sonar(context: Context) {
+        if (sonando) return
+        sonando = true
+        reloj.removeCallbacks(alVencer)
+        vibrar(context)
+        val propio = Uri.parse("android.resource://${context.packageName}/${R.raw.oferta_sogataxi}")
+        reproducir(context, propio, enBucle = false) {
+            // El propio no sirvió: la alarma del teléfono, en bucle hasta que el reloj la calle.
+            val delTelefono = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            delTelefono?.let { reproducir(context, it, enBucle = true) {} }
+        }
+        reloj.postDelayed(alVencer, DURACION_MS)
+    }
+
+    /** Al ritmo del sonido: los dos «pi-pi» de la bocina y un golpe largo. Una sola vez. */
+    private fun vibrar(context: Context) {
+        val v = if (Build.VERSION.SDK_INT >= 31) {
             context.getSystemService(VibratorManager::class.java).defaultVibrator
         } else {
             @Suppress("DEPRECATION")
             context.getSystemService(Vibrator::class.java)
         }
-        // Al ritmo del sonido: los dos «pi-pi» de la bocina y un golpe largo. Una sola vez.
-        vibrador?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 160, 100, 300, 320, 160, 100, 300, 220, 900), -1))
-        reloj.postDelayed(alVencer, DURACION_MS)
+        vibrador = v
+        val patron = VibrationEffect.createWaveform(longArrayOf(0, 160, 100, 300, 320, 160, 100, 300, 220, 900), -1)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                v?.vibrate(patron, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+            } else {
+                @Suppress("DEPRECATION")
+                v?.vibrate(patron, comoAlarma)
+            }
+        }.onFailure { Diagnostico.evento("No pudo vibrar: ${it.message}") }
     }
 
-    private fun reproducir(context: Context, uri: Uri, enBucle: Boolean): MediaPlayer? =
+    /** Prepara el sonido sin frenar el hilo; si falla, `siFalla`. */
+    private fun reproducir(context: Context, uri: Uri, enBucle: Boolean, siFalla: () -> Unit) {
+        val mp = MediaPlayer()
+        reproductor = mp
+        val fallar = { motivo: String? ->
+            Diagnostico.evento("No pudo sonar $uri: $motivo")
+            runCatching { mp.release() }
+            if (reproductor === mp) reproductor = null
+            if (sonando) siFalla()
+        }
         runCatching {
-            MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build(),
-                )
-                setDataSource(context, uri)
-                isLooping = enBucle
-                prepare()
-                start()
+            mp.setAudioAttributes(comoAlarma)
+            mp.setDataSource(context, uri)
+            mp.isLooping = enBucle
+            mp.setOnPreparedListener {
+                // Ya se calló (la oferta se contestó) mientras se preparaba.
+                if (reproductor === mp && sonando) it.start() else runCatching { it.release() }
             }
-        }.onFailure { Diagnostico.evento("No pudo sonar $uri: ${it.message}") }.getOrNull()
+            mp.setOnErrorListener { _, que, extra ->
+                fallar("error $que/$extra")
+                true
+            }
+            mp.prepareAsync()
+        }.onFailure { fallar(it.message) }
+    }
 
     fun callar() {
+        sonando = false
         reloj.removeCallbacks(alVencer)
-        reproductor?.runCatching { stop(); release() }
+        // Por separado: mientras se prepara, `isPlaying` puede fallar y el release no se saltaría.
+        reproductor?.let { mp ->
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
         reproductor = null
         vibrador?.cancel()
         vibrador = null

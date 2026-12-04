@@ -91,6 +91,14 @@ export async function cargarMensajes(): Promise<void> {
   try {
     const r = await api.get<{ mensajes: Mensaje[]; puedeEscribir: boolean }>(RUTA);
     const yaEstan = new Set(r.mensajes.map((m) => m.clientId).filter(Boolean));
+    /*
+     * Lo que la oficina escribió mientras no había conexión (04/12/2026):
+     * nunca llegó a este teléfono (sin «entregado») y no estaba en la lista.
+     * Antes entraba mudo, y el conductor no se enteraba hasta abrir la
+     * conversación. Suena una vez, como si hubiera llegado por el socket.
+     */
+    const conocidos = new Set(estado.mensajes.map((m) => m.id));
+    const nuevos = r.mensajes.some((m) => m.de === 'oficina' && !m.entregadoEn && !m.leidoEn && !conocidos.has(m.id));
     poner({
       mensajes: r.mensajes,
       puedeEscribir: r.puedeEscribir,
@@ -100,6 +108,10 @@ export async function cargarMensajes(): Promise<void> {
       fallidos: estado.fallidos.filter((m) => !yaEstan.has(m.clientId)),
     });
     confirmarRecibidos(r.mensajes);
+    if (nuevos) {
+      if (enSilencio) callado = true;
+      else sonarMensaje();
+    }
   } catch {
     // Sin señal se queda lo que había.
   }

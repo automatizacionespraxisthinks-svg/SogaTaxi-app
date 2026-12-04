@@ -1,7 +1,24 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
-import { Ban, Car, Check, Copy, CreditCard, KeyRound, Smartphone, Trash2, UserPlus } from 'lucide-react';
+import {
+  Ban,
+  BatteryCharging,
+  CarFront,
+  Check,
+  Clock,
+  Copy,
+  FlaskConical,
+  History,
+  KeyRound,
+  PawPrint,
+  Smartphone,
+  Trash2,
+  UserPlus,
+  Wallet,
+  Wine,
+} from 'lucide-react';
 import type { Capacidad, Driver } from '@tax/shared';
 import { CAPACIDAD_LABEL, MEDIOS_ELECTRONICOS, SERVICIOS, formatDateTime } from '@tax/shared';
 import {
@@ -16,7 +33,6 @@ import {
   Field,
   Input,
   Modal,
-  SectionLabel,
   Sheet,
   Textarea,
   cn,
@@ -26,7 +42,8 @@ import {
 import { ApiError, api } from '../api/client';
 import { actions } from '../live/store';
 import { SelectorDeVehiculos, useVehiculos } from './VehiculosAdmin';
-import { EditarConductor } from './EditarConductor';
+import { Caja, FilaDeFicha, TituloDeBloque } from './FichaPiezas';
+import { Interruptor } from './Interruptor';
 
 /**
  * Gestión de conductores desde la oficina (§6, §8.1).
@@ -252,19 +269,6 @@ export function NuevoConductorBoton() {
 
 /* --------------------------------------------- gestión de un conductor --- */
 
-/**
- * La cédula de un conductor. No viene con el listado de la flota: se pide
- * aparte, al abrir la ficha, y solo si quien mira puede gestionar conductores.
- */
-export function useCedula(driverId: string, activo = true) {
-  return useQuery({
-    queryKey: ['cedula', driverId],
-    queryFn: () => api.get<{ cedula: string | null }>(`/v1/admin/drivers/${driverId}/cedula`),
-    enabled: activo,
-    staleTime: 60_000,
-  });
-}
-
 interface Dispositivo {
   id: string;
   label: string;
@@ -329,43 +333,36 @@ function Suspension({ driver }: { driver: Driver }) {
 
   if (driver.suspendidoHasta) {
     return (
-      <div className="tone-warning -mx-3 flex items-start justify-between gap-3 border-y border-[var(--tone-line)] bg-[var(--tone-bg)] px-3 py-3 first:-mt-3 first:border-t-0">
-        <div className="min-w-0">
-          <p className="flex items-center gap-1.5 text-base font-medium text-[var(--tone-ink)]">
-            <Ban className="size-3.5 shrink-0" />
-            Suspendido hasta el {finDeSuspension(driver.suspendidoHasta)}
-          </p>
-          {driver.motivoSuspension ? (
-            <p className="mt-0.5 text-micro text-ink-secondary">{driver.motivoSuspension}</p>
-          ) : null}
-          <p className="mt-0.5 text-micro text-ink-muted">Vuelve solo al cumplirse la fecha.</p>
-        </div>
-        <Button size="sm" variant="secondary" loading={levantar.isPending} onClick={() => levantar.mutate()}>
-          Levantar
-        </Button>
-      </div>
+      <FilaDeFicha
+        aviso
+        icono={<Ban />}
+        titulo={<span className="font-medium">Suspendido hasta el {finDeSuspension(driver.suspendidoHasta)}</span>}
+        nota={`${driver.motivoSuspension ? `«${driver.motivoSuspension}» · ` : ''}Vuelve solo al cumplirse la fecha.`}
+        accion={
+          <Button size="sm" variant="secondary" loading={levantar.isPending} onClick={() => levantar.mutate()}>
+            Levantar
+          </Button>
+        }
+      />
     );
   }
 
   return (
-    <div className="border-t border-line pt-3 first:border-t-0 first:pt-0">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-base text-ink">Suspender por un tiempo</p>
-          <p className="text-micro text-ink-muted">
-            Por el reglamento interno: no recibe carreras ni entra a la aplicación hasta la fecha, y vuelve solo.
-          </p>
-        </div>
-        {!abierta ? (
-          <Button size="sm" variant="secondary" icon={<Ban className="size-4" />} onClick={() => setAbierta(true)}>
-            Suspender
+    <FilaDeFicha
+      icono={<Clock />}
+      titulo="Suspensión"
+      nota="Sin suspensión. Por el reglamento interno: con motivo y por días; no recibe carreras ni entra a la aplicación, y vuelve solo."
+      accion={
+        !abierta ? (
+          <Button size="sm" variant="secondary" onClick={() => setAbierta(true)}>
+            Suspender…
           </Button>
-        ) : null}
-      </div>
-
+        ) : null
+      }
+    >
       {abierta ? (
         <form
-          className="mt-3 space-y-3"
+          className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
             if (diasValidos && motivoValido) suspender.mutate();
@@ -441,47 +438,145 @@ function Suspension({ driver }: { driver: Driver }) {
           </div>
         </form>
       ) : null}
-    </div>
+    </FilaDeFicha>
+  );
+}
+
+/*
+ * Las piezas de la ficha del conductor (04/12/2026). Antes iban todas juntas
+ * en un bloque «Gestión»; ahora cada una va en su pestaña: acceso y estado,
+ * vehículos y servicios. Todo se guarda en el acto, como antes.
+ */
+
+/** Los celulares del conductor: el activo y los cerrados. */
+export function useDispositivos(driverId: string, activo: boolean) {
+  return useQuery({
+    queryKey: ['dispositivos', driverId],
+    queryFn: () => api.get<Dispositivo[]>(`/v1/admin/drivers/${driverId}/devices`),
+    enabled: activo,
+  });
+}
+
+const ICONO_DE_CAPACIDAD: Record<Capacidad, ReactNode> = {
+  nequi: <Wallet />,
+  daviplata: <Wallet />,
+  llave: <KeyRound />,
+  mascotas: <PawPrint />,
+  licorera: <Wine />,
+  cables: <BatteryCharging />,
+};
+
+/**
+ * Medios de pago y servicios: uno por casilla, con su interruptor. Se guarda
+ * al tocarlo, mandando la lista completa.
+ */
+export function PagosYServicios({ driver, puede }: { driver: Driver; puede: boolean }) {
+  const toast = useToast();
+  const capacidades = driver.capacidades ?? [];
+  const cambiar = useMutation({
+    mutationFn: (cual: Capacidad) =>
+      api.patch(`/v1/admin/drivers/${driver.id}`, {
+        capacidades: capacidades.includes(cual) ? capacidades.filter((c) => c !== cual) : [...capacidades, cual],
+      }),
+    onSuccess: async (_r, cual) => {
+      await actions.refreshDrivers();
+      const tenia = capacidades.includes(cual);
+      toast.push({
+        tone: 'info',
+        title: `${CAPACIDAD_LABEL[cual]}: ${tenia ? 'se le quitó' : 'habilitado'}`,
+        description: tenia ? 'Las carreras que lo exigen ya no se le ofrecen.' : 'Desde ahora también le llegan las carreras que lo exigen.',
+      });
+    },
+    onError: () => toast.push({ tone: 'critical', title: 'No se pudo guardar el cambio' }),
+  });
+
+  const casillas = (lista: readonly Capacidad[]) => (
+    <Caja>
+      <div className="grid gap-px bg-line sm:grid-cols-3">
+        {lista.map((c) => (
+          <div key={c} className="flex items-center gap-3 bg-surface px-4 py-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface-sunk text-ink-secondary [&>svg]:size-4" aria-hidden="true">
+              {ICONO_DE_CAPACIDAD[c]}
+            </span>
+            <span className="min-w-0 flex-1 text-base text-ink">{c === 'cables' ? 'Cables de inicio' : CAPACIDAD_LABEL[c]}</span>
+            <Interruptor
+              checked={capacidades.includes(c)}
+              disabled={!puede || cambiar.isPending}
+              onChange={() => cambiar.mutate(c)}
+              aria-label={CAPACIDAD_LABEL[c]}
+            />
+          </div>
+        ))}
+      </div>
+    </Caja>
+  );
+
+  return (
+    <>
+      <TituloDeBloque lado="El efectivo lo reciben todos">Medios de pago que recibe</TituloDeBloque>
+      {casillas(MEDIOS_ELECTRONICOS)}
+      <TituloDeBloque lado="Solo se le ofrecen a quien los presta">Servicios que presta</TituloDeBloque>
+      {casillas(SERVICIOS)}
+    </>
   );
 }
 
 /**
- * Lo que se le puede hacer a un conductor, según el rol: `gestionar` es todo
- * menos suspender, y `suspender` es solo eso.
+ * Cambiar los vehículos que puede manejar (18/11/2026). Solo abre turno o
+ * cambia de carro dentro de estos; la API lo comprueba. Los del listado
+ * maestro van marcados: si se quitan aquí, la próxima carga los vuelve a poner.
  */
-export function GestionConductor({
-  driver,
-  gestionar,
-  suspender,
-  eliminar = false,
-  rideCode,
-  enFicha = false,
-}: {
-  driver: Driver;
-  gestionar: boolean;
-  suspender: boolean;
-  /**
-   * Dentro de la ficha completa (29/11/2026): los datos ya se editan ahí, así
-   * que aquí no se repite «Editar datos» ni se pide la cédula.
-   */
-  enFicha?: boolean;
-  /** Si quien mira tiene «Eliminar conductores». */
-  eliminar?: boolean;
-  /** Su carrera en curso, si tiene: con ella no se puede eliminar. */
-  rideCode?: string;
-}) {
-  const [pinNuevo, setPinNuevo] = useState<string | null>(null);
-  const [editando, setEditando] = useState(false);
-  const [confirmandoCodigo, setConfirmandoCodigo] = useState(false);
+export function EditorDeVehiculos({ driver, onCerrar, onGuardado }: { driver: Driver; onCerrar: () => void; onGuardado: () => void }) {
+  const toast = useToast();
+  const vehiculos = useVehiculos();
+  const actuales = (driver.moviles ?? []).map((m) => m.vehiculoId).filter((x): x is string => Boolean(x));
+  const [elegidos, setElegidos] = useState<string[]>(actuales);
+  const cambiado = elegidos.length !== actuales.length || elegidos.some((x) => !actuales.includes(x));
+  const delListado = new Set((driver.moviles ?? []).filter((m) => m.origen === 'listado').map((m) => m.vehiculoId));
+  const quitaDelListado = actuales.some((x) => delListado.has(x) && !elegidos.includes(x));
+
+  const guardar = useMutation({
+    mutationFn: () => api.post<{ placas: string[] }>(`/v1/admin/drivers/${driver.id}/vehicles`, { vehicleIds: elegidos }),
+    onSuccess: async (r) => {
+      await actions.refreshDrivers();
+      onGuardado();
+      onCerrar();
+      toast.push({
+        tone: 'positive',
+        title: 'Vehículos guardados',
+        description: r.placas.length ? `Puede manejar: ${r.placas.join(', ')}.` : 'No podrá abrir turno hasta que se le asigne uno.',
+      });
+    },
+    onError: (e) => toast.push({ tone: 'critical', title: 'No se pudo guardar', description: e instanceof ApiError ? e.message : undefined }),
+  });
+
+  return (
+    <div className="space-y-3 border-t border-line bg-surface p-4">
+      <SelectorDeVehiculos value={elegidos} onChange={setElegidos} vehiculos={vehiculos.data ?? []} cargando={vehiculos.isLoading} />
+      {quitaDelListado ? (
+        <Banner tone="info">Está quitando un vehículo que viene del listado maestro: la próxima carga del listado se lo vuelve a asignar.</Banner>
+      ) : null}
+      {elegidos.length === 0 ? <Banner tone="warning">Sin ningún vehículo no podrá abrir turno.</Banner> : null}
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="secondary" disabled={guardar.isPending} onClick={onCerrar}>
+          Cancelar
+        </Button>
+        <Button size="sm" variant="primary" disabled={!cambiado} loading={guardar.isPending} onClick={() => guardar.mutate()}>
+          Guardar
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** El código de acceso y los celulares del conductor. */
+export function AccesoDelConductor({ driver, rideCode }: { driver: Driver; rideCode?: string }) {
   const toast = useToast();
   const qc = useQueryClient();
-
-  const cedula = useCedula(driver.id, gestionar && !enFicha);
-  const dispositivos = useQuery({
-    queryKey: ['dispositivos', driver.id],
-    queryFn: () => api.get<Dispositivo[]>(`/v1/admin/drivers/${driver.id}/devices`),
-    enabled: gestionar,
-  });
+  const [pinNuevo, setPinNuevo] = useState<string | null>(null);
+  const [confirmando, setConfirmando] = useState(false);
+  const [verAnteriores, setVerAnteriores] = useState(false);
+  const dispositivos = useDispositivos(driver.id, true);
 
   const reiniciarPin = useMutation({
     mutationFn: () => api.post<{ pin: string }>(`/v1/admin/drivers/${driver.id}/pin`),
@@ -494,16 +589,144 @@ export function GestionConductor({
     onError: () => toast.push({ tone: 'critical', title: 'No se pudo generar el código' }),
   });
 
+  const revocar = useMutation({
+    mutationFn: (deviceId: string) => api.post(`/v1/admin/drivers/devices/${deviceId}/revoke`),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['dispositivos', driver.id] });
+      await actions.refreshDrivers();
+      toast.push({ tone: 'positive', title: 'Sesión cerrada en ese celular', description: 'Deja de recibir ofertas y su acceso caduca.' });
+    },
+    onError: () => toast.push({ tone: 'critical', title: 'No se pudo cerrar la sesión' }),
+  });
+
+  const vivos = (dispositivos.data ?? []).filter((d) => !d.revokedAt);
+  /*
+   * Un conductor tiene un solo celular activo (17/11/2026): entrar en otro
+   * cierra el anterior. Los cerrados se ven plegados, solo los últimos.
+   */
+  const anteriores = (dispositivos.data ?? [])
+    .filter((d) => d.revokedAt)
+    .sort((a, b) => (b.revokedAt ?? '').localeCompare(a.revokedAt ?? ''))
+    .slice(0, 3);
+
+  return (
+    <>
+      <Caja>
+        <FilaDeFicha
+          icono={<KeyRound />}
+          titulo="Código de acceso"
+          nota={
+            driver.codigoDeAccesoEn ? (
+              `Generado el ${formatDateTime(driver.codigoDeAccesoEn)}${driver.codigoDeAccesoPor ? ` por ${driver.codigoDeAccesoPor}` : ''} · entra con ${driver.tieneCedula ? 'su cédula' : 'su código de conductor (le falta la cédula)'}. No se puede consultar: si lo perdió, genere otro.`
+            ) : (
+              <span className="font-medium text-danger">Todavía tiene el PIN viejo de 4 dígitos, que ya no sirve: genérele su código.</span>
+            )
+          }
+          accion={
+            <Button size="sm" loading={reiniciarPin.isPending} onClick={() => setConfirmando(true)}>
+              Generar nuevo…
+            </Button>
+          }
+        >
+          {pinNuevo ? <PinUnaVez code={driver.code} pin={pinNuevo} onCerrar={() => setPinNuevo(null)} /> : null}
+        </FilaDeFicha>
+
+        {dispositivos.isLoading ? (
+          <FilaDeFicha icono={<Smartphone />} titulo="Celular" nota="Cargando…" />
+        ) : vivos.length === 0 ? (
+          <FilaDeFicha icono={<Smartphone />} titulo="Sin celular activo" nota="Lo registra al entrar a la aplicación." />
+        ) : (
+          vivos.map((d) => (
+            <FilaDeFicha
+              key={d.id}
+              icono={<Smartphone />}
+              // El `label` es el user-agent: largo e ilegible entero.
+              titulo={<span className="block truncate">{d.label.slice(0, 48)}</span>}
+              nota={`${d.lastSeenAt ? `Visto ${formatRelative(d.lastSeenAt)}` : 'Sin actividad'} · ${d.recibeAvisos ? 'recibe avisos' : 'sin avisos'}`}
+              accion={
+                <Button size="sm" loading={revocar.isPending} onClick={() => revocar.mutate(d.id)}>
+                  Cerrar sesión
+                </Button>
+              }
+            />
+          ))
+        )}
+
+        {anteriores.length > 0 ? (
+          <FilaDeFicha
+            icono={<History />}
+            titulo={`${anteriores.length === 1 ? '1 celular anterior' : `${anteriores.length} celulares anteriores`}`}
+            nota="Sirven para ver cuándo cambió de teléfono."
+            accion={
+              <Button size="sm" variant="ghost" onClick={() => setVerAnteriores((v) => !v)}>
+                {verAnteriores ? 'Ocultar' : 'Ver'}
+              </Button>
+            }
+          >
+            {verAnteriores ? (
+              <ul className="space-y-1">
+                {anteriores.map((d) => (
+                  <li key={d.id} className="flex items-center gap-2 text-caption text-ink-muted">
+                    <span className="min-w-0 flex-1 truncate">{d.label.slice(0, 48)}</span>
+                    <span className="shrink-0">cerrado {formatRelative(d.revokedAt!)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </FilaDeFicha>
+        ) : null}
+      </Caja>
+
+      {/* Pregunta antes (03/12/2026): un clic le cerraba la sesión aunque llevara pasajero. */}
+      <Modal
+        open={confirmando}
+        onClose={() => setConfirmando(false)}
+        title={`¿Generar un código nuevo para ${driver.name} (${driver.code})?`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmando(false)}>
+              No, volver
+            </Button>
+            <Button
+              variant="primary"
+              icon={<KeyRound className="size-4" />}
+              onClick={() => {
+                setConfirmando(false);
+                reiniciarPin.mutate();
+              }}
+            >
+              Generar código nuevo
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-base text-ink-secondary">
+          <p>El código de ahora deja de servir y se le cierra la sesión en el celular.</p>
+          {rideCode ? (
+            <Banner tone="critical" icon={<Ban className="size-4" />}>
+              Va en la carrera {rideCode}. Si sigue, la aplicación se le cierra en plena carrera.
+            </Banner>
+          ) : null}
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+/**
+ * Recibir carreras, suspensión y cuenta de prueba. `gestionar` es todo menos
+ * suspender, y `suspender` es solo eso.
+ */
+export function EstadoDelConductor({ driver, gestionar, suspender }: { driver: Driver; gestionar: boolean; suspender: boolean }) {
+  const toast = useToast();
   const cambiarActivo = useMutation({
     mutationFn: (activo: boolean) => api.patch(`/v1/admin/drivers/${driver.id}`, { active: activo }),
     onSuccess: async (_r, activo) => {
       await actions.refreshDrivers();
       toast.push({
         tone: activo ? 'positive' : 'warning',
-        title: activo ? 'Conductor activado' : 'Conductor desactivado',
-        description: activo
-          ? undefined
-          : 'No recibirá ofertas nuevas. Una carrera en curso no se interrumpe.',
+        title: activo ? 'Puede recibir carreras' : 'Ya no recibe carreras',
+        description: activo ? undefined : 'No recibirá ofertas nuevas hasta que lo vuelva a prender. Una carrera en curso no se interrumpe.',
       });
     },
     onError: () => toast.push({ tone: 'critical', title: 'No se pudo cambiar el estado' }),
@@ -516,432 +739,62 @@ export function GestionConductor({
       toast.push({
         tone: 'info',
         title: esPrueba ? 'Marcado como cuenta de prueba' : 'Ya no es cuenta de prueba',
-        description: esPrueba
-          ? 'Despacha igual que siempre, pero Reportes puede dejar fuera sus carreras.'
-          : 'Sus carreras vuelven a contar en Reportes.',
+        description: esPrueba ? 'Despacha igual que siempre, pero Reportes puede dejar fuera sus carreras.' : 'Sus carreras vuelven a contar en Reportes.',
       });
     },
     onError: () => toast.push({ tone: 'critical', title: 'No se pudo cambiar la marca de prueba' }),
   });
 
-  /*
-   * Medios de pago y servicios (27/11/2026): cada uno se prende o se apaga
-   * por separado y se guarda en el acto, mandando la lista completa.
-   */
-  const capacidades = driver.capacidades ?? [];
-  const cambiarCapacidad = useMutation({
-    mutationFn: (cual: Capacidad) =>
-      api.patch(`/v1/admin/drivers/${driver.id}`, {
-        capacidades: capacidades.includes(cual) ? capacidades.filter((c) => c !== cual) : [...capacidades, cual],
-      }),
-    onSuccess: async (_r, cual) => {
-      await actions.refreshDrivers();
-      const tenia = capacidades.includes(cual);
-      toast.push({
-        tone: 'info',
-        title: `${CAPACIDAD_LABEL[cual]}: ${tenia ? 'se le quitó' : 'habilitado'}`,
-        description: tenia
-          ? 'Las carreras que lo exigen ya no se le ofrecen.'
-          : 'Desde ahora también le llegan las carreras que lo exigen.',
-      });
-    },
-    onError: () => toast.push({ tone: 'critical', title: 'No se pudo guardar el cambio' }),
-  });
-
-  const revocar = useMutation({
-    mutationFn: (deviceId: string) => api.post(`/v1/admin/drivers/devices/${deviceId}/revoke`),
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['dispositivos', driver.id] });
-      await actions.refreshDrivers();
-      toast.push({
-        tone: 'positive',
-        title: 'Dispositivo revocado',
-        description: 'Ese celular deja de recibir ofertas y su acceso caduca.',
-      });
-    },
-    onError: () => toast.push({ tone: 'critical', title: 'No se pudo revocar' }),
-  });
-
-  const vivos = (dispositivos.data ?? []).filter((d) => !d.revokedAt);
-  /*
-   * Un conductor tiene un solo celular activo (17/11/2026): entrar en otro
-   * cierra el anterior. Los cerrados se muestran debajo, en gris y sin
-   * botón, solo los últimos: sirven para ver cuándo cambió de teléfono.
-   */
-  const anteriores = (dispositivos.data ?? [])
-    .filter((d) => d.revokedAt)
-    .sort((a, b) => (b.revokedAt ?? '').localeCompare(a.revokedAt ?? ''))
-    .slice(0, 3);
-
   return (
-    <div className="space-y-5">
-      <div>
-        <SectionLabel>Gestión</SectionLabel>
-
-        <div className="mt-2 space-y-3 rounded-md border border-line p-3">
-          {gestionar && !enFicha ? (
-            <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
-              <div className="min-w-0">
-                <p className="text-base text-ink">Datos del conductor</p>
-                <p className="text-micro text-ink-muted">
-                  Nombre, celular, cédula, vencimiento de la licencia y los campos adicionales.
-                </p>
-                <p className="mt-1 text-micro text-ink-muted">
-                  Cédula:{' '}
-                  {cedula.data?.cedula ? (
-                    <span className="select-all font-mono text-base text-ink">{cedula.data.cedula}</span>
-                  ) : cedula.isLoading ? (
-                    '…'
-                  ) : driver.tieneCedula ? (
-                    'registrada, pero no se puede mostrar: escríbala de nuevo en «Editar datos».'
-                  ) : (
-                    <span className="font-medium text-ink">sin registrar</span>
-                  )}
-                </p>
-              </div>
-              <Button size="sm" variant="primary" onClick={() => setEditando(true)}>
-                Editar datos
-              </Button>
-            </div>
-          ) : null}
-          {editando ? <EditarConductor driver={driver} onCerrar={() => setEditando(false)} /> : null}
-          {gestionar ? (
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-base text-ink">Puede recibir carreras</p>
-                <p className="text-micro text-ink-muted">
-                  {driver.active
-                    ? 'Al desactivarlo deja de recibir carreras de inmediato. Una carrera en curso no se interrumpe.'
-                    : 'Está desactivado: no recibe carreras.'}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant={driver.active ? 'secondary' : 'primary'}
-                loading={cambiarActivo.isPending}
-                onClick={() => cambiarActivo.mutate(!driver.active)}
-              >
-                {driver.active ? 'Desactivar' : 'Activar'}
-              </Button>
-            </div>
-          ) : null}
-
-          {suspender ? <Suspension driver={driver} /> : null}
-
-          {gestionar ? (
-            <>
-              <div className="space-y-3 border-t border-line pt-3">
-                <div>
-                  <p className="flex items-center gap-1.5 text-base text-ink">
-                    <CreditCard className="size-3.5 shrink-0 text-ink-muted" />
-                    Medios de pago que recibe
-                  </p>
-                  <p className="text-micro text-ink-muted">
-                    Una carrera que se paga con uno de estos medios solo se le ofrece a quien lo tiene marcado. El
-                    efectivo lo reciben todos.
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {MEDIOS_ELECTRONICOS.map((c) => (
-                      <BotonDeCapacidad
-                        key={c}
-                        cual={c}
-                        activa={capacidades.includes(c)}
-                        ocupado={cambiarCapacidad.isPending}
-                        onCambiar={() => cambiarCapacidad.mutate(c)}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <p className="flex items-center gap-1.5 text-base text-ink">
-                    <Car className="size-3.5 shrink-0 text-ink-muted" />
-                    Servicios que presta
-                  </p>
-                  <p className="text-micro text-ink-muted">
-                    Llevar mascotas, domicilios de licorera y cables de inicio: solo se le ofrecen a quien los presta.
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {SERVICIOS.map((c) => (
-                      <BotonDeCapacidad
-                        key={c}
-                        cual={c}
-                        activa={capacidades.includes(c)}
-                        ocupado={cambiarCapacidad.isPending}
-                        onCambiar={() => cambiarCapacidad.mutate(c)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
-                <div className="min-w-0">
-                  <p className="text-base text-ink">Cuenta de prueba</p>
-                  <p className="text-micro text-ink-muted">
-                    {driver.esPrueba
-                      ? 'Sus carreras, ofertas y turnos no cuentan en Reportes con «No incluir pruebas».'
-                      : 'Márquela si el equipo la usa para probar la aplicación.'}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={cambiarPrueba.isPending}
-                  onClick={() => cambiarPrueba.mutate(!driver.esPrueba)}
-                >
-                  {driver.esPrueba ? 'Quitar marca' : 'Marcar'}
-                </Button>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
-                <div className="min-w-0">
-                  <p className="text-base text-ink">Código de acceso</p>
-                  <p className="text-micro text-ink-muted">
-                    Entra con {driver.tieneCedula ? 'su cédula' : 'su código de conductor (le falta la cédula)'} y este
-                    código de 6 caracteres. La sesión se cierra sola a los 15 días sin abrir turno.
-                  </p>
-                  <p className={cn('mt-0.5 text-micro', driver.codigoDeAccesoEn ? 'text-ink-muted' : 'font-medium text-danger')}>
-                    {driver.codigoDeAccesoEn
-                      ? `Generado el ${formatDateTime(driver.codigoDeAccesoEn)}${driver.codigoDeAccesoPor ? ` · ${driver.codigoDeAccesoPor}` : ''}. No se puede consultar; si lo perdió, genere otro.`
-                      : 'Todavía tiene el PIN viejo de 4 dígitos, que ya no sirve: genérele su código.'}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  icon={<KeyRound className="size-4" />}
-                  loading={reiniciarPin.isPending}
-                  onClick={() => setConfirmandoCodigo(true)}
-                >
-                  Generar código nuevo
-                </Button>
-              </div>
-              {/* Pregunta antes (03/12/2026): un clic le cerraba la sesión aunque llevara pasajero. */}
-              <Modal
-                open={confirmandoCodigo}
-                onClose={() => setConfirmandoCodigo(false)}
-                title={`¿Generar un código nuevo para ${driver.name} (${driver.code})?`}
-                footer={
-                  <>
-                    <Button variant="secondary" onClick={() => setConfirmandoCodigo(false)}>
-                      No, volver
-                    </Button>
-                    <Button
-                      variant="primary"
-                      icon={<KeyRound className="size-4" />}
-                      onClick={() => {
-                        setConfirmandoCodigo(false);
-                        reiniciarPin.mutate();
-                      }}
-                    >
-                      Generar código nuevo
-                    </Button>
-                  </>
-                }
-              >
-                <div className="space-y-3 text-base text-ink-secondary">
-                  <p>El código de ahora deja de servir y se le cierra la sesión en el celular.</p>
-                  {rideCode ? (
-                    <Banner tone="critical" icon={<Ban className="size-4" />}>
-                      Va en la carrera {rideCode}. Si sigue, la aplicación se le cierra en plena carrera.
-                    </Banner>
-                  ) : null}
-                </div>
-              </Modal>
-            </>
-          ) : null}
-        </div>
-
-        {pinNuevo ? (
-          <div className="mt-3">
-            <PinUnaVez code={driver.code} pin={pinNuevo} onCerrar={() => setPinNuevo(null)} />
-          </div>
-        ) : null}
-      </div>
-
-      {gestionar ? <VehiculosPermitidos driver={driver} /> : null}
-
+    <Caja>
       {gestionar ? (
-        <div>
-          <SectionLabel>Celular activo</SectionLabel>
-          <div className="mt-2 space-y-2">
-            {dispositivos.isLoading ? (
-              <p className="text-caption text-ink-muted">Cargando…</p>
-            ) : vivos.length === 0 ? (
-              <p className="rounded-md border border-line p-3 text-base text-ink-muted">
-                Ninguno activo. El conductor registra el suyo al entrar a la aplicación.
-              </p>
-            ) : (
-              vivos.map((d) => (
-                <div
-                  key={d.id}
-                  className="flex items-start justify-between gap-3 rounded-md border border-line p-3"
-                >
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-1.5 truncate text-base text-ink">
-                      <Smartphone className="size-3.5 shrink-0 text-ink-muted" />
-                      {/* El `label` es el user-agent: largo e ilegible entero. */}
-                      {d.label.slice(0, 48)}
-                    </p>
-                    <p className="text-micro text-ink-muted">
-                      {d.lastSeenAt ? `Visto ${formatRelative(d.lastSeenAt)}` : 'Sin actividad'}
-                      {d.recibeAvisos ? ' · recibe avisos' : ' · sin avisos'}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    loading={revocar.isPending}
-                    onClick={() => revocar.mutate(d.id)}
-                  >
-                    Revocar
-                  </Button>
-                </div>
-              ))
-            )}
-          </div>
-
-          {anteriores.length > 0 ? (
-            <div className="mt-3">
-              <p className="text-micro font-semibold uppercase tracking-[0.07em] text-ink-muted">Anteriores</p>
-              <ul className="mt-1.5 space-y-1">
-                {anteriores.map((d) => (
-                  <li key={d.id} className="flex items-center gap-1.5 truncate text-caption text-ink-muted">
-                    <Smartphone className="size-3 shrink-0" />
-                    <span className="truncate">{d.label.slice(0, 40)}</span>
-                    <span className="ml-auto shrink-0">cerrado {formatRelative(d.revokedAt!)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {eliminar ? <EliminarConductor driver={driver} rideCode={rideCode} /> : null}
-    </div>
-  );
-}
-
-/**
- * Los vehículos que el conductor puede manejar (18/11/2026). Solo abre turno
- * o cambia de carro dentro de estos; la API lo comprueba, esto solo los
- * elige. Los del listado maestro van marcados: si se quitan aquí, la próxima
- * carga del listado los vuelve a poner.
- */
-function VehiculosPermitidos({ driver }: { driver: Driver }) {
-  const toast = useToast();
-  const vehiculos = useVehiculos();
-  const actuales = (driver.moviles ?? []).map((m) => m.vehiculoId).filter((x): x is string => Boolean(x));
-  const [elegidos, setElegidos] = useState<string[]>(actuales);
-  const [editando, setEditando] = useState(false);
-
-  const cambiado =
-    elegidos.length !== actuales.length || elegidos.some((x) => !actuales.includes(x));
-  const delListado = new Set((driver.moviles ?? []).filter((m) => m.origen === 'listado').map((m) => m.vehiculoId));
-  const quitaDelListado = actuales.some((x) => delListado.has(x) && !elegidos.includes(x));
-
-  const guardar = useMutation({
-    mutationFn: () => api.post<{ placas: string[] }>(`/v1/admin/drivers/${driver.id}/vehicles`, { vehicleIds: elegidos }),
-    onSuccess: async (r) => {
-      await actions.refreshDrivers();
-      setEditando(false);
-      toast.push({
-        tone: 'positive',
-        title: 'Vehículos permitidos guardados',
-        description: r.placas.length ? `Puede manejar: ${r.placas.join(', ')}.` : 'No podrá abrir turno hasta que le asignes uno.',
-      });
-    },
-    onError: (e) =>
-      toast.push({ tone: 'critical', title: 'No se pudo guardar', description: e instanceof ApiError ? e.message : undefined }),
-  });
-
-  const moviles = driver.moviles ?? [];
-
-  return (
-    <div>
-      <SectionLabel>Vehículos que puede manejar</SectionLabel>
-      <div className="mt-2 space-y-3 rounded-md border border-line p-3">
-        {!editando ? (
-          <>
-            {moviles.length === 0 ? (
-              <Banner tone="warning" icon={<Car className="size-4" />}>
-                No tiene ninguno: no puede abrir turno hasta que le asignes uno.
-              </Banner>
-            ) : (
-              <ul className="flex flex-wrap gap-1.5">
-                {moviles.map((m) => (
-                  <li
-                    key={m.vehiculoId ?? m.placa}
-                    className={cn(
-                      'inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-0.5 font-mono text-caption',
-                      m.activo ? 'text-ink' : 'text-ink-muted line-through',
-                    )}
-                    title={m.origen === 'listado' ? 'Del listado maestro' : 'Asignado en el panel'}
-                  >
-                    {m.interno ? `${m.interno} · ${m.placa}` : m.placa}
-                    {m.origen === 'listado' ? <span className="font-sans text-micro text-ink-muted">listado</span> : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-micro text-ink-muted">
-                Solo puede abrir turno o cambiar de carro en estos. Uno inactivo aparece tachado.
-              </p>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<Car className="size-4" />}
-                onClick={() => {
-                  setElegidos(actuales);
-                  setEditando(true);
-                }}
-              >
-                Cambiar
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            <SelectorDeVehiculos
-              value={elegidos}
-              onChange={setElegidos}
-              vehiculos={vehiculos.data ?? []}
-              cargando={vehiculos.isLoading}
+        <FilaDeFicha
+          icono={<CarFront />}
+          titulo="Puede recibir carreras"
+          nota={
+            driver.active
+              ? 'Apagarlo lo deja sin ofertas, sin fecha, hasta que la oficina lo vuelva a prender. La carrera en curso sigue.'
+              : 'Está apagado: no recibe carreras hasta que lo prenda.'
+          }
+          accion={
+            <Interruptor
+              checked={driver.active}
+              disabled={cambiarActivo.isPending}
+              onChange={() => cambiarActivo.mutate(!driver.active)}
+              aria-label="Puede recibir carreras"
             />
-            {quitaDelListado ? (
-              <Banner tone="info">
-                Está quitando un vehículo que viene del listado maestro: la próxima carga del listado se lo vuelve a asignar.
-              </Banner>
-            ) : null}
-            {elegidos.length === 0 ? (
-              <Banner tone="warning">Sin ningún vehículo no podrá abrir turno.</Banner>
-            ) : null}
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="secondary" disabled={guardar.isPending} onClick={() => setEditando(false)}>
-                Cancelar
-              </Button>
-              <Button size="sm" variant="primary" disabled={!cambiado} loading={guardar.isPending} onClick={() => guardar.mutate()}>
-                Guardar
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+          }
+        />
+      ) : null}
+      {suspender ? <Suspension driver={driver} /> : null}
+      {gestionar ? (
+        <FilaDeFicha
+          icono={<FlaskConical />}
+          titulo="Cuenta de prueba"
+          nota={driver.esPrueba ? 'Sus carreras no cuentan en Reportes con «No incluir pruebas».' : 'Márquela si el equipo la usa para probar la aplicación.'}
+          accion={
+            <Interruptor
+              checked={Boolean(driver.esPrueba)}
+              disabled={cambiarPrueba.isPending}
+              onChange={() => cambiarPrueba.mutate(!driver.esPrueba)}
+              aria-label="Cuenta de prueba"
+            />
+          }
+        />
+      ) : null}
+    </Caja>
   );
 }
 
 /**
- * Eliminar al conductor: lo último de la tarjeta, aparte de lo demás, porque
- * no se puede deshacer (18/11/2026).
+ * Eliminar al conductor: lo último de la ficha, aparte, porque no se puede
+ * deshacer (18/11/2026).
  *
- * Dos pasos, como cancelar una carrera desde la PWA: el botón solo abre la
- * ventana, y ahí hay que escribir el motivo y el código del conductor. El
- * código escrito a mano es lo que evita eliminar a otro por un clic en la
- * tarjeta equivocada; la API lo vuelve a comprobar.
+ * Dos pasos: el botón solo abre la ventana, y ahí hay que escribir el motivo
+ * y el código del conductor. El código escrito a mano es lo que evita
+ * eliminar a otro por un clic equivocado; la API lo vuelve a comprobar.
  */
-function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: string }) {
+export function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: string }) {
   const toast = useToast();
   const [abierta, setAbierta] = useState(false);
   const [motivo, setMotivo] = useState('');
@@ -965,7 +818,7 @@ function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: st
       }),
     onSuccess: async (r) => {
       cerrar();
-      // Al refrescar desaparece de la lista y la tarjeta se cierra sola.
+      // Al refrescar desaparece de la lista y la ficha dice que no existe.
       await actions.refreshDrivers();
       toast.push({
         tone: 'positive',
@@ -976,24 +829,24 @@ function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: st
             : 'No tenía carreras ni turnos: se borró por completo.',
       });
     },
-    onError: (e) =>
-      setError((e instanceof ApiError && e.message) || 'No se pudo eliminar. Intente de nuevo.'),
+    onError: (e) => setError((e instanceof ApiError && e.message) || 'No se pudo eliminar. Intente de nuevo.'),
   });
 
   return (
-    <div>
-      <SectionLabel>Eliminar conductor</SectionLabel>
-      <div className="tone-critical mt-2 flex items-center justify-between gap-3 rounded-md border border-[var(--tone-line)] p-3">
-        <div className="min-w-0">
-          <p className="text-base text-ink">Dar de baja definitiva</p>
-          <p className="text-micro text-ink-muted">
-            Sale de Flota, pierde el acceso y se borran sus datos personales. No se puede deshacer.
-          </p>
-        </div>
-        <Button size="sm" variant="danger" icon={<Trash2 className="size-4" />} onClick={() => setAbierta(true)}>
-          Eliminar
-        </Button>
-      </div>
+    <>
+      <Caja peligro>
+        <FilaDeFicha
+          peligro
+          icono={<Trash2 />}
+          titulo="Eliminar conductor"
+          nota="Definitivo: sale de Flota, pierde el acceso y se borran sus datos personales. Pide motivo y escribir su código."
+          accion={
+            <Button size="sm" variant="danger" icon={<Trash2 className="size-4" />} onClick={() => setAbierta(true)}>
+              Eliminar…
+            </Button>
+          }
+        />
+      </Caja>
 
       <Modal
         open={abierta}
@@ -1072,38 +925,7 @@ function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: st
           ) : null}
         </div>
       </Modal>
-    </div>
+    </>
   );
 }
 
-/** Una capacidad del conductor: prendida se ve llena; un clic la cambia. */
-function BotonDeCapacidad({
-  cual,
-  activa,
-  ocupado,
-  onCambiar,
-}: {
-  cual: Capacidad;
-  activa: boolean;
-  ocupado: boolean;
-  onCambiar: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={activa}
-      disabled={ocupado}
-      onClick={onCambiar}
-      className={
-        'inline-flex h-9 items-center gap-1.5 rounded-full border-2 px-3.5 text-base font-medium transition-colors duration-150 disabled:opacity-60 ' +
-        (activa
-          ? 'border-ink bg-ink text-on-ink'
-          : 'border-line bg-surface text-ink-secondary hover:border-line-strong')
-      }
-    >
-      {activa ? <Check className="size-4" /> : null}
-      {CAPACIDAD_LABEL[cual]}
-    </button>
-  );
-}

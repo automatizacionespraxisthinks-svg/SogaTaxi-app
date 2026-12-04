@@ -8,8 +8,8 @@ import { Button, cn } from '@tax/ui';
  *
  * Es del cliente, no de la carrera, y solo la ve la oficina: no le llega al
  * conductor ni al cliente. Aparece al digitar el celular y se edita ahí
- * mismo. Ocupa un renglón; crece a tres mientras se escribe, para no
- * quitarle vista al resto del formulario.
+ * mismo, con un clic (Tab la salta). Ocupa un renglón; crece a tres mientras
+ * se escribe, para no quitarle vista al resto del formulario.
  */
 
 export interface NotaGuardada {
@@ -36,7 +36,10 @@ export function NotaDelCliente({
   guardando,
   onCambiar,
   onGuardar,
+  compacta = false,
 }: {
+  /** En una línea pequeña: se abre con un clic. */
+  compacta?: boolean;
   /** Lo que hay escrito ahora. */
   valor: string;
   /** Lo último que quedó guardado; nulo si el cliente no tiene nota. */
@@ -46,8 +49,35 @@ export function NotaDelCliente({
   onGuardar: () => void;
 }) {
   const [enfocada, setEnfocada] = useState(false);
+  const [abrir, setAbrir] = useState(false);
+  // Cada vez que se abre o se cierra «Más opciones», vuelve a su forma de esa vez.
+  const [eraCompacta, setEraCompacta] = useState(compacta);
+  if (eraCompacta !== compacta) {
+    setEraCompacta(compacta);
+    setAbrir(false);
+  }
   const cambiada = valor.trim() !== (guardada?.texto ?? '');
   const autor = guardada ? autorDeLaNota(guardada) : null;
+
+  /*
+   * Con «Más opciones» abierto (04/12/2026) la nota baja a una línea pequeña,
+   * para que Nueva carrera quepa entera. Un clic la vuelve a abrir.
+   */
+  if (compacta && !enfocada && !cambiada && !abrir) {
+    return (
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={() => setAbrir(true)}
+        className="mt-1.5 flex w-full items-center gap-1.5 text-left text-caption text-ink-muted hover:text-ink"
+        title="Abrir la nota del cliente"
+      >
+        <Lock className="size-3 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">{valor.trim() || 'Sin nota de este cliente'}</span>
+        {autor ? <span className="shrink-0">{autor}</span> : null}
+      </button>
+    );
+  }
 
   return (
     <div className="tone-neutral mt-2 flex items-start gap-2 rounded-md border border-[var(--tone-line)] bg-[var(--tone-bg)] px-2.5 py-1.5">
@@ -55,6 +85,11 @@ export function NotaDelCliente({
       <div className="min-w-0 flex-1">
         <textarea
           aria-label="Nota de este cliente, solo para la oficina"
+          // Fuera del recorrido con Tab (04/12/2026): de «Nombre» se pasa
+          // directo a la dirección; antes la dirección caía en la nota.
+          tabIndex={-1}
+          // Abierta desde la línea pequeña: el cursor queda ya en ella.
+          autoFocus={abrir}
           value={valor}
           rows={enfocada ? 3 : 1}
           maxLength={TOPE_DE_LA_NOTA}

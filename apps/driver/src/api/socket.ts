@@ -43,7 +43,8 @@ export interface RideChangedPush {
 
 export interface DriverSocketHandlers {
   onOffer: (offer: OfferPush) => void;
-  onOfferRevoked: (rideId: string) => void;
+  /** `tomada`: otro conductor la aceptó; si no, la oficina la canceló o la retiró. */
+  onOfferRevoked: (rideId: string, tomada: boolean) => void;
   onRideChanged: (event: RideChangedPush) => void;
   /** Le cerraron el turno sin pedirlo (relevo o suspensión), con el motivo. */
   onShiftClosed: (motivo: string) => void;
@@ -159,8 +160,8 @@ export function connectDriverSocket(handlers: DriverSocketHandlers): () => void 
   socket.on('connect_error', () => handlers.onConnectionChange(false));
 
   socket.on('ride:offer', handlers.onOffer);
-  socket.on('ride:offer_revoked', (event: { rideId: string }) =>
-    handlers.onOfferRevoked(event.rideId),
+  socket.on('ride:offer_revoked', (event: { rideId: string; motivo?: string }) =>
+    handlers.onOfferRevoked(event.rideId, event.motivo === 'tomada'),
   );
   socket.on('ride:changed', handlers.onRideChanged);
   socket.on('message:new', handlers.onMessage);

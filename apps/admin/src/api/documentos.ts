@@ -185,8 +185,11 @@ export function guardarValor(entrada: { entidad: Entidad; de: string; clave: str
  * La fecha como la digite la oficina: `15/03/2027`, `15-3-27`, `150327` o
  * `2027-03-15`. Devuelve `AAAA-MM-DD`; `''` si está vacía; `null` si lo que
  * hay escrito no es una fecha que exista.
+ *
+ * Con `pasado` (nacimientos), el año de dos cifras que caería en el futuro
+ * es del siglo anterior: `150380` es 1980, no 2080.
  */
-export function leerFecha(texto: string): string | '' | null {
+export function leerFecha(texto: string, { pasado = false }: { pasado?: boolean } = {}): string | '' | null {
   const t = texto.trim();
   if (!t) return '';
   const real = (a: number, m: number, d: number) => {
@@ -195,7 +198,11 @@ export function leerFecha(texto: string): string | '' | null {
       ? `${String(a).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
       : null;
   };
-  const anio = (s: string) => (s.length === 2 ? 2000 + Number(s) : Number(s));
+  const anio = (s: string) => {
+    if (s.length !== 2) return Number(s);
+    const a = 2000 + Number(s);
+    return pasado && a > new Date().getFullYear() ? a - 100 : a;
+  };
   let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(t);
   if (m) return real(Number(m[1]), Number(m[2]), Number(m[3]));
   m = /^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{2}|\d{4})$/.exec(t);
