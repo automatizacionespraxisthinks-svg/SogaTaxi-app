@@ -360,7 +360,11 @@ function FilaDeConductor({
             {DRIVER_STATUS_LABEL[driver.status]}
           </StatusPill>
         )}
-        {sinSenal ? <span className="mt-0.5 block text-micro text-danger">Sin señal de GPS</span> : null}
+        {sinSenal ? (
+          <span className="mt-0.5 block text-micro text-danger">
+            {driver.appEnSegundoPlano ? 'App en segundo plano' : 'Sin señal de GPS'}
+          </span>
+        ) : null}
         {driver.vehicle.active === false ? <span className="mt-0.5 block text-micro text-danger">Vehículo inactivo</span> : null}
       </td>
       <td className="tnum px-3 py-2 text-right">

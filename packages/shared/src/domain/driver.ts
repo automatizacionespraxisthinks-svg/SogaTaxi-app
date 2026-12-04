@@ -43,6 +43,8 @@ export interface Driver {
   position?: Point;
   /** Antigüedad de la posición en segundos; >60 s descarta al candidato (§5.2). */
   positionAgeSeconds?: number;
+  /** La PWA avisó que el conductor salió de ella: la ubicación no llega por eso, no por el GPS. */
+  appEnSegundoPlano?: boolean;
   /** Si sigue trabajando. Un conductor inactivo no entra en ninguna oleada. */
   active: boolean;
   /** Cuenta con la que el equipo prueba; Reportes la puede dejar fuera. */

@@ -22,6 +22,8 @@ const positionSchema = z.object({
 
 const shiftSchema = z.object({ plate: z.string().min(5).max(10) });
 
+const pantallaSchema = z.object({ visible: z.boolean() });
+
 /** Endpoints de la PWA del conductor sobre su turno y su posición. */
 @Controller('v1/driver')
 @UseGuards(DriverGuard)
@@ -188,6 +190,20 @@ export class FleetController {
       accuracyMeters: body.accuracyMeters,
     });
     this.realtime.driverMoved(driver.id, body.point.lat, body.point.lng);
+    return { ok: true };
+  }
+
+  /**
+   * La PWA salió de la pantalla o volvió a ella (04/12/2026): el panel dice
+   * «App en segundo plano» en vez de «Sin señal de GPS». Ver
+   * `FleetService.marcarPantalla`.
+   */
+  @Post('pantalla')
+  async pantalla(
+    @Req() request: FastifyRequest,
+    @Body(zodBody(pantallaSchema)) body: z.infer<typeof pantallaSchema>,
+  ) {
+    await this.fleet.marcarPantalla(requireDriver(request).id, body.visible);
     return { ok: true };
   }
 }

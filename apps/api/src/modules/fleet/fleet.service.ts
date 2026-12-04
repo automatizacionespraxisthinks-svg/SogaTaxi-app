@@ -60,6 +60,8 @@ const HOY_EN_SOGAMOSO = sql`(now() at time zone 'America/Bogota')::date`;
 /** Cuánto se recuerda el turno abierto al recibir posiciones (ver `recordPosition`). */
 /** Sin ubicaciones por más de esto cuenta como hueco sin señal. */
 const HUECO_SIN_SENAL_MS = 30_000;
+/** Una posición que llega hasta esto después de salir de la PWA iba en camino: no quiere decir que volvió. */
+const MARGEN_SEGUNDO_PLANO_MS = 10_000;
 /** Por cuánto tiempo, tras volver la señal, el hueco sigue sirviendo de piso. */
 const HUECO_RECIENTE_MS = 30 * 60_000;
 const TURNO_EN_CACHE_MS = 60_000;
@@ -176,6 +178,8 @@ export interface DriverWithPosition {
   vehicleActive: boolean | null;
   position?: { lat: number; lng: number };
   positionAgeSeconds?: number;
+  /** La PWA avisó que salió de la pantalla y desde entonces no llega ubicación: ver `marcarPantalla`. */
+  appEnSegundoPlano?: boolean;
 }
 
 /**
@@ -1264,6 +1268,27 @@ export class FleetService {
     return Number(at);
   }
 
+  /**
+   * La PWA avisa cuando el conductor sale de ella y cuando vuelve
+   * (04/12/2026). Una PWA no puede leer el GPS tapada, así que el panel
+   * marcaba «Sin señal de GPS» a quien solo había abierto WhatsApp; con esto
+   * dice «App en segundo plano». El APK no lo usa: sigue mandando la
+   * ubicación en segundo plano.
+   *
+   * Se guarda en el mismo hash de la posición, que se borra al cerrar el
+   * turno. Sin hash (todavía sin ninguna posición) no se marca nada, para no
+   * dejar una clave sin caducidad.
+   */
+  async marcarPantalla(driverId: string, visible: boolean): Promise<void> {
+    const clave = redisKeys.driverMeta(driverId);
+    if (visible) {
+      await this.redis.hdel(clave, 'fondoDesde');
+      return;
+    }
+    if (!(await this.redis.exists(clave))) return;
+    await this.redis.hset(clave, { fondoDesde: String(Date.now()) });
+  }
+
   /** Antigüedad en segundos de la última posición conocida. */
   async positionAgeSeconds(driverId: string): Promise<number | null> {
     const at = await this.redis.hget(redisKeys.driverMeta(driverId), 'at');
@@ -1478,7 +1503,7 @@ export class FleetService {
     // Un pipeline para las antigüedades: igual que arriba, una ida en vez de
     // una por conductor.
     const pipeline = this.redis.pipeline();
-    for (const id of ids) pipeline.hget(redisKeys.driverMeta(id), 'at');
+    for (const id of ids) pipeline.hmget(redisKeys.driverMeta(id), 'at', 'fondoDesde');
     const ages = await pipeline.exec();
 
     /*
@@ -1554,7 +1579,7 @@ export class FleetService {
 
     return rows.map(({ suspendidoHasta, motivoSuspension, ...row }, index) => {
       const position = positions[index];
-      const recordedAt = ages?.[index]?.[1] as string | null | undefined;
+      const [recordedAt, fondoDesde] = (ages?.[index]?.[1] as (string | null)[] | null | undefined) ?? [];
       // Una suspensión cumplida no se manda: para el panel ya no existe.
       const suspendido = suspendidoHasta && sigueSuspendido(suspendidoHasta) ? suspendidoHasta : undefined;
 
@@ -1570,6 +1595,14 @@ export class FleetService {
             ? { lat: Number(position[1]), lng: Number(position[0]) }
             : undefined,
         positionAgeSeconds: recordedAt ? Math.round((now - Number(recordedAt)) / 1000) : undefined,
+        /*
+         * Solo si después de salir no llegó otra posición: una que llegue
+         * más tarde (con margen para la que iba en camino al taparse) quiere
+         * decir que volvió aunque el aviso de vuelta se haya perdido.
+         */
+        appEnSegundoPlano: Boolean(
+          fondoDesde && (!recordedAt || Number(fondoDesde) >= Number(recordedAt) - MARGEN_SEGUNDO_PLANO_MS),
+        ),
       };
     });
   }

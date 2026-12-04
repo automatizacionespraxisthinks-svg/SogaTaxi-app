@@ -899,6 +899,24 @@ export function App() {
     };
   }, [enTurno]);
 
+  /*
+   * Avisar a la oficina cuándo sale el conductor de la aplicación
+   * (04/12/2026). Tapada, la PWA no puede leer el GPS (ver arriba), y el panel
+   * mostraba «Sin señal de GPS» a quien solo había abierto WhatsApp; con este
+   * aviso dice «App en segundo plano». Un `fetch` normal y no `keepalive`: al
+   * taparse la página sigue viva unos segundos, y `keepalive` con encabezado
+   * de sesión no sale en todos los navegadores.
+   */
+  useEffect(() => {
+    if (!enTurno) return;
+    const avisar = () => {
+      void api.post('/v1/driver/pantalla', { visible: document.visibilityState === 'visible' }).catch(() => undefined);
+    };
+    avisar();
+    document.addEventListener('visibilitychange', avisar);
+    return () => document.removeEventListener('visibilitychange', avisar);
+  }, [enTurno]);
+
   /* --- comandos ------------------------------------------------------------ */
 
   /*
