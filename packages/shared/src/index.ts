@@ -11,6 +11,9 @@ export * from './domain/lugares';
 export {
   cuadraDe,
   leerDireccion,
+  leerSinTipoDeVia,
+  leerEsquinaAbierta,
+  type NumeroDeVia,
   leerVia,
   mismaVia,
   mismoCruce,

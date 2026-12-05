@@ -52,6 +52,14 @@ export interface DireccionLeida {
   puerta?: number;
   /** La otra vía de una esquina: «calle 12 con carrera 10». */
   esquina?: ViaLeida;
+  /**
+   * `true` cuando el tipo de la otra vía no se escribió y se supuso
+   * (05/12/2026): en «calle 13 con 10» se supone la carrera 10, que es lo que
+   * cruza una calle en la cuadrícula. El callejero, si esa esquina no existe,
+   * prueba con la vía número 10 que sí la cruce (una transversal, una
+   * diagonal).
+   */
+  esquinaSupuesta?: boolean;
   /** Lo que se le pregunta a Google: solo la dirección, en palabras completas. */
   nucleo: string;
 }
@@ -66,11 +74,11 @@ const VIAS: { tipo: TipoDeVia; formas: string[]; conNumero: boolean }[] = [
   { tipo: 'avenida carrera', formas: ['avenida carrera', 'av carrera', 'avda carrera', 'av cra', 'av kra', 'ak'], conNumero: true },
   {
     tipo: 'carrera',
-    formas: ['carreras', 'carrera', 'carrerra', 'carrrera', 'carerra', 'carera', 'carrea', 'carreara', 'karrera', 'kra', 'krr', 'kr', 'cra', 'crr', 'cr', 'k'],
+    formas: ['carreras', 'carrera', 'carrerra', 'carrrera', 'carerra', 'carera', 'carrea', 'carreara', 'karrera', 'carr', 'krra', 'kra', 'krr', 'kr', 'crra', 'cra', 'crr', 'cr', 'k'],
     conNumero: true,
   },
-  { tipo: 'calle', formas: ['calles', 'calle', 'callle', 'cale', 'kalle', 'clle', 'cll', 'call', 'cl', 'c'], conNumero: true },
-  { tipo: 'diagonal', formas: ['diagonales', 'diagonal', 'diag', 'dgl', 'dg'], conNumero: true },
+  { tipo: 'calle', formas: ['calles', 'callee', 'calle', 'callle', 'calee', 'cale', 'kalle', 'clle', 'cll', 'call', 'cl', 'c'], conNumero: true },
+  { tipo: 'diagonal', formas: ['diagonales', 'diagonal', 'diagona', 'diagina', 'diag', 'dgl', 'dg'], conNumero: true },
   {
     tipo: 'transversal',
     formas: ['transversales', 'transversal', 'tranversal', 'transverzal', 'trasversal', 'transv', 'trans', 'trv', 'tv', 'tr'],
@@ -96,6 +104,83 @@ const NO_ES_VIA_DESPUES_DE =
 
 const sinTildes = (texto: string) => texto.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
+/*
+ * Los números escritos en palabras (05/12/2026): «calle 13 con décima»,
+ * «calle trece con carrera 10», «carrera once # 13-25». Se dicen así por
+ * teléfono y la operadora los escribe tal cual. Van del 1 al 99, en ordinal
+ * y en cardinal, con las variantes que se oyen («setima», «diez y seis»,
+ * «veintiun»). Solo se convierten detrás de una vía o de un conector, y
+ * nunca si les sigue «de»: «Primero de Mayo», «Once de Noviembre» y
+ * «Veinte de Julio» son barrios, no vías.
+ */
+const UNIDADES = ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve'];
+const DECENAS: Record<number, string> = { 3: 'treinta', 4: 'cuarenta', 5: 'cincuenta', 6: 'sesenta', 7: 'setenta', 8: 'ochenta', 9: 'noventa' };
+const ORDINALES_UNIDAD = ['', 'primer', 'segund', 'tercer', 'cuart', 'quint', 'sext', 'septim', 'octav', 'noven'];
+const ORDINALES_DECENA: Record<number, string> = { 1: 'decim', 2: 'vigesim', 3: 'trigesim', 4: 'cuadragesim', 5: 'quincuagesim', 6: 'sexagesim', 7: 'septuagesim', 8: 'octogesim', 9: 'nonagesim' };
+
+function numerosEnPalabras(): Map<string, number> {
+  const m = new Map<string, number>();
+  const pon = (n: number, ...formas: string[]) => formas.forEach((f) => m.set(f, n));
+  // Cardinales.
+  UNIDADES.forEach((u, i) => i && pon(i, u));
+  pon(10, 'diez');
+  pon(11, 'once');
+  pon(12, 'doce');
+  pon(13, 'trece');
+  pon(14, 'catorce');
+  pon(15, 'quince');
+  for (let i = 6; i <= 9; i++) pon(10 + i, `dieci${UNIDADES[i]}`, `diez y ${UNIDADES[i]}`);
+  pon(16, 'dieciseis');
+  pon(20, 'veinte');
+  for (let i = 1; i <= 9; i++) pon(20 + i, `veinti${UNIDADES[i]}`, `veinte y ${UNIDADES[i]}`);
+  pon(21, 'veintiun', 'veintiuna');
+  for (const [d, nombre] of Object.entries(DECENAS)) {
+    const decena = Number(d) * 10;
+    pon(decena, nombre);
+    for (let i = 1; i <= 9; i++) pon(decena + i, `${nombre} y ${UNIDADES[i]}`);
+    pon(decena + 1, `${nombre} y un`, `${nombre} y una`);
+  }
+  // Ordinales, en femenino y masculino: «décima», «décimo».
+  const ord = (n: number, raiz: string) => pon(n, `${raiz}a`, `${raiz}o`);
+  ORDINALES_UNIDAD.forEach((r, i) => i && ord(i, r));
+  pon(1, 'primer');
+  pon(3, 'tercer');
+  pon(7, 'setima', 'setimo');
+  pon(11, 'undecima', 'undecimo', 'onceava', 'onceavo', 'decima primera', 'decimo primero', 'decimoprimera', 'decimoprimero');
+  pon(12, 'duodecima', 'duodecimo', 'doceava', 'doceavo', 'decima segunda', 'decimo segundo', 'decimosegunda', 'decimosegundo');
+  for (const [d, raiz] of Object.entries(ORDINALES_DECENA)) {
+    const decena = Number(d) * 10;
+    ord(decena, raiz);
+    for (let i = 1; i <= 9; i++) {
+      if (decena === 10 && i <= 2) continue;
+      const u = ORDINALES_UNIDAD[i];
+      for (const g of ['a', 'o']) {
+        pon(decena + i, `${raiz}${g} ${u}${g}`, `${raiz}${g}${u}${g}`);
+      }
+    }
+  }
+  return m;
+}
+
+const NUMEROS_EN_PALABRAS = numerosEnPalabras();
+const PALABRAS_DE_NUMERO = [...NUMEROS_EN_PALABRAS.keys()].sort((a, b) => b.length - a.length).map((p) => p.replace(/ /g, '\\s+')).join('|');
+
+/** Todas las formas de escribir una vía (con más de una letra) y los conectores de una esquina. */
+const ANTES_DE_UN_NUMERO = [
+  ...new Set(VIAS.flatMap((v) => v.formas).filter((f) => f.length > 1)),
+  'con', 'x', 'y', 'por', 'esquina', 'esq', 'entre', 'la',
+]
+  .sort((a, b) => b.length - a.length)
+  .map((f) => f.replace(/ /g, '\\.?\\s+'))
+  .join('|');
+
+function palabrasANumeros(t: string): string {
+  return t.replace(
+    new RegExp(`\\b((?:${ANTES_DE_UN_NUMERO})\\.?\\s+)(${PALABRAS_DE_NUMERO})\\b(?!\\s+de\\b)`, 'g'),
+    (_todo, antes: string, palabras: string) => `${antes}${NUMEROS_EN_PALABRAS.get(palabras.replace(/\s+/g, ' ')) ?? palabras}`,
+  );
+}
+
 /**
  * La dirección con las abreviaturas en palabras completas, en minúsculas y
  * sin tildes: «Kra. 11 N° 14 – 20» → «carrera 11 # 14-20».
@@ -105,6 +190,26 @@ export function normalizarDireccion(texto: string): string {
 
   // Guiones largos.
   t = t.replace(/[‐-―−]/g, '-');
+
+  /*
+   * El número ordinal en cifras (05/12/2026): «Carrera 7ª», «10ª A», «10ma»,
+   * «1ra», «2da», «3er». Es el mismo número: la marca se quita. «13a» no se
+   * toca, porque ahí la «a» es la letra de la vía. «N.º» y «N°» son el signo
+   * de número y van aparte, más abajo.
+   */
+  t = t.replace(/(\d)\s*ª/g, '$1 ');
+  t = t.replace(/(\d)[º°](?=\s*[a-h]?\s*(?:$|[^a-z0-9]|bis|sur|este|con|y|x))/g, '$1 ');
+  t = t.replace(/\b(\d{1,2})(?:er|ro|ra|do|da|to|ta|mo|ma|vo|va|no|na)\b/g, '$1');
+
+  // Los números escritos en palabras, a cifras. Dos pasadas: en «calle
+  // trece con decima» el «con» de la segunda queda libre tras la primera.
+  t = palabrasANumeros(t);
+  t = palabrasANumeros(t);
+  /*
+   * «16-17Sur» (05/12/2026): el sur pegado al número se perdía, y la casa
+   * caía en la calle 16 del norte, a 4 km.
+   */
+  t = t.replace(/(\d)(sur|este|norte|oeste)\b/g, '$1 $2');
 
   // Las vías. Una forma pegada al número también cuenta: «k11», «cl12».
   for (const via of VIAS) {
@@ -119,13 +224,39 @@ export function normalizarDireccion(texto: string): string {
     }
   }
 
+  /*
+   * La letra de la vía con guion o la «S» de sur (05/12/2026): «calle 13-a
+   * # 10-25» es la 13A; «Calle 22 S # 4-10» es la 22 Sur.
+   */
+  t = t.replace(new RegExp(`\\b((?:${TIPOS})\\s+\\d{1,3})\\s*-\\s*([a-h])\\b(?!\\s*-?\\s*\\d)`, 'g'), '$1$2');
+  t = t.replace(new RegExp(`\\b((?:${TIPOS})\\s+\\d{1,3}(?:\\s*[a-h](?![a-z]))?(?:\\s*bis)?)\\s+s\\b(?=\\s*(?:$|[#,.;-]|\\d|con\\b|n\\b|no\\b))`, 'g'), '$1 sur');
+
   // El signo de número, solo detrás del número de la vía: «carrera 11 No 14»,
   // «11a N° 14», «11 nro. 14». «Manzana N 4» no lleva vía delante y no cambia.
-  t = t.replace(new RegExp(`((?:${TIPOS})\\s+\\d{1,3}(?:\\s*[a-h](?![a-z]))?(?:\\s*bis)?(?:\\s*[a-h](?![a-z]))?(?:\\s+(?:sur|este|norte|oeste))?)\\s*(?:n\\s*[°º]|nro|num|numero|no|n)\\s*\\.?\\s*(?=\\d)`, 'g'), '$1 # ');
+  t = t.replace(new RegExp(`((?:${TIPOS})\\s+\\d{1,3}(?:\\s*[a-h](?![a-z]))?(?:\\s*bis)?(?:\\s*[a-h](?![a-z]))?(?:\\s+(?:sur|este|norte|oeste))?)\\s*(?:n\\s*\\.?\\s*[°º]|nro|num|numero|no|n)\\s*\\.?\\s*(?=\\d)`, 'g'), '$1 # ');
   t = t.replace(/[°º]/g, ' ');
 
   // Una esquina: «calle 12 x carrera 10», «cl 12 y kr 10», «calle 12 & carrera 10».
-  t = t.replace(new RegExp(`\\s*(?:\\bx\\b|\\by\\b|&|\\bcon\\b|\\besquina(?:\\s+con)?\\b|\\besq\\b\\.?(?:\\s+con)?)\\s*(?=(?:${TIPOS})\\s+\\d)`, 'g'), ' con ');
+  t = t.replace(new RegExp(`\\s*(?:\\bx\\b|\\by\\b|&|\\bcon\\b|\\bpor\\b|\\besquina(?:\\s+con)?\\b|\\besq\\b\\.?(?:\\s+con)?)\\s*(?=(?:${TIPOS})\\s+\\d)`, 'g'), ' con ');
+
+  /*
+   * Y con la otra vía solo por su número (05/12/2026): «calle 13 x 10»,
+   * «calle 13 y 10», «calle 13 por la 10», «calle 13 esquina con 10». Solo
+   * justo detrás de una vía: el «y» de «entre 13 y 14» no cambia.
+   */
+  t = t.replace(
+    new RegExp(`(\\b(?:${TIPOS})\\s+\\d{1,3}(?:\\s*[a-h](?![a-z]))?(?:\\s*bis)?(?:\\s*[a-h](?![a-z]))?(?:\\s+(?:sur|este|norte|oeste))?)\\s*(?:\\bx\\b|\\by\\b|&|\\bpor\\b|\\besquina(?:\\s+con)?\\b|\\besq\\b\\.?(?:\\s+con)?)\\s*(?:la\\s+)?(?=\\d)`, 'g'),
+    '$1 con ',
+  );
+  /*
+   * Dos vías seguidas, sin nada entre ellas, son una esquina: «calle 13
+   * carrera 10», «cl13 k10». Con número de puerta detrás no: «calle 13
+   * carrera 10 # 5-20» no se lee como esquina.
+   */
+  t = t.replace(
+    new RegExp(`(\\b(?:${TIPOS})\\s+\\d{1,3}(?:\\s*[a-h](?![a-z]))?(?:\\s*bis)?(?:\\s*[a-h](?![a-z]))?(?:\\s+(?:sur|este|norte|oeste))?)\\s+(?=(?:${TIPOS})\\s+\\d{1,3}(?:\\s*[a-h](?![a-z]))?(?:\\s*bis)?(?:\\s+(?:sur|este))?\\s*(?:$|[,.;]|\\s+[a-z]))`, 'g'),
+    '$1 con ',
+  );
 
   // «14 - 20» → «14-20» y «#14» → «# 14».
   t = t.replace(/(\d[a-z]?)\s*-\s*(?=\d)/g, '$1-');
@@ -139,8 +270,15 @@ export function normalizarDireccion(texto: string): string {
  * y sur o este. El punto cardinal solo cuenta si va antes del «#» o al final:
  * en «Cra 11 # 14-20 este es el portón», «este» no es el oriente.
  */
-const CARDINAL_DE_VIA = '(?:\\s+(sur|este|norte|oeste)(?=\\s*(?:$|[,.;#\\d-])))?';
-const VIA = `(${TIPOS})\\s+(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?(?:\\s*([a-h])(?![a-z]))?${CARDINAL_DE_VIA}`;
+const CARDINAL_DE_VIA = '(?:\\s+(sur|este|norte|oeste)(?=\\s*(?:$|[,.;#\\d-]|con\\b)))?';
+/*
+ * La letra puede llevar una segunda letra o un número pegado (05/12/2026):
+ * en Sogamoso hay «Carrera 11A1», «Carrera 10ª A2» y «Calle 2AD». Solo si
+ * detrás viene el «#», «con», «bis», sur/este o el final: en «calle 13a1-25»
+ * el 1 es la vía que cruza, no parte de la letra.
+ */
+const LETRA_DE_VIA = '([a-h](?:[1-3a-h](?=\\s*(?:#|$|[,.;]|con\\b|bis\\b|sur\\b|este\\b)))?)(?![a-z])';
+const VIA = `(${TIPOS})\\s+(\\d{1,3})(?!\\d)(?:\\s*${LETRA_DE_VIA})?(?:\\s*(bis)\\b)?(?:\\s*([a-h])(?![a-z]))?${CARDINAL_DE_VIA}`;
 
 function viaDe(m: RegExpExecArray, desde: number): ViaLeida {
   const letra = m[desde + 2] ?? m[desde + 4];
@@ -190,7 +328,7 @@ export function leerDireccion(texto: string): DireccionLeida | null {
    * «calle 19 # 17-15» y se aceptaba una respuesta en la 17, a media cuadra.
    */
   const placa = new RegExp(
-    `\\b${VIA}\\s*(?:#|-)?\\s*(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?\\s*(?:-|\\s)\\s*(\\d{1,4})(?!\\d)(?:\\s+(sur|este)(?=\\s*(?:$|[,.;])))?`,
+    `\\b${VIA}\\s*(?:#|-)?\\s*(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?\\s*(?:-|\\s)\\s*(\\d{1,4})(?!\\d)(?:\\s+(sur\\b|este(?=\\s*(?:$|[,.;]))))?`,
   ).exec(t);
   if (placa) {
     const via = viaDe(placa, 1);
@@ -209,7 +347,7 @@ export function leerDireccion(texto: string): DireccionLeida | null {
    * «Carrera 11 entre calles 14 y 15»: la cuadra va de una esquina a la otra;
    * se ubica en la primera y el conductor lee el resto en la dirección.
    */
-  const entre = new RegExp(`\\b${VIA}\\s+entre\\s+(?:(${TIPOS})\\s+)?(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?\\s+(?:y|con)\\s+`).exec(t);
+  const entre = new RegExp(`\\b${VIA}\\s+entre\\s+(?:la\\s+)?(?:(${TIPOS})\\s+)?(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?\\s+(?:y|con)\\s+`).exec(t);
   if (entre) {
     const via = viaDe(entre, 1);
     const tipo = (entre[7] as TipoDeVia | undefined) ?? QUE_CRUZA[via.tipo];
@@ -221,12 +359,67 @@ export function leerDireccion(texto: string): DireccionLeida | null {
   if (esquina) return esquinaDe(viaDe(esquina, 1), viaDe(esquina, 7));
 
   // «Calle 12 con 10»: la otra vía sin nombre es la que cruza.
-  const conNumero = new RegExp(`\\b${VIA}\\s+con\\s+(?:la\\s+)?(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?!\\s*-)`).exec(t);
+  const conNumero = new RegExp(`\\b${VIA}\\s+con\\s+(?:la\\s+)?(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?(?!\\s*-)`).exec(t);
   if (conNumero) {
     const via = viaDe(conNumero, 1);
+    const otra = { numero: Number(conNumero[7]), ...(conNumero[8] ? { letra: conNumero[8] } : {}), ...(conNumero[9] ? { bis: true } : {}) };
     const tipo = QUE_CRUZA[via.tipo];
-    if (tipo) return esquinaDe(via, { tipo, numero: Number(conNumero[7]), ...(conNumero[8] ? { letra: conNumero[8] } : {}) });
+    if (tipo) return { ...esquinaDe(via, { tipo, ...otra }), esquinaSupuesta: true };
+    // «Diagonal 3 con 2»: no se sabe qué vía la cruza; ver leerEsquinaAbierta.
   }
+  return null;
+}
+
+/**
+ * Una diagonal, transversal o avenida con la otra vía solo por su número
+ * (05/12/2026): «diagonal 3 con 2». `leerDireccion` no la lee, para que
+ * Google no adivine el tipo; el callejero busca qué vía número 2 cruza la
+ * diagonal 3 y solo la ubica si hay una sola.
+ */
+export function leerEsquinaAbierta(texto: string): { via: ViaLeida; otra: NumeroDeVia } | null {
+  const t = normalizarDireccion(texto);
+  if (new RegExp(`\\b${VIA}\\s+con\\s+${VIA}`).test(t)) return null;
+  const m = new RegExp(`\\b${VIA}\\s+con\\s+(?:la\\s+)?(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?(?!\\s*-)`).exec(t);
+  if (!m) return null;
+  const via = viaDe(m, 1);
+  if (QUE_CRUZA[via.tipo]) return null;
+  return { via, otra: { numero: Number(m[7]), ...(m[8] ? { letra: m[8] } : {}), ...(m[9] ? { bis: true } : {}) } };
+}
+
+/** Una vía nombrada solo por su número: «13», «10a», «17 bis». */
+export interface NumeroDeVia {
+  numero: number;
+  letra?: string;
+  bis?: boolean;
+}
+
+/**
+ * Una dirección que no dice si es calle o carrera (05/12/2026): «la 13 con
+ * 10», «13 x 10», «13 # 10-25». Por teléfono se dice así a menudo. No se
+ * adivina: el callejero prueba las dos lecturas («calle 13 con carrera 10» y
+ * «carrera 13 con calle 10») y solo si existe una de las dos se ubica; si
+ * existen las dos, hay que preguntar cuál es.
+ */
+export function leerSinTipoDeVia(
+  texto: string,
+): { forma: 'esquina'; a: NumeroDeVia; b: NumeroDeVia } | { forma: 'placa'; a: NumeroDeVia; cruce: NumeroDeVia; puerta: number } | null {
+  const t = normalizarDireccion(texto);
+  // Si nombra una vía, no es este caso.
+  if (new RegExp(`\\b(?:${TIPOS})\\s+\\d`).test(t)) return null;
+  // «Torre 3 con 2», «manzana 4 y 5»: números de otra cosa, no de vías.
+  const NUM = `${NO_ES_VIA_DESPUES_DE}(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?`;
+  const de = (m: RegExpExecArray, i: number): NumeroDeVia => ({
+    numero: Number(m[i]),
+    ...(m[i + 1] ? { letra: m[i + 1] } : {}),
+    ...(m[i + 2] ? { bis: true } : {}),
+  });
+  const placa = new RegExp(`(?:^|\\s)(?:(?:en|de)\\s+)?(?:la\\s+)?${NUM}\\s*#\\s*${NUM}\\s*-\\s*(\\d{1,4})(?!\\d)`).exec(t);
+  if (placa) return { forma: 'placa', a: de(placa, 1), cruce: de(placa, 4), puerta: Number(placa[7]) };
+  // «Entre 13 y 14» sin la vía no dice en qué vía queda.
+  const esquina = /\bentre\b/.test(t) ? null : new RegExp(
+    `(?:^|\\s)(?:(?:en|de)\\s+)?(?:la\\s+)?${NUM}\\s+(?:con|x|y|por|esquina(?:\\s+con)?|&)\\s+(?:la\\s+)?${NUM}(?!\\s*[-#\\d])(?!\\s+de\\b)`,
+  ).exec(t);
+  if (esquina) return { forma: 'esquina', a: de(esquina, 1), b: de(esquina, 4) };
   return null;
 }
 
@@ -291,5 +484,5 @@ export function mismaVia(a: ViaLeida, b: ViaLeida): boolean {
  */
 export function tieneNomenclatura(texto: string): boolean {
   const t = normalizarDireccion(texto);
-  return new RegExp(`\\b(?:${TIPOS})\\s+\\d`).test(t) || /\d\s*#\s*\d/.test(t);
+  return new RegExp(`\\b(?:${TIPOS})\\s+\\d`).test(t) || /\d\s*#\s*\d/.test(t) || leerSinTipoDeVia(texto) !== null;
 }

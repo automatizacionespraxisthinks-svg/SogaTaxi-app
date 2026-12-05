@@ -45,7 +45,8 @@ import { DispatchService, type RevisionDeCambio } from '../dispatch/dispatch.ser
 import { isUniqueViolation } from '../../common/pg-errors';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { FotosService } from './fotos.service';
-import { ubicarRecogida } from './ubicar-recogida';
+import { ubicarRecogida, type RecogidaUbicada } from './ubicar-recogida';
+import { DireccionesAprendidasService } from './direcciones-aprendidas';
 
 /**
  * Con qué estados se puede cambiar el medio de pago (03/12/2026). Las
@@ -134,6 +135,7 @@ export class RidesService {
     private readonly fotos: FotosService,
     @Inject(forwardRef(() => DispatchService))
     private readonly dispatch: DispatchService,
+    private readonly aprendidas: DireccionesAprendidasService,
   ) {}
 
   /**
@@ -304,7 +306,7 @@ export class RidesService {
     let motivoDeGoogle: MotivoGeocodificacion | undefined;
 
     if (!point) {
-      const ubicada = await this.ubicarTexto(input.pickup.text, input.pickup.reference);
+      const ubicada = await this.ubicarTexto(input.pickup.text, input.pickup.reference, { telefono: input.customerPhone });
       motivoDeGoogle = ubicada.motivoDeGoogle;
       if (ubicada.hallazgo) {
         point = ubicada.hallazgo.point;
@@ -1150,6 +1152,9 @@ export class RidesService {
    */
   async ubicarParaLaOficina(texto: string): Promise<{ point: Point; direccion: string } | null> {
     if (!tieneNomenclatura(texto)) return null;
+    // Lo aprendido de los conductores también, sin cliente: solo con nomenclatura.
+    const aprendida = await this.aprendidas.buscar(texto, null);
+    if (aprendida) return { point: aprendida.point, direccion: `${texto} (donde se ha recogido ${aprendida.veces} veces)` };
     const { resuelta } = await this.geocoding.resolverConMotivo(texto, { esquinas: false });
     return resuelta ? { point: resuelta.point, direccion: resuelta.formatted } : null;
   }
@@ -1525,7 +1530,7 @@ export class RidesService {
     if (puntoNuevo) {
       await this.exigirMunicipio(puntoNuevo);
     } else if (textoNuevo && !mismoSitioEscrito(textoNuevo, leida.pickupText)) {
-      const { hallazgo } = await this.ubicarTexto(textoNuevo, update.reference);
+      const { hallazgo } = await this.ubicarTexto(textoNuevo, update.reference, { customerId: leida.customerId });
       ubicado = hallazgo ? { point: hallazgo.point, source: hallazgo.source } : null;
       if (!hallazgo) this.exigirVeredaUbicada(textoNuevo, update.reference);
     }
@@ -1712,12 +1717,77 @@ export class RidesService {
     );
   }
 
-  private ubicarTexto(texto: string, referencia?: string | null) {
+  private async ubicarTexto(
+    texto: string,
+    referencia: string | null | undefined,
+    cliente: { telefono?: string; customerId?: string | null },
+  ): Promise<{ hallazgo: RecogidaUbicada | null; motivoDeGoogle?: MotivoGeocodificacion }> {
+    const customerId = cliente.customerId ?? (cliente.telefono ? await this.idDelCliente(cliente.telefono) : null);
+    /*
+     * Primero lo aprendido de los conductores (05/12/2026): donde de verdad
+     * se recogió esa dirección, varias veces y en el mismo sitio. Ver
+     * `DireccionesAprendidasService`.
+     */
+    const aprendida = await this.aprendidas.buscar(texto, customerId);
+    if (aprendida) {
+      this.logger.log({ texto, veces: aprendida.veces }, 'Dirección ubicada con lo aprendido de los conductores');
+      return { hallazgo: { point: aprendida.point, source: 'geocodificada', direccion: `${texto} (donde se ha recogido ${aprendida.veces} veces)` } };
+    }
+    const pistas = await this.pistasParaUbicar(texto, referencia, { customerId });
     return ubicarRecogida(texto, referencia, {
-      google: (t) => this.geocoding.resolverConMotivo(t),
+      google: (t) => this.geocoding.resolverConMotivo(t, { pistas }),
       lugar: (t) => this.catalogo.buscar(t),
       contarUso: (id) => this.catalogo.contarUso(id),
     });
+  }
+
+  /**
+   * Pistas para cuando lo escrito sirve para dos sitios (05/12/2026): «la 13
+   * con 10» puede ser la calle 13 con carrera 10 o la carrera 13 con calle
+   * 10. Se escoge el que queda junto a una de estas, y si ninguna señala uno
+   * con claridad no se adivina (ver `Callejero.ubicar`):
+   *
+   *  - dónde se recogió antes a este cliente: casi siempre pide desde los
+   *    mismos sitios;
+   *  - el sitio del catálogo que nombre la dirección o la referencia («frente
+   *    al hospital»), sin contarle un uso;
+   *  - el barrio que nombre la referencia.
+   *
+   * Nada de esto cambia el texto que lee el conductor, ni se le muestra a
+   * nadie: solo ayuda a poner el punto. Un fallo aquí no impide ubicar.
+   */
+  private async idDelCliente(telefono: string): Promise<string | null> {
+    try {
+      const [c] = await this.db.select({ id: customers.id }).from(customers).where(eq(customers.phone, telefono)).limit(1);
+      return c?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async pistasParaUbicar(
+    texto: string,
+    referencia: string | null | undefined,
+    cliente: { customerId: string | null },
+  ): Promise<Point[]> {
+    const pistas: Point[] = [];
+    try {
+      if (cliente.customerId) {
+        const anteriores = await this.db
+          .select({ lat: rides.pickupLat, lng: rides.pickupLng })
+          .from(rides)
+          .where(and(eq(rides.customerId, cliente.customerId), sql`${rides.pickupSource} <> 'sin_ubicar'`, sql`${rides.pickupLat} is not null`))
+          .orderBy(desc(rides.createdAt))
+          .limit(40);
+        for (const r of anteriores) if (r.lat !== null && r.lng !== null) pistas.push({ lat: r.lat, lng: r.lng });
+      }
+      const lugar = await this.catalogo.buscar([texto, referencia].filter(Boolean).join('. '));
+      if (lugar) pistas.push(lugar.point);
+      if (referencia) pistas.push(...this.geocoding.lugaresEn(referencia));
+    } catch (error) {
+      this.logger.warn({ error }, 'No se pudieron reunir las pistas para ubicar la dirección');
+    }
+    return pistas;
   }
 
   /* ------------------------------------------------- medio de pago */

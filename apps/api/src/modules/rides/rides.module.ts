@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { RidesService } from './rides.service';
+import { DireccionesAprendidasService } from './direcciones-aprendidas';
 import { FotosService } from './fotos.service';
 import { TitularesService } from './titulares.service';
 import { RidesController } from './rides.controller';
@@ -20,7 +21,7 @@ import { DispatchModule } from '../dispatch/dispatch.module';
  */
 @Module({
   imports: [PricingModule, FleetModule, IntegrationsModule, forwardRef(() => DispatchModule)],
-  providers: [RidesService, FotosService, TitularesService],
+  providers: [RidesService, FotosService, TitularesService, DireccionesAprendidasService],
   controllers: [RidesController, CustomersController, DriverRidesController, AdminRidesController, AdminCustomersController],
   exports: [RidesService],
 })

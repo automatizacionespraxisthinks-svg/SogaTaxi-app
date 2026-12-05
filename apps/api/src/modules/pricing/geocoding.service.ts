@@ -1,10 +1,11 @@
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, type OnModuleInit } from '@nestjs/common';
 import type Redis from 'ioredis';
 import {
   ZONA_HORARIA_LOCAL,
   cuadraDe,
   haversineKm,
   leerDireccion,
+  leerSinTipoDeVia,
   leerVia,
   mismaVia,
   mismoCruce,
@@ -17,6 +18,8 @@ import {
 import { REDIS, redisKeys } from '../../redis/redis.module';
 import { loadEnv } from '../../config/env';
 import { ZonesService } from './zones.service';
+import { CallejeroService } from './callejero.service';
+import type { UbicadaPorElCallejero } from './callejero';
 import { cercaDelMunicipio, dentroDelMunicipio } from '../../db/limite-municipal';
 
 export interface DireccionResuelta {
@@ -36,6 +39,8 @@ export type MotivoGeocodificacion =
   | 'corta'
   | 'cache'
   | 'google'
+  /** Ubicada con el callejero de OpenStreetMap, sin pagarle a Google (05/12/2026). */
+  | 'callejero'
   | 'sin_resultado'
   | 'descartada'
   | 'rechazada'
@@ -109,6 +114,8 @@ export interface UsoDelDia {
   desdeCache: number;
   sinClave: number;
   fallos: number;
+  /** Ubicadas con el callejero propio, sin consultar a Google (05/12/2026). */
+  delCallejero: number;
 }
 
 type CampoDeUso = Exclude<keyof UsoDelDia, 'dia'>;
@@ -125,6 +132,7 @@ const CAMPOS_DE_USO: CampoDeUso[] = [
   'desdeCache',
   'sinClave',
   'fallos',
+  'delCallejero',
 ];
 
 /**
@@ -209,6 +217,8 @@ export class GeocodingService implements OnModuleInit {
   constructor(
     @Inject(REDIS) private readonly redis: Redis,
     private readonly zones: ZonesService,
+    // Opcional: las pruebas del geocodificador lo prueban sin callejero.
+    @Optional() private readonly callejero?: CallejeroService,
   ) {
     this.actual = {
       estado: this.env.GOOGLE_GEOCODING_API_KEY ? 'sin_verificar' : 'sin_clave',
@@ -330,6 +340,11 @@ export class GeocodingService implements OnModuleInit {
     return this.ultimaPrueba;
   }
 
+  /** Los barrios o sectores que nombra un texto, como pistas (ver `Callejero.lugaresEn`). */
+  lugaresEn(texto: string): Point[] {
+    return this.callejero?.lugaresEn(texto) ?? [];
+  }
+
   async resolve(direccion: string): Promise<DireccionResuelta | null> {
     return (await this.resolverConMotivo(direccion)).resuelta;
   }
@@ -343,9 +358,13 @@ export class GeocodingService implements OnModuleInit {
    * vez que la operadora deja de escribir 0,7 s: ahí solo se pregunta la
    * puerta, para no pagar hasta cuatro consultas más por cada pausa. La
    * carrera, al crearse, sí intenta las esquinas.
+   *
+   * `pistas` (05/12/2026): puntos que ayudan a escoger cuando lo escrito
+   * sirve para dos sitios —las recogidas anteriores del cliente, el sitio o
+   * el barrio que nombró—. Ver `Callejero.ubicar`.
    */
-  async resolverConMotivo(direccion: string, opciones: { esquinas?: boolean } = {}): Promise<Respuesta> {
-    const r = await this.resolverSinContar(direccion, opciones.esquinas !== false);
+  async resolverConMotivo(direccion: string, opciones: { esquinas?: boolean; pistas?: Point[] } = {}): Promise<Respuesta> {
+    const r = await this.resolverSinContar(direccion, opciones.esquinas !== false, opciones.pistas ?? []);
     this.contar(r.motivo);
 
     const datos = { direccion, motivo: r.motivo, ...(r.detalle ? { detalle: r.detalle } : {}) };
@@ -363,6 +382,12 @@ export class GeocodingService implements OnModuleInit {
         this.logger.log(
           { ...datos, formatted: r.resuelta?.formatted, exacta: r.resuelta?.exacta },
           'Dirección ubicada con Google',
+        );
+        break;
+      case 'callejero':
+        this.logger.log(
+          { ...datos, formatted: r.resuelta?.formatted, exacta: r.resuelta?.exacta },
+          'Dirección ubicada con el callejero (Google no se consultó)',
         );
         break;
       case 'sin_resultado':
@@ -559,7 +584,7 @@ export class GeocodingService implements OnModuleInit {
 
   /* ----------------------------------------------------------- interno */
 
-  private async resolverSinContar(direccion: string, conEsquinas = true): Promise<Respuesta> {
+  private async resolverSinContar(direccion: string, conEsquinas = true, pistas: Point[] = []): Promise<Respuesta> {
     /*
      * A Google solo va la dirección, en palabras completas (30/11/2026):
      * «Kra 11 N° 14-20, barrio Centro, apto 302» → «carrera 11 # 14-20».
@@ -570,7 +595,30 @@ export class GeocodingService implements OnModuleInit {
     const leida = leerDireccion(direccion);
     const consulta = leida?.nucleo ?? normalizarDireccion(direccion);
     if (consulta.length < 4) return { resuelta: null, motivo: 'corta' };
-    if (!this.env.GOOGLE_GEOCODING_API_KEY) return { resuelta: null, motivo: 'sin_clave' };
+
+    /*
+     * El callejero de OpenStreetMap (05/12/2026). Una esquina sale de ahí,
+     * exacta y gratis: es el punto donde las dos vías se cruzan en el mapa.
+     * También lo que no dice el tipo de vía («la 13 con 10», «diagonal 3 con
+     * 2»), si solo una lectura existe. Una placa, en cambio, se le sigue
+     * preguntando primero a Google, que puede conocer la puerta; el cálculo
+     * del callejero entra cuando Google no la conoce, en lugar de pagarle
+     * las esquinas, o cuando Google no está.
+     */
+    const delCallejero = this.callejero?.ubicar(direccion, pistas) ?? null;
+    if (delCallejero?.exacta) return conElCallejero(delCallejero);
+    /*
+     * «La 13 con 10» sin el tipo de vía y sin una pista que diga cuál es
+     * (05/12/2026): no se le pregunta a Google. Google escogería una de las
+     * dos lecturas sin decirlo, y como el texto no nombra la vía no hay con
+     * qué comprobar su respuesta. Queda sin ubicar y el conductor la lee.
+     */
+    if (!leida && !delCallejero && leerSinTipoDeVia(direccion)) {
+      return { resuelta: null, motivo: 'sin_resultado', detalle: 'Sin el tipo de vía y con dos lecturas posibles: no se adivina' };
+    }
+    const oElCallejero = (r: Respuesta): Respuesta => (!r.resuelta && delCallejero ? conElCallejero(delCallejero) : r);
+
+    if (!this.env.GOOGLE_GEOCODING_API_KEY) return oElCallejero({ resuelta: null, motivo: 'sin_clave' });
 
     // El tope es de toda la resolución: la puerta y las esquinas.
     const limite = Date.now() + GeocodingService.TIEMPO_TOTAL_MS;
@@ -590,7 +638,7 @@ export class GeocodingService implements OnModuleInit {
     let salio = false;
     const enCache = await this.leerDeCache(consulta);
     if (enCache !== undefined) {
-      if (enCache || !cuadra) return { resuelta: enCache, motivo: 'cache' };
+      if (enCache || !cuadra || delCallejero) return oElCallejero({ resuelta: enCache, motivo: 'cache' });
       puerta = { resuelta: null, motivo: 'cache' };
     } else {
       puerta = await this.preguntarAGoogle(consulta, 'direcciones');
@@ -606,7 +654,7 @@ export class GeocodingService implements OnModuleInit {
       if (puerta.motivo === 'google' || puerta.motivo === 'sin_resultado' || puerta.motivo === 'descartada') {
         await this.guardarEnCache(consulta, puerta.resuelta);
       }
-      if (!cuadra || (puerta.motivo !== 'sin_resultado' && puerta.motivo !== 'descartada')) return puerta;
+      if (!cuadra || delCallejero || (puerta.motivo !== 'sin_resultado' && puerta.motivo !== 'descartada')) return oElCallejero(puerta);
     }
 
     /*
@@ -881,6 +929,7 @@ export class GeocodingService implements OnModuleInit {
       google: 'ubicadas',
       sin_resultado: 'sinResultado',
       descartada: 'descartadas',
+      callejero: 'delCallejero',
     };
     const elegido = campo[motivo];
     if (elegido) void this.anotar({ [elegido]: 1 });
@@ -984,6 +1033,11 @@ export class GeocodingService implements OnModuleInit {
       // Igual: no guardar en caché solo cuesta una consulta más.
     }
   }
+}
+
+/** Lo que ubicó el callejero, como respuesta del geocodificador. */
+function conElCallejero(u: UbicadaPorElCallejero): Respuesta {
+  return { resuelta: { point: u.point, formatted: u.formatted, exacta: u.exacta }, motivo: 'callejero' };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cuadraDe, leerDireccion, leerVia, mismaVia, mismoCruce, normalizarDireccion, tieneNomenclatura } from '@tax/shared';
+import { cuadraDe, leerDireccion, leerEsquinaAbierta, leerSinTipoDeVia, leerVia, mismaVia, mismoCruce, normalizarDireccion, tieneNomenclatura } from '@tax/shared';
 import { diferenciaConLaPedida, direccionDeResultados } from '../modules/pricing/geocoding.service';
 
 /** Lo que se le pregunta a Google por cada forma de escribir. */
@@ -273,5 +273,79 @@ describe('la dirección de un punto marcado en el mapa', () => {
     const cerca = { formatted_address: 'Cra. 11 #14-14, Sogamoso', types: ['street_address'], geometry: { location: { lat: 5.71735, lng: -72.9269 } } };
     expect(direccionDeResultados([lejos], { lat: 5.755, lng: -72.89 })).toBeNull();
     expect(direccionDeResultados([cerca], { lat: 5.71728, lng: -72.92685 })).toBe('Cra. 11 #14-14');
+  });
+});
+
+/*
+ * Más formas de escribir (05/12/2026), sacadas de los nombres de las vías de
+ * Sogamoso en OpenStreetMap y de cómo escriben las operadoras.
+ */
+describe('lectura de direcciones: más formas', () => {
+  const E = 'calle 13 con carrera 10';
+  const P = 'calle 13 # 10-25';
+
+  it('entiende los números escritos en palabras', () => {
+    for (const t of ['calle 13 con decima', 'calle 13 con la decima', 'calle 13 con carrera decima', 'calle trece con diez', 'calle 13 con 10ma', 'calle 13 con 10°']) expect(nucleo(t), t).toBe(E);
+    expect(nucleo('carrera once # 13-25')).toBe('carrera 11 # 13-25');
+    expect(nucleo('calle veintitres con 10')).toBe('calle 23 con carrera 10');
+    expect(nucleo('calle 13 con primera')).toBe('calle 13 con carrera 1');
+  });
+
+  it('no cambia los números en palabras de los nombres de barrios y sitios', () => {
+    expect(normalizarDireccion('barrio veinte de julio')).toContain('veinte de julio');
+    expect(normalizarDireccion('primero de mayo')).toContain('primero de mayo');
+    expect(leerDireccion('barrio 20 de julio')).toBeNull();
+  });
+
+  it('entiende x, y, por, esquina y dos vías seguidas', () => {
+    for (const t of ['calle 13 x 10', 'calle 13 y 10', 'calle 13 por la 10', 'calle 13 esquina carrera 10', 'calle 13 esquina con 10', 'cl13 k10', 'calle 13 carrera 10', 'cerca a la calle 13 con 10']) expect(nucleo(t), t).toBe(E);
+    expect(nucleo('carrera 10 entre 13 y 14')).toBe('carrera 10 con calle 13');
+    expect(nucleo('carrera 10 entre la 13 y la 14')).toBe('carrera 10 con calle 13');
+  });
+
+  it('entiende más separadores del número', () => {
+    for (const t of ['calle 13 n 10 25', 'calle 13 no10-25', 'Calle 13 N.º 10-25', 'Calle 13 Nº10-25', 'calle 13 numero 10-25', 'Calle 13 #10-25 casa 2 piso 3']) expect(nucleo(t), t).toBe(P);
+  });
+
+  it('entiende los nombres de vías como los escribe OpenStreetMap', () => {
+    expect(nucleo('Carrera 5ª A Bis # 3-2')).toBe('carrera 5a bis # 3-2');
+    expect(nucleo('Calle 7ª D Sur # 4-10')).toBe('calle 7d # 4-10 sur');
+    expect(nucleo('Calle 22 S # 4-10')).toBe('calle 22 # 4-10 sur');
+    expect(nucleo('Carrera 11A1 # 5-10')).toBe('carrera 11a1 # 5-10');
+    expect(nucleo('Carrera 10ª A2 # 5-10')).toBe('carrera 10a2 # 5-10');
+    expect(nucleo('Calle 2AD # 3-4')).toBe('calle 2ad # 3-4');
+    expect(nucleo('Diagina 4ª B # 2-3')).toBe('diagonal 4b # 2-3');
+    expect(nucleo('calle 13-a # 10-25')).toBe('calle 13a # 10-25');
+  });
+
+  it('la letra con número pegado no se come la vía que cruza', () => {
+    expect(nucleo('calle 13a1-25')).toBe('calle 13a # 1-25');
+  });
+
+  it('entiende errores comunes al escribir la vía', () => {
+    for (const t of ['calee 13 con 10', 'callee 13 con 10', 'clle 13 con kra 10', 'calle 13 con crra 10', 'calle 13 con carr 10']) expect(nucleo(t), t).toBe(E);
+  });
+
+  it('una diagonal o transversal con solo el número de la otra queda abierta', () => {
+    expect(leerDireccion('diagonal 3 con 2')).toBeNull();
+    expect(leerEsquinaAbierta('diagonal 3 con 2')).toEqual({ via: { tipo: 'diagonal', numero: 3 }, otra: { numero: 2 } });
+    expect(leerEsquinaAbierta('calle 13 con 10')).toBeNull();
+    expect(leerDireccion('calle 13 con 10')?.esquinaSupuesta).toBe(true);
+  });
+
+  it('sin el tipo de vía: «la 13 con 10» y «13 # 10-25»', () => {
+    expect(leerSinTipoDeVia('la 13 con 10')).toEqual({ forma: 'esquina', a: { numero: 13 }, b: { numero: 10 } });
+    expect(leerSinTipoDeVia('de la 13 con decima')).toEqual({ forma: 'esquina', a: { numero: 13 }, b: { numero: 10 } });
+    expect(leerSinTipoDeVia('13a # 10-25')).toEqual({ forma: 'placa', a: { numero: 13, letra: 'a' }, cruce: { numero: 10 }, puerta: 25 });
+    expect(tieneNomenclatura('la 13 con 10')).toBe(true);
+    // Con el tipo de vía es la lectura normal, no esta.
+    expect(leerSinTipoDeVia('calle 13 con 10')).toBeNull();
+  });
+
+  it('sin el tipo de vía no confunde torres, manzanas ni «entre»', () => {
+    for (const t of ['torre 3 con 2 aptos', 'manzana 4 y 5', 'casa 3 con 2', 'entre 13 y 14', 'entre la 13 y la 14', 'Manzana C casa 4', 'barrio 20 de julio']) {
+      expect(leerSinTipoDeVia(t), t).toBeNull();
+    }
+    expect(tieneNomenclatura('torre 3 con 2 aptos')).toBe(false);
   });
 });

@@ -14,6 +14,21 @@ Luego:
 pnpm --filter @tax/tiles verify
 ```
 
+## El callejero (05/12/2026)
+
+```bash
+pnpm --filter @tax/tiles build:callejero            # con la descarga guardada en .cache
+pnpm --filter @tax/tiles build:callejero -- --bajar # renueva la descarga de Overpass
+```
+
+Genera `apps/api/datos/callejero-sogamoso.json`: las vías con nombre de
+OpenStreetMap y su trazado. Con él la API ubica las esquinas («calle 13 con
+carrera 10», el punto donde se cruzan) y calcula las placas por el trazado
+de la vía cuando Google no conoce la puerta, sin pagar consultas. Guarda los
+nombres tal cual: los lee el lector de direcciones de la API, así que una
+mejora del lector no obliga a regenerarlo. Conviene regenerarlo cuando se
+nombren calles nuevas en OpenStreetMap.
+
 ## Por qué un archivo y no un servidor de teselas
 
 Es el ADR-08. Un servidor de rutas costaría cerca de un gigabyte de RAM en un

@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "build:tiles": "tsx src/build.ts",
+    "build:callejero": "tsx src/callejero.ts",
     "typecheck": "tsc --noEmit",
     "verify": "tsx src/verify.ts"
   },

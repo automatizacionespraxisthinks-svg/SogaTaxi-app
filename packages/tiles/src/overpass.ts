@@ -122,7 +122,7 @@ async function attempt(endpoint: string, body: string): Promise<OverpassResponse
   return (await response.json()) as OverpassResponse;
 }
 
-async function query(
+export async function query(
   body: string,
   log: (message: string) => void,
 ): Promise<OverpassResponse> {
