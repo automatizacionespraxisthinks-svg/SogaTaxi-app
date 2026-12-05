@@ -36,7 +36,7 @@ function toneColor(tone: string): string {
 }
 
 /*
- * El icono de las carreras: una persona, como el de «Flota» en el menú pero
+ * El icono de las carreras: una persona, como el de «Conductores» en el menú pero
  * de una sola. Es el cliente que espera la recogida, y así no se confunde con
  * los puntos de los conductores.
  *

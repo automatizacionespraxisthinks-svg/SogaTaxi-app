@@ -5,6 +5,7 @@ import { ShieldCheck } from 'lucide-react';
 import { formatDateTime } from '@tax/shared';
 import { Banner, Button, Input, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
+import { useRefrescarDocumentos } from '../api/documentos';
 import { leerFecha } from '../api/documentos';
 import { PastillaDePapeles, claseDeFecha, fechaCorta } from './Papeles';
 
@@ -283,6 +284,7 @@ export interface DocumentoDeFicha {
 export function TablaDeDocumentos({
   documentos,
   valores,
+  originales,
   editando,
   onCambiar,
   ventana,
@@ -290,6 +292,11 @@ export function TablaDeDocumentos({
   documentos: DocumentoDeFicha[];
   /** Lo que hay escrito ahora, por clave. */
   valores: Record<string, { numero: string; venceEl: string }>;
+  /**
+   * Lo que había al pulsar «Editar» (05/12/2026): se resalta lo que cambió
+   * aquí, no lo que otra persona guardó mientras tanto.
+   */
+  originales: Record<string, { numero: string; venceEl: string }>;
   editando: boolean;
   onCambiar: (clave: string, campo: 'numero' | 'venceEl', valor: string) => void;
   ventana: number;
@@ -311,8 +318,12 @@ export function TablaDeDocumentos({
         <tbody>
           {documentos.map((d) => {
             const v = valores[d.clave] ?? { numero: d.numero ?? '', venceEl: d.venceEl ?? '' };
-            const cambioNumero = v.numero !== (d.numero ?? '');
-            const cambioFecha = v.venceEl !== (d.venceEl ?? '');
+            const antes = originales[d.clave];
+            // Uno que se empezó a exigir mientras se editaba no tiene borrador:
+            // se ve, pero se llena después de guardar.
+            const editable = editando && Boolean(valores[d.clave] && antes);
+            const cambioNumero = editable && v.numero !== antes!.numero;
+            const cambioFecha = editable && v.venceEl !== antes!.venceEl;
             return (
               <tr key={d.clave} className="border-t border-line align-middle">
                 <td className="py-2 pr-2">
@@ -320,7 +331,7 @@ export function TablaDeDocumentos({
                   {d.bloquea ? null : <span className="block text-micro text-ink-muted">avisa, no bloquea</span>}
                 </td>
                 <td className="py-2 pr-2">
-                  {editando ? (
+                  {editable ? (
                     <Input
                       value={v.numero}
                       maxLength={40}
@@ -334,7 +345,7 @@ export function TablaDeDocumentos({
                   )}
                 </td>
                 <td className="py-2 pr-2">
-                  {editando ? (
+                  {editable ? (
                     <Input
                       type="date"
                       value={v.venceEl}
@@ -463,6 +474,8 @@ export function Excepcion({
 }) {
   const toast = useToast();
   const [abierta, setAbierta] = useState(false);
+  // La excepción también la muestran Documentos y la otra sección (05/12/2026).
+  const refrescarTodo = useRefrescarDocumentos();
   const [duracion, setDuracion] = useState<(typeof DURACIONES)[number]['clave']>('3');
   const [motivo, setMotivo] = useState('');
   const hasta = finDelDia(DURACIONES.find((d) => d.clave === duracion)!.dias);
@@ -479,6 +492,7 @@ export function Excepcion({
       setAbierta(false);
       setMotivo('');
       onCambio();
+      void refrescarTodo();
     },
   });
   const retirar = useMutation({
@@ -486,6 +500,7 @@ export function Excepcion({
     onSuccess: () => {
       toast.push({ tone: 'warning', title: 'Excepción retirada' });
       onCambio();
+      void refrescarTodo();
     },
   });
   const fallo = (crear.error ?? retirar.error) as unknown;

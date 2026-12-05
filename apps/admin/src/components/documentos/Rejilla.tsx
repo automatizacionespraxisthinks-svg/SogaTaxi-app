@@ -129,7 +129,7 @@ export function Rejilla({ editable }: { editable: boolean }) {
                             enlace apagado con CSS que aún se abría con clic derecho. */}
                         {verFicha ? (
                           <Link
-                            to={entidad === 'vehiculo' ? `/flota/vehiculo/${f.id}` : `/flota/conductor/${f.id}`}
+                            to={entidad === 'vehiculo' ? `/vehiculos/${f.id}` : `/conductores/${f.id}`}
                             className="flex items-center gap-1.5 truncate text-ink hover:underline"
                             tabIndex={-1}
                           >

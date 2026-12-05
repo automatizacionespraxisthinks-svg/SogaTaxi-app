@@ -2,9 +2,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { DB, type Database } from '../../db/db.module';
-import { drivers, vehicleDrivers, vehicles } from '../../db/schema';
+import { codigosRetirados, drivers, vehicleDrivers, vehicles } from '../../db/schema';
 import { decryptColumn, documentHash, encryptColumn, generarCodigoDeAcceso, hashSecret } from '../../common/crypto';
 import { loadEnv } from '../../config/env';
+import { esperarTurnoDeVinculos } from './turno-de-vinculos';
 import { AuditService } from '../audit/audit.service';
 import type { ListadoLeido, PersonaDelListado } from './listado-maestro';
 
@@ -90,6 +91,8 @@ export class ImportacionService {
     }
     try {
       return await this.db.transaction(async (tx) => {
+        // Mientras carga, nadie más cambia quién maneja qué carro (05/12/2026).
+        await esperarTurnoDeVinculos(tx as unknown as Database);
         const informe = await this.cargar(tx as unknown as Database, listado, opciones);
         if (!opciones.aplicar) throw new Simulacion(informe);
         return informe;
@@ -135,7 +138,7 @@ export class ImportacionService {
         throw new Error(
           `El móvil ${m.interno} (fila ${m.fila}) trae la placa ${m.placa}, que en la base es de otro vehículo` +
             ` (${duenoDeLaPlaca.internalNumber ? `móvil ${duenoDeLaPlaca.internalNumber}` : 'sin número interno'}).` +
-            ' Corrige el Excel o el vehículo antes de cargar.',
+            ' Corrija el Excel o el vehículo antes de cargar.',
         );
       }
 
@@ -246,7 +249,9 @@ export class ImportacionService {
       })
       .from(drivers);
     const porHuella = new Map(actuales.filter((d) => d.documentHash).map((d) => [d.documentHash!, d]));
-    const usados = new Set(actuales.map((d) => d.code));
+    // Los retirados tampoco se reparten: fueron de otro conductor (05/12/2026).
+    const retirados = await tx.select({ code: codigosRetirados.code }).from(codigosRetirados);
+    const usados = new Set([...actuales.map((d) => d.code), ...retirados.map((r) => r.code)]);
     let siguiente = opciones.codigoInicial;
     const nuevoCodigo = () => {
       while (usados.has(String(siguiente))) siguiente += 1;
@@ -339,6 +344,13 @@ export class ImportacionService {
         if (!deseados.has(par)) deseados.set(par, 'relevador');
       }
     }
+    /** Quién es el titular de cada vehículo según el Excel, para que no queden dos (05/12/2026). */
+    const titularDelExcel = new Map<string, string>();
+    for (const [par, rol] of deseados) {
+      if (rol !== 'conductor') continue;
+      const [vehicleId, driverId] = par.split('|') as [string, string];
+      titularDelExcel.set(vehicleId, driverId);
+    }
     const vinculosActuales = idDeMovil.size
       ? await tx.select().from(vehicleDrivers).where(inArray(vehicleDrivers.vehicleId, [...idDeMovil.values()]))
       : [];
@@ -351,7 +363,19 @@ export class ImportacionService {
          * vehículos permitidos de cada conductor (18/11/2026), y los que
          * asignó la oficina en el panel no los deshace una carga del Excel.
          */
-        if (v.origen === 'panel') continue;
+        if (v.origen === 'panel') {
+          /*
+           * Pero si la oficina lo había nombrado titular y el Excel nombra a
+           * otro, pasa a relevador: un vehículo tiene un solo titular
+           * (05/12/2026). Sigue pudiendo manejarlo.
+           */
+          const titular = titularDelExcel.get(v.vehicleId);
+          if (v.role === 'conductor' && titular && titular !== v.driverId) {
+            await tx.update(vehicleDrivers).set({ role: 'relevador' }).where(eq(vehicleDrivers.id, v.id));
+            informe.vinculos.cambiados += 1;
+          }
+          continue;
+        }
         await tx.delete(vehicleDrivers).where(eq(vehicleDrivers.id, v.id));
         informe.vinculos.quitados += 1;
         continue;

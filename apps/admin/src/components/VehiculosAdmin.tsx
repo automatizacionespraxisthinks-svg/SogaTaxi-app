@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { PastillaDePapeles } from './Papeles';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Car, Check, Plus, Search } from 'lucide-react';
 import type { VehicleType } from '@tax/shared';
 import { VEHICLE_TYPES, VEHICLE_TYPE_LABEL } from '@tax/shared';
 import { Banner, Button, Card, EmptyState, Field, Input, Modal, Select, StatusPill, cn, useToast } from '@tax/ui';
 import { CamposExtraDeLaFicha, camposExtraValidos, soloCamposEnUso, useCamposExtra } from './CamposExtra';
 import { ApiError, api } from '../api/client';
-import { actions } from '../live/store';
+import { useRefrescarDocumentos } from '../api/documentos';
 
 /**
  * Vehículos de la flota (18/11/2026).
@@ -47,6 +47,11 @@ export function useVehiculos(enabled = true) {
     queryKey: ['vehiculos'],
     queryFn: () => api.get<Vehiculo[]>('/v1/admin/vehicles'),
     enabled,
+    // Se comparte con la otra sección y con otras personas (05/12/2026): al
+    // abrirse se lee de nuevo, y mientras está a la vista, cada 30 s.
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
   });
 }
 
@@ -194,16 +199,15 @@ const capacidadSugerida = (t: VehicleType) => (t === 'van' ? 8 : t === 'camionet
 export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
   const vehiculos = useVehiculos();
   const [busqueda, setBusqueda] = useState('');
-  const [editando, setEditando] = useState<Vehiculo | 'nuevo' | null>(null);
+  const [nuevo, setNuevo] = useState(false);
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const toast = useToast();
+  const refrescarTodo = useRefrescarDocumentos();
 
   const cambiarActivo = useMutation({
     mutationFn: (v: Vehiculo) => api.patch(`/v1/admin/vehicles/${v.id}`, { active: !v.active }),
     onSuccess: async (_r, v) => {
-      await qc.invalidateQueries({ queryKey: ['vehiculos'] });
-      await actions.refreshDrivers();
+      await refrescarTodo();
       toast.push({
         tone: v.active ? 'warning' : 'positive',
         title: v.active ? `${v.plate} desactivado` : `${v.plate} activado`,
@@ -239,7 +243,7 @@ export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
           />
         </div>
         {gestionar ? (
-          <Button icon={<Plus className="size-4" />} onClick={() => setEditando('nuevo')}>
+          <Button icon={<Plus className="size-4" />} onClick={() => setNuevo(true)}>
             Nuevo vehículo
           </Button>
         ) : null}
@@ -275,7 +279,7 @@ export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
                 <tr
                   key={v.id}
                   // Un clic abre la ficha completa del vehículo (29/11/2026).
-                  onClick={() => navigate(`/flota/vehiculo/${v.id}`)}
+                  onClick={() => navigate(`/vehiculos/${v.id}`)}
                   className={cn(
                     'cursor-pointer border-b border-line transition-colors duration-150 last:border-0 hover:bg-surface-sunk',
                     !v.active && 'text-ink-muted',
@@ -327,31 +331,23 @@ export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
         </Card>
       )}
 
-      {editando ? (
-        <FormularioVehiculo vehiculo={editando === 'nuevo' ? null : editando} onCerrar={() => setEditando(null)} />
-      ) : null}
+      {nuevo ? <FormularioVehiculo onCerrar={() => setNuevo(false)} /> : null}
     </div>
   );
 }
 
-function FormularioVehiculo({ vehiculo, onCerrar }: { vehiculo: Vehiculo | null; onCerrar: () => void }) {
-  const qc = useQueryClient();
+/**
+ * El alta de un vehículo. Editar uno que ya existe se hace en su ficha
+ * (05/12/2026), que manda solo lo que se cambió: este formulario mandaba todo
+ * y podía pisar lo que otra persona guardó mientras tanto.
+ */
+function FormularioVehiculo({ onCerrar }: { onCerrar: () => void }) {
   const toast = useToast();
-  const [datos, setDatos] = useState<FormVehiculo>(() => ({
-    plate: vehiculo?.plate ?? '',
-    internalNumber: vehiculo?.internalNumber ?? '',
-    type: vehiculo?.type ?? 'sedan',
-    capacity: String(vehiculo?.capacity ?? 4),
-  }));
+  const refrescarTodo = useRefrescarDocumentos();
+  const [datos, setDatos] = useState<FormVehiculo>({ plate: '', internalNumber: '', type: 'sedan', capacity: '4' });
   // Lo demás de la ficha (26/11/2026): antes solo entraba con la carga masiva.
-  const [mas, setMas] = useState(() => ({
-    brand: vehiculo?.brand ?? '',
-    modelYear: vehiculo?.modelYear ? String(vehiculo.modelYear) : '',
-    ownerName: vehiculo?.ownerName ?? '',
-    soat: vehiculo?.soatExpiresOn ?? '',
-    rto: vehiculo?.rtoExpiresOn ?? '',
-  }));
-  const [extra, setExtra] = useState<Record<string, string>>(vehiculo?.extra ?? {});
+  const [mas, setMas] = useState({ brand: '', modelYear: '', ownerName: '', soat: '', rto: '' });
+  const [extra, setExtra] = useState<Record<string, string>>({});
   const campos = useCamposExtra().data ?? [];
   const [error, setError] = useState<string | null>(null);
 
@@ -376,16 +372,6 @@ function FormularioVehiculo({ vehiculo, onCerrar }: { vehiculo: Vehiculo | null;
 
   const guardar = useMutation({
     mutationFn: async () => {
-      if (vehiculo) {
-        await api.patch(`/v1/admin/vehicles/${vehiculo.id}`, {
-          ...(datos.plate.trim() !== vehiculo.plate ? { plate: datos.plate.trim() } : {}),
-          internalNumber: datos.internalNumber.trim() || null,
-          type: datos.type,
-          capacity: capacidad,
-          ...ficha,
-        });
-        return;
-      }
       const creado = await api.post<{ id: string }>('/v1/admin/vehicles', {
         plate: datos.plate.trim(),
         internalNumber: datos.internalNumber.trim() || undefined,
@@ -397,9 +383,8 @@ function FormularioVehiculo({ vehiculo, onCerrar }: { vehiculo: Vehiculo | null;
       if (hayMas) await api.patch(`/v1/admin/vehicles/${creado.id}`, ficha);
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['vehiculos'] });
-      await actions.refreshDrivers();
-      toast.push({ tone: 'positive', title: vehiculo ? 'Vehículo actualizado' : 'Vehículo dado de alta' });
+      await refrescarTodo();
+      toast.push({ tone: 'positive', title: 'Vehículo dado de alta' });
       onCerrar();
     },
     onError: (e) => setError((e instanceof ApiError && e.message) || 'No se pudo guardar.'),
@@ -409,15 +394,14 @@ function FormularioVehiculo({ vehiculo, onCerrar }: { vehiculo: Vehiculo | null;
     <Modal
       open
       onClose={onCerrar}
-      title={vehiculo ? `Editar ${vehiculo.plate}` : 'Nuevo vehículo'}
-      subtitle={vehiculo ? 'La placa se puede corregir si quedó mal escrita; el cambio queda en la auditoría.' : undefined}
+      title="Nuevo vehículo"
       footer={
         <>
           <Button variant="secondary" onClick={onCerrar}>
             Cancelar
           </Button>
           <Button variant="primary" disabled={!listo} loading={guardar.isPending} onClick={() => guardar.mutate()}>
-            {vehiculo ? 'Guardar' : 'Dar de alta'}
+            Dar de alta
           </Button>
         </>
       }
@@ -484,35 +468,6 @@ function FormularioVehiculo({ vehiculo, onCerrar }: { vehiculo: Vehiculo | null;
           <Input id="v-propietario" maxLength={120} value={mas.ownerName} onChange={(e) => setMas({ ...mas, ownerName: e.target.value })} />
         </Field>
         <CamposExtraDeLaFicha entidad="vehiculo" valores={extra} onCambiar={setExtra} />
-        {vehiculo ? (
-          <div className="rounded-md border border-line px-3 py-2.5">
-            <p className="text-base text-ink">
-              Lo pueden manejar{' '}
-              <span className="tnum font-semibold">{vehiculo.quienes?.length ?? 0}</span>{' '}
-              {(vehiculo.quienes?.length ?? 0) === 1 ? 'conductor' : 'conductores'}
-            </p>
-            {vehiculo.quienes?.length ? (
-              <ul className="mt-1 space-y-0.5">
-                {vehiculo.quienes.map((q) => (
-                  <li key={q.id} className="flex items-baseline justify-between gap-3 text-caption text-ink-secondary">
-                    <span className="truncate">
-                      {q.name}
-                      {q.activo ? '' : ' (desactivado)'}
-                    </span>
-                    <span className="tnum shrink-0 text-micro text-ink-muted">
-                      {q.rol === 'relevador' ? 'relevo · ' : ''}código {q.code}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-1 text-micro text-ink-muted">Nadie todavía.</p>
-            )}
-            <p className="mt-2 text-micro text-ink-muted">
-              Se asignan desde la ficha de cada conductor, en «Vehículos que puede manejar».
-            </p>
-          </div>
-        ) : null}
         {error ? <Banner tone="critical">{error}</Banner> : null}
       </div>
     </Modal>

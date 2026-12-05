@@ -60,6 +60,24 @@ export function CamposExtraDeLaFicha({
 }
 
 /** Solo los valores de los campos en uso: los de uno desactivado no se mandan. */
+/**
+ * Solo los campos en uso que cambiaron, y vacío ('') el que se borró
+ * (05/12/2026). Así, guardar no pisa otro campo que alguien cambió mientras
+ * tanto desde la otra sección: la API mezcla esto con lo que hay.
+ */
+export function camposExtraCambiados(
+  campos: CampoExtra[],
+  entidad: CampoExtra['entidad'],
+  ahora: Record<string, string>,
+  antes: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    campos
+      .filter((c) => c.entidad === entidad && c.activo && (ahora[c.id] ?? '') !== (antes[c.id] ?? ''))
+      .map((c) => [c.id, ahora[c.id] ?? '']),
+  );
+}
+
 export function soloCamposEnUso(campos: CampoExtra[], entidad: CampoExtra['entidad'], valores: Record<string, string>) {
   const enUso = new Set(campos.filter((c) => c.entidad === entidad && c.activo).map((c) => c.id));
   return Object.fromEntries(Object.entries(valores).filter(([id]) => enUso.has(id)));
@@ -74,12 +92,15 @@ export function camposExtraValidos(campos: CampoExtra[], entidad: CampoExtra['en
 
 const ENTIDAD: Record<CampoExtra['entidad'], string> = { conductor: 'Conductores', vehiculo: 'Vehículos' };
 
-/** Crear, renombrar y desactivar los campos adicionales. */
-export function GestionCamposExtra({ gestionar }: { gestionar: boolean }) {
+/**
+ * Crear y desactivar los campos adicionales de conductores o de vehículos.
+ * Desde el 05/12/2026 cada sección maneja los suyos.
+ */
+export function GestionCamposExtra({ gestionar, entidad }: { gestionar: boolean; entidad: CampoExtra['entidad'] }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { data: campos = [], isLoading } = useCamposExtra();
-  const [entidad, setEntidad] = useState<CampoExtra['entidad']>('conductor');
+  const deQuien = entidad === 'conductor' ? 'los conductores' : 'los vehículos';
   const [nombre, setNombre] = useState('');
   const [tipo, setTipo] = useState<CampoExtra['tipo']>('texto');
   const [error, setError] = useState<string | null>(null);
@@ -111,18 +132,12 @@ export function GestionCamposExtra({ gestionar }: { gestionar: boolean }) {
     <div className="space-y-3">
       <Card className="space-y-3">
         <CardHeader
-          title="Campos adicionales"
-          subtitle="Un dato que quiera guardar de los conductores o de los vehículos y que el sistema no trae. Se crea una vez y aparece en la ficha de todos."
+          title={`Campos adicionales de ${deQuien}`}
+          subtitle={`Un dato que quiera guardar de ${deQuien} y que el sistema no trae. Se crea una vez y aparece en la ficha de todos.`}
         />
         {gestionar ? (
           <>
-            <div className="grid gap-3 sm:grid-cols-[10rem_minmax(0,1fr)_9rem_auto] sm:items-end">
-              <Field label="Para" htmlFor="campo-entidad">
-                <Select id="campo-entidad" value={entidad} onChange={(e) => setEntidad(e.target.value as CampoExtra['entidad'])}>
-                  <option value="conductor">Conductores</option>
-                  <option value="vehiculo">Vehículos</option>
-                </Select>
-              </Field>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-end">
               <Field label="Nombre del campo" htmlFor="campo-nombre">
                 <Input
                   id="campo-nombre"
@@ -158,7 +173,7 @@ export function GestionCamposExtra({ gestionar }: { gestionar: boolean }) {
         )}
       </Card>
 
-      {(['conductor', 'vehiculo'] as const).map((e) => {
+      {[entidad].map((e) => {
         const lista = campos.filter((c) => c.entidad === e);
         return (
           <Card key={e} flush className="overflow-hidden">

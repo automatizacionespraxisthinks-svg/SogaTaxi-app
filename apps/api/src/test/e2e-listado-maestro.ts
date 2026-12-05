@@ -62,6 +62,7 @@ async function main() {
   const carpeta = mkdtempSync(join(tmpdir(), 'listado-'));
   const archivo = join(carpeta, 'listado.xlsx');
   const pines = join(carpeta, 'pines.csv');
+  let codigoReservado: string | null = null;
   const conductoresDePrueba = () =>
     db.query(
       `select d.id, d.code, d.name, d.phone, d.document_encrypted, d.document_hash, d.license_expires_on::text as licencia,
@@ -85,12 +86,25 @@ async function main() {
     assert((await movilesDePrueba()).rows.length === 0 && (await conductoresDePrueba()).rows.length === 0, 'la base sigue igual');
 
     console.log('\n2. Con --aplicar');
+    // El primer código libre queda reservado, como si a alguien se lo hubieran cambiado (05/12/2026).
+    const { rows: [reservado] } = await db.query<{ code: string }>(
+      `select c::text as code from generate_series(101, 99999) c
+        where not exists (select 1 from drivers d where d.code = c::text)
+          and not exists (select 1 from codigos_retirados r where r.code = c::text)
+        order by c limit 1`,
+    );
+    await db.query(
+      `insert into codigos_retirados (code, driver_id) select $1, id from drivers order by created_at limit 1`,
+      [reservado!.code],
+    );
+    codigoReservado = reservado!.code;
     const aplicada = correr(archivo, '--aplicar', `--pines=${pines}`);
     assert(aplicada.includes('NO SE VUELVEN A MOSTRAR'), 'muestra los PIN de los nuevos');
     const csv = readFileSync(pines, 'utf8').replace(/^﻿/, '').trim().split('\n');
     assert(csv.length === 5 && csv[0] === 'Código;Nombre;Móvil;PIN', `el CSV trae los 4 conductores nuevos (${csv.length - 1})`, csv[0]);
     const filas = csv.slice(1).map((l) => l.split(';'));
     assert(filas.every((f) => /^\d+$/.test(f[0]!) && /^[A-Z0-9]{6}$/.test(f[3]!)), 'cada uno con código numérico y código de acceso de 6 caracteres');
+    assert(!filas.some((f) => f[0] === codigoReservado), `ninguno recibe el ${codigoReservado}, que está reservado`, filas.map((f) => f[0]));
     const relevo = filas.find((f) => f[1] === 'Prueba Listado Relevo');
     assert(relevo?.[2] === '901 (relevador) / 902 (relevador)', `el relevador compartido sale en sus dos móviles (${relevo?.[2]})`);
 
@@ -141,7 +155,28 @@ async function main() {
     assert(/Prueba Listado Dos: celular/.test(mes), 'el que no tenía celular ahora lo tiene', mes);
     assert(mes.includes('1 quitados'), 'el relevador que salió del 902 pierde ese vínculo');
     assert((await movilesDePrueba()).rows.find((m) => m.internal_number === '903')?.active === true, 'el 903 vuelve a estar activo');
+
+    console.log('\n6. La oficina nombró otro titular en el panel y el Excel dice otro (05/12/2026)');
+    // Como lo deja la ficha: el 901 con «Tres» de titular puesto en el panel y «Uno», el del Excel, de relevador.
+    await db.query(
+      `insert into vehicle_drivers (id, vehicle_id, driver_id, role, origen)
+       select gen_random_uuid(), v.id, d.id, 'conductor', 'panel'
+         from vehicles v, drivers d where v.internal_number = '901' and d.name = 'Prueba Listado Tres'`,
+    );
+    await db.query(
+      `update vehicle_drivers vd set role = 'relevador' from vehicles v, drivers d
+        where v.id = vd.vehicle_id and d.id = vd.driver_id and v.internal_number = '901' and d.name = 'Prueba Listado Uno'`,
+    );
+    correr(archivo, '--aplicar');
+    const { rows: del901 } = await db.query<{ name: string; role: string }>(
+      `select d.name, vd.role from vehicle_drivers vd join vehicles v on v.id = vd.vehicle_id
+         join drivers d on d.id = vd.driver_id where v.internal_number = '901' order by d.name`,
+    );
+    const titulares = del901.filter((x) => x.role === 'conductor');
+    assert(titulares.length === 1 && titulares[0]!.name === 'Prueba Listado Uno', 'queda un solo titular: el del Excel', del901);
+    assert(del901.find((x) => x.name === 'Prueba Listado Tres')?.role === 'relevador', 'el del panel sigue pudiéndolo manejar, de relevador', del901);
   } finally {
+    if (codigoReservado) await db.query('delete from codigos_retirados where code = $1', [codigoReservado]);
     const ids = (await conductoresDePrueba()).rows.map((p) => p.id);
     if (ids.length) {
       await db.query('delete from driver_devices where driver_id = any($1::uuid[])', [ids]);

@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Car, ChevronDown, FileBadge, ListPlus, Pencil, ShieldCheck, UserRound, Users } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft, Car, ChevronDown, FileBadge, ListPlus, Pencil, Search, ShieldCheck, UserPlus, UserRound, Users } from 'lucide-react';
 import type { VehicleType } from '@tax/shared';
 import { VEHICLE_TYPES, VEHICLE_TYPE_LABEL, telefonoColombiano } from '@tax/shared';
-import { Button, EmptyState, Select, StatusPill, cn, useToast } from '@tax/ui';
+import { Button, EmptyState, Input, Select, StatusPill, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { usePuede } from '../api/queries';
-import { actions } from '../live/store';
-import { CamposExtraDeLaFicha, camposExtraValidos, soloCamposEnUso, useCamposExtra } from '../components/CamposExtra';
+import { useRefrescarDocumentos } from '../api/documentos';
+import { useLive } from '../live/store';
+import { CamposExtraDeLaFicha, camposExtraCambiados, camposExtraValidos, soloCamposEnUso, useCamposExtra } from '../components/CamposExtra';
 import { PastillaDePapeles, estadoDeFecha, fechaCorta } from '../components/Papeles';
 import {
   BarraDeCambios,
@@ -70,7 +71,14 @@ interface Borrador {
   active: boolean;
   extra: Record<string, string>;
   docs: Record<string, { numero: string; venceEl: string }>;
+  /** Quién lo puede manejar y con qué rol (05/12/2026). */
+  conductores: { id: string; role: Rol }[];
 }
+
+type Rol = 'conductor' | 'relevador';
+
+const mismosConductores = (a: Borrador['conductores'], b: Borrador['conductores']) =>
+  a.length === b.length && a.every((c) => b.some((o) => o.id === c.id && o.role === c.role));
 
 const local = (telefono: string | null | undefined) => (telefono ?? '').replace(/^\+57/, '');
 const bonito = (digitos: string) =>
@@ -95,6 +103,7 @@ function borradorDe(f: Ficha): Borrador {
     active: f.active,
     extra: { ...f.extra },
     docs: Object.fromEntries(f.documentos.map((d) => [d.clave, { numero: d.numero ?? '', venceEl: d.venceEl ?? '' }])),
+    conductores: f.conductores.map((c) => ({ id: c.id, role: c.role === 'conductor' ? 'conductor' : 'relevador' })),
   };
 }
 
@@ -120,24 +129,42 @@ export function FichaVehiculo() {
   const { vehicleId = '' } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const qc = useQueryClient();
   const puede = usePuede();
   const gestionar = puede('conductores.gestionar');
   const habilitar = puede('documentos.excepcion');
   const campos = useCamposExtra().data ?? [];
+  const refrescarTodo = useRefrescarDocumentos();
 
   const ficha = useQuery({
     queryKey: ['ficha-vehiculo', vehicleId],
     queryFn: () => api.get<Ficha>(`/v1/admin/documentos/ficha/vehiculo/${vehicleId}`),
     enabled: Boolean(vehicleId),
+    // Se comparte con la otra sección y con otras personas (05/12/2026): al
+    // abrirse se lee de nuevo, y mientras está a la vista, cada 30 s.
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
   });
   const f = ficha.data;
   const ventana = Math.max(...(f?.reglas.diasDeAviso ?? [30]));
 
   const [editando, setEditando] = useState(false);
   const [masDatos, setMasDatos] = useState(false);
-  const original = useMemo(() => (f ? borradorDe(f) : null), [f]);
+  const guardado = useMemo(() => (f ? borradorDe(f) : null), [f]);
+  /*
+   * Contra qué se compara al editar (05/12/2026), igual que en la ficha del
+   * conductor: lo guardado al pulsar «Editar». Si siguiera a lo que se
+   * vuelve a leer, el cambio de otra persona mientras tanto contaría como
+   * propio y se le pisaría con lo viejo.
+   */
+  const [congelado, setCongelado] = useState<Borrador | null>(null);
+  const original = editando && congelado ? congelado : guardado;
   const [b, setB] = useState<Borrador | null>(null);
+  const empezarAEditar = () => {
+    setCongelado(guardado);
+    setB(guardado);
+    setEditando(true);
+  };
   // Otra ficha: lo que se estaba editando era de la anterior.
   const [fichaDe, setFichaDe] = useState(vehicleId);
   if (fichaDe !== vehicleId) {
@@ -146,8 +173,17 @@ export function FichaVehiculo() {
     setB(null);
   }
   useEffect(() => {
-    if (!editando) setB(original);
-  }, [original, editando]);
+    if (!editando) setB(guardado);
+  }, [guardado, editando]);
+
+  // Para nombrar a quien se agrega: la flota en vivo (05/12/2026).
+  const enVivo = useLive((s) => s.drivers);
+  const quien = useMemo(() => {
+    const mapa = new Map<string, { name: string; code: string; active: boolean; licenciaVence: string | null }>();
+    for (const d of enVivo) mapa.set(d.id, { name: d.name, code: d.code, active: d.active !== false, licenciaVence: d.licenciaVence ?? null });
+    for (const c of f?.conductores ?? []) mapa.set(c.id, c);
+    return mapa;
+  }, [enVivo, f?.conductores]);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
 
@@ -167,6 +203,7 @@ export function FichaVehiculo() {
     if (JSON.stringify(soloCamposEnUso(campos, 'vehiculo', b.extra)) !== JSON.stringify(soloCamposEnUso(campos, 'vehiculo', original.extra))) {
       lista.push('Otros datos');
     }
+    if (!mismosConductores(b.conductores, original.conductores)) lista.push('Quién lo maneja');
     return lista;
   }, [b, original, f, campos]);
 
@@ -199,6 +236,9 @@ export function FichaVehiculo() {
     }
     setGuardando(true);
     setError(null);
+    // Lo que ya quedó guardado, paso a paso: si algo falla a mitad de camino,
+    // eso deja de contar como pendiente y no se vuelve a mandar.
+    let hecho: Borrador = original;
     try {
       const cuerpo: Record<string, unknown> = {};
       const texto = (campo: 'internalNumber' | 'brand' | 'fuel' | 'engineNumber' | 'chassisNumber' | 'ownerName') => {
@@ -214,9 +254,10 @@ export function FichaVehiculo() {
       if (b.ownerPhone !== original.ownerPhone) cuerpo.ownerPhone = b.ownerPhone ? telefonoColombiano(b.ownerPhone) : null;
       if (b.ownerCedula !== original.ownerCedula) cuerpo.ownerCedula = b.ownerCedula || null;
       if (b.active !== original.active) cuerpo.active = b.active;
-      const extraNuevo = soloCamposEnUso(campos, 'vehiculo', b.extra);
-      if (JSON.stringify(extraNuevo) !== JSON.stringify(soloCamposEnUso(campos, 'vehiculo', original.extra))) cuerpo.extra = extraNuevo;
+      const extraCambiado = camposExtraCambiados(campos, 'vehiculo', b.extra, original.extra);
+      if (Object.keys(extraCambiado).length > 0) cuerpo.extra = extraCambiado;
       if (Object.keys(cuerpo).length > 0) await api.patch(`/v1/admin/vehicles/${f.id}`, cuerpo);
+      hecho = { ...b, docs: hecho.docs, conductores: hecho.conductores };
 
       for (const d of f.documentos) {
         const ahora = b.docs[d.clave];
@@ -230,13 +271,33 @@ export function FichaVehiculo() {
           ...(ahora.venceEl !== antes.venceEl ? { venceEl: ahora.venceEl || null } : {}),
           ...(ahora.numero !== antes.numero ? { numero: ahora.numero.trim() || null } : {}),
         });
+        hecho = { ...hecho, docs: { ...hecho.docs, [d.clave]: ahora } };
       }
-      await Promise.all([ficha.refetch(), qc.invalidateQueries({ queryKey: ['vehiculos'] }), actions.refreshDrivers()]);
+
+      if (!mismosConductores(b.conductores, original.conductores)) {
+        // Solo lo cambiado: lo que otro asignó mientras tanto se conserva.
+        await api.patch(`/v1/admin/vehicles/${f.id}/drivers`, {
+          quitar: original.conductores.filter((o) => !b.conductores.some((c) => c.id === o.id)).map((o) => o.id),
+          agregar: b.conductores
+            .filter((c) => !original.conductores.some((o) => o.id === c.id))
+            .map((c) => ({ driverId: c.id, role: c.role })),
+          roles: b.conductores
+            .filter((c) => original.conductores.some((o) => o.id === c.id && o.role !== c.role))
+            .map((c) => ({ driverId: c.id, role: c.role })),
+        });
+        hecho = { ...hecho, conductores: b.conductores };
+      }
+
+      // La ficha de cada conductor, Vehículos, Conductores y Documentos leen
+      // esto mismo. Si releer falla, lo guardado igual quedó guardado.
+      await Promise.all([ficha.refetch(), refrescarTodo()]).catch(() => undefined);
       toast.push({ tone: 'positive', title: 'Cambios guardados', description: `${b.plate.toUpperCase()}${b.internalNumber ? ` · móvil ${b.internalNumber}` : ''}` });
       setEditando(false);
     } catch (causa) {
       setError(causa instanceof ApiError ? causa.message : 'No se pudo guardar. Revise la conexión.');
-      void ficha.refetch();
+      setCongelado(hecho);
+      // Parte pudo haberse guardado: todo lo que la muestra se vuelve a leer.
+      void Promise.all([ficha.refetch(), refrescarTodo()]).catch(() => undefined);
     } finally {
       setGuardando(false);
     }
@@ -256,8 +317,8 @@ export function FichaVehiculo() {
           <EmptyState
             icon={<Car className="size-4" />}
             title="No se encontró ese vehículo"
-            description="Vuelva a Flota y búsquelo por móvil o placa."
-            action={<Button onClick={() => navigate('/flota?vista=vehiculos')}>Ir a Flota</Button>}
+            description="Vuelva a Vehículos y búsquelo por móvil o placa."
+            action={<Button onClick={() => navigate('/vehiculos')}>Ir a Vehículos</Button>}
           />
         ) : (
           <p className="mt-4 text-base text-ink-muted">Cargando la ficha…</p>
@@ -300,7 +361,7 @@ export function FichaVehiculo() {
             <StatusPill tone={f.active ? 'positive' : 'neutral'} inverse>{f.active ? 'Activo' : 'Inactivo'}</StatusPill>
             <PastillaDePapeles fecha={proxima ?? null} ventana={ventana} className="bg-surface" />
             {gestionar && !editando ? (
-              <Button variant="primary" icon={<Pencil className="size-4" />} onClick={() => setEditando(true)}>
+              <Button variant="primary" icon={<Pencil className="size-4" />} onClick={empezarAEditar}>
                 Editar
               </Button>
             ) : null}
@@ -392,6 +453,7 @@ export function FichaVehiculo() {
               <TablaDeDocumentos
                 documentos={f.documentos}
                 valores={b.docs}
+                originales={original?.docs ?? b.docs}
                 editando={editando}
                 ventana={ventana}
                 onCambiar={(clave, campo, valor) =>
@@ -402,7 +464,15 @@ export function FichaVehiculo() {
             </Seccion>
 
             <Seccion titulo="Quién lo maneja" icono={<Users className="size-4" />}>
-              {f.conductores.length === 0 ? (
+              {editando ? (
+                <QuienLoManeja
+                  lista={b.conductores}
+                  original={original!.conductores}
+                  quien={quien}
+                  ventana={ventana}
+                  onCambiar={(conductores) => setB((a) => (a ? { ...a, conductores } : a))}
+                />
+              ) : f.conductores.length === 0 ? (
                 <p className="text-base text-ink-muted">Nadie lo tiene permitido todavía.</p>
               ) : (
                 <ul>
@@ -412,7 +482,7 @@ export function FichaVehiculo() {
                         {c.role === 'conductor' ? 'Conductor' : 'Relevador'}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <Link to={`/flota/conductor/${c.id}`} className={cn('block truncate text-base hover:underline', c.active ? 'text-ink' : 'text-ink-muted')}>
+                        <Link to={`/conductores/${c.id}`} className={cn('block truncate text-base hover:underline', c.active ? 'text-ink' : 'text-ink-muted')}>
                           {c.name}
                         </Link>
                         <span className="text-micro text-ink-muted">
@@ -428,7 +498,13 @@ export function FichaVehiculo() {
                   ))}
                 </ul>
               )}
-              <p className="mt-2 text-micro text-ink-muted">Para agregar o quitar a alguien, abra la ficha de ese conductor.</p>
+              <p className="mt-2 text-micro text-ink-muted">
+                {editando
+                  ? 'Si el vehículo está en el listado maestro, la próxima carga del Excel vuelve a poner a quienes nombre el Excel y su titular.'
+                  : gestionar
+                    ? 'Para agregar, quitar o cambiar el rol de alguien, pulse «Editar».'
+                    : 'Solo lectura.'}
+              </p>
             </Seccion>
 
             <Seccion titulo="Estado" icono={<ShieldCheck className="size-4" />}>
@@ -462,11 +538,152 @@ export function FichaVehiculo() {
   );
 }
 
+type Persona = { name: string; code: string; active: boolean; licenciaVence: string | null };
+
+/**
+ * Quién lo maneja, editando (05/12/2026): el rol de cada uno, quitar y
+ * agregar. Un solo titular: al nombrar uno, el que había pasa a relevador.
+ * Lo quitado queda a la vista hasta guardar, con «Devolver».
+ */
+function QuienLoManeja({
+  lista,
+  original,
+  quien,
+  ventana,
+  onCambiar,
+}: {
+  lista: { id: string; role: Rol }[];
+  original: { id: string; role: Rol }[];
+  quien: Map<string, Persona>;
+  ventana: number;
+  onCambiar: (lista: { id: string; role: Rol }[]) => void;
+}) {
+  const [buscar, setBuscar] = useState('');
+  const quitados = original.filter((o) => !lista.some((c) => c.id === o.id));
+  const ponRol = (id: string, role: Rol) =>
+    onCambiar(lista.map((c) => (c.id === id ? { ...c, role } : role === 'conductor' && c.role === 'conductor' ? { ...c, role: 'relevador' } : c)));
+  const agregar = (id: string) => {
+    onCambiar([...lista, { id, role: lista.some((c) => c.role === 'conductor') ? 'relevador' : 'conductor' }]);
+    setBuscar('');
+  };
+  const devolver = (o: { id: string; role: Rol }) =>
+    onCambiar([...lista.map((c) => (o.role === 'conductor' && c.role === 'conductor' ? { ...c, role: 'relevador' as const } : c)), o]);
+
+  const needle = buscar.trim().toLowerCase();
+  const candidatos = needle.length < 2
+    ? []
+    : [...quien.entries()]
+        .filter(([id, p]) => !lista.some((c) => c.id === id) && (p.name.toLowerCase().includes(needle) || p.code.includes(needle)))
+        // El código exacto primero: buscar «103» no debe enterrarlo bajo «1103».
+        .sort(([, a], [, b]) => Number(b.code === needle) - Number(a.code === needle) || Number(b.active) - Number(a.active))
+        .slice(0, 8);
+
+  const nombre = (id: string) => quien.get(id) ?? { name: 'Conductor', code: '—', active: true, licenciaVence: null };
+
+  return (
+    <div className="space-y-3">
+      {lista.length === 0 ? <p className="text-base text-ink-muted">Nadie lo tendrá permitido.</p> : null}
+      <ul>
+        {lista.map((c) => {
+          const p = nombre(c.id);
+          const antes = original.find((o) => o.id === c.id);
+          const cambiado = !antes || antes.role !== c.role;
+          return (
+            <li
+              key={c.id}
+              className={cn(
+                'flex items-center gap-3 border-b border-line py-2 last:border-b-0',
+                cambiado && 'rounded-md px-2 ring-[3px] ring-inset ring-accent-soft',
+              )}
+            >
+              <select
+                value={c.role}
+                aria-label={`Rol de ${p.name}`}
+                onChange={(e) => ponRol(c.id, e.target.value as Rol)}
+                className="h-9 w-32 shrink-0 rounded-md border border-line-strong bg-surface px-2 text-caption text-ink outline-none focus:border-ink"
+              >
+                <option value="conductor">Conductor</option>
+                <option value="relevador">Relevador</option>
+              </select>
+              <span className="min-w-0 flex-1">
+                <span className={cn('block truncate text-base', p.active ? 'text-ink' : 'text-ink-muted')}>{p.name}</span>
+                <span className="text-micro text-ink-muted">
+                  código {p.code}
+                  {p.active ? '' : ' · desactivado'}
+                  {!antes ? ' · se agrega al guardar' : ''}
+                </span>
+              </span>
+              <PastillaDePapeles fecha={p.licenciaVence} ventana={ventana} />
+              <Button size="sm" onClick={() => onCambiar(lista.filter((o) => o.id !== c.id))}>
+                Quitar
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+
+      {quitados.length ? (
+        <div className="rounded-md border border-dashed border-line-strong px-3 py-2">
+          <p className="text-micro font-medium uppercase tracking-[0.05em] text-ink-muted">Se quitan al guardar</p>
+          {quitados.map((o) => (
+            <div key={o.id} className="flex items-center gap-3 py-1">
+              <span className="min-w-0 flex-1 truncate text-base text-ink-muted line-through">
+                {nombre(o.id).name} · código {nombre(o.id).code}
+              </span>
+              <Button size="sm" onClick={() => devolver(o)}>
+                Devolver
+              </Button>
+            </div>
+          ))}
+          <p className="mt-1 text-micro text-ink-muted">Si está en turno en este carro sin carrera, el turno se le cierra y su celular se entera.</p>
+        </div>
+      ) : null}
+
+      <div>
+        <span className="mb-1 block text-micro font-medium uppercase tracking-[0.05em] text-ink-muted">Agregar conductor</span>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted" />
+          <Input
+            value={buscar}
+            onChange={(e) => setBuscar(e.target.value)}
+            placeholder="Nombre o código…"
+            className="pl-8"
+            aria-label="Buscar conductor para agregar"
+          />
+        </div>
+        {candidatos.length ? (
+          <ul className="mt-1 overflow-hidden rounded-md border border-line">
+            {candidatos.map(([id, p]) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  onClick={() => agregar(id)}
+                  className="flex w-full items-center gap-2 border-b border-line px-3 py-2 text-left last:border-b-0 hover:bg-surface-sunk"
+                >
+                  <UserPlus className="size-4 shrink-0 text-ink-muted" />
+                  <span className={cn('min-w-0 flex-1 truncate text-base', p.active ? 'text-ink' : 'text-ink-muted')}>{p.name}</span>
+                  <span className="text-micro text-ink-muted">
+                    código {p.code}
+                    {p.active ? '' : ' · desactivado'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : needle.length >= 2 ? (
+          <p className="mt-1 text-micro text-ink-muted">Ningún conductor coincide, o ya está en la lista.</p>
+        ) : null}
+        <p className="mt-1 text-micro text-ink-muted">El primero sin titular queda de conductor; los demás, de relevadores. Un vehículo tiene un solo titular.</p>
+      </div>
+    </div>
+  );
+}
+
 function Volver() {
   return (
-    <Link to="/flota?vista=vehiculos" className="inline-flex items-center gap-1.5 text-base font-medium text-ink-secondary hover:text-ink">
+    <Link to="/vehiculos" className="inline-flex items-center gap-1.5 text-base font-medium text-ink-secondary hover:text-ink">
       <ArrowLeft className="size-4" />
-      Flota · Vehículos
+      Vehículos
     </Link>
   );
 }

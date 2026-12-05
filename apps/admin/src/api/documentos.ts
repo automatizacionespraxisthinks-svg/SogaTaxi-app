@@ -172,7 +172,10 @@ export function useRefrescarDocumentos() {
       qc.invalidateQueries({ queryKey: ['ficha-vehiculo'] }),
       qc.invalidateQueries({ queryKey: ['vehiculos'] }),
       actions.refreshDrivers(),
-    ]);
+      // Se llama después de guardar: si releer falla (sin conexión un
+      // momento), lo guardado igual quedó guardado y no se dice lo contrario.
+      // La siguiente lectura automática lo pone al día (05/12/2026).
+    ]).catch(() => undefined);
   };
 }
 

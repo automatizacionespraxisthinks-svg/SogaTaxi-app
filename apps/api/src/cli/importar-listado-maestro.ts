@@ -149,7 +149,7 @@ async function main(): Promise<void> {
         writeFileSync(rutaPines, csvDePines(informe), { encoding: 'utf8', mode: 0o600 });
         console.log(`\nTambién quedaron en ${rutaPines}. Entrégalos y borra el archivo: con la cédula y ese código se entra a la aplicación.`);
       }
-      console.log('\nCada conductor entra con su cédula y su código de acceso. Si alguno lo pierde, se le genera otro desde Flota.');
+      console.log('\nCada conductor entra con su cédula y su código de acceso. Si alguno lo pierde, se le genera otro desde Conductores, en el panel.');
     }
   } finally {
     await app.close();

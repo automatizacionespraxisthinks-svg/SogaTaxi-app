@@ -63,7 +63,7 @@ function Novedad({ n }: { n: NovedadDeTurno }) {
       )}
       <span className={cn('min-w-0 flex-1', ajeno ? 'text-[var(--tone-ink)]' : 'text-ink-secondary')}>
         {verFicha ? (
-          <Link to={`/flota/conductor/${n.driverId}`} className={claseNombre} title={n.conductor}>
+          <Link to={`/conductores/${n.driverId}`} className={claseNombre} title={n.conductor}>
             {nombreDelMovil(n)}
           </Link>
         ) : (

@@ -1,7 +1,7 @@
 import { capacidadesValidas, esMedioElectronico, type Capacidad } from '@tax/shared';
 
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import type { CampoExtra, VehicleType } from '@tax/shared';
 import {
@@ -14,6 +14,7 @@ import {
 import { DB, type Database } from '../../db/db.module';
 import {
   camposExtra,
+  codigosRetirados,
   driverDevices,
   driverPositions,
   drivers,
@@ -28,6 +29,7 @@ import { isUniqueViolation } from '../../common/pg-errors';
 import { decryptColumn, documentHash, encryptColumn, generarCodigoDeAcceso, hashSecret } from '../../common/crypto';
 import { loadEnv } from '../../config/env';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { esperarTurnoDeVinculos } from './turno-de-vinculos';
 import { AuditService } from '../audit/audit.service';
 import { FleetService } from './fleet.service';
 
@@ -124,6 +126,8 @@ function sinDatosDeLaCasa<T extends Record<string, unknown>>(fila: T): Record<st
 }
 
 export interface CambiosConductor {
+  /** El código del conductor (04/12/2026): numérico y sin repetir. */
+  code?: string;
   name?: string;
   phone?: string | null;
   active?: boolean;
@@ -131,6 +135,7 @@ export interface CambiosConductor {
   aceptaPagoElectronico?: boolean;
   /** Los medios de pago que recibe y los servicios que presta: la lista entera. */
   capacidades?: Capacidad[];
+  capacidadesAntes?: Capacidad[];
   /** La cédula, solo dígitos. No se puede dejar vacía una vez puesta. */
   cedula?: string;
   /** `AAAA-MM-DD`, o nulo para borrarla. */
@@ -190,6 +195,8 @@ export class FleetAdminService {
     // El código de acceso de seis caracteres (02/12/2026). El campo se sigue
     // llamando `pin` hacia el panel.
     const pin = generarCodigoDeAcceso();
+    // Se calcula fuera de la transacción: no retiene el turno de los vínculos.
+    const pinHash = await hashSecret(pin);
     const id = uuidv7();
     // La cédula va cifrada, con su huella para no repetirla entre conductores.
     const clave = loadEnv().ENCRYPTION_KEY;
@@ -200,6 +207,7 @@ export class FleetAdminService {
 
     try {
       await this.db.transaction(async (tx) => {
+        await esperarTurnoDeVinculos(tx as unknown as Database);
         let vehicleIds = [...new Set(input.vehicleIds ?? [])];
         if (!vehicleIds.length) {
           const plate = input.plate!.trim().toUpperCase();
@@ -217,7 +225,7 @@ export class FleetAdminService {
           code,
           name: input.name.trim(),
           phone: input.phone.trim(),
-          pinHash: await hashSecret(pin),
+          pinHash,
           accessCodeAt: new Date(),
           accessCodeBy: actor.name,
           ...documento,
@@ -249,6 +257,10 @@ export class FleetAdminService {
           `El código ${code} ya está en uso o perteneció a un conductor eliminado. Use otro.`,
         );
       }
+      // Uno que otro conductor tuvo antes de que se lo cambiaran (05/12/2026).
+      if (isUniqueViolation(error, 'codigos_retirados_pkey')) {
+        throw new AppError('VALIDATION_FAILED', `El código ${code} fue de otro conductor y no se vuelve a usar. Use otro.`);
+      }
       if (isUniqueViolation(error, 'drivers_document_hash_key')) {
         throw new AppError('VALIDATION_FAILED', 'Esa cédula ya es de otro conductor.');
       }
@@ -269,7 +281,37 @@ export class FleetAdminService {
    */
   async updateDriver(driverId: string, cambios: CambiosConductor, actor: AdminActor): Promise<void> {
     await this.exigirVigente(driverId);
-    const [antes] = await this.db
+    const clave = loadEnv().ENCRYPTION_KEY;
+    /*
+     * Un código nuevo de 5 dígitos o más que es la cédula de otro conductor
+     * no sirve (05/12/2026): al entrar a la app se busca primero por cédula,
+     * y encontraría al otro.
+     */
+    const codigoPedido = cambios.code?.trim();
+    if (codigoPedido && codigoPedido.length >= 5) {
+      const [otro] = await this.db
+        .select({ id: drivers.id })
+        .from(drivers)
+        .where(and(eq(drivers.documentHash, documentHash(clave, codigoPedido)), ne(drivers.id, driverId)))
+        .limit(1);
+      if (otro) throw new AppError('VALIDATION_FAILED', `El código ${codigoPedido} no sirve: coincide con la cédula de otro conductor. Use otro.`);
+    }
+    // La cédula va aparte: cifrada, con su huella para no repetirla.
+    const cedula = cambios.cedula?.replace(/\D/g, '');
+    const documento = cedula
+      ? { documentEncrypted: encryptColumn(clave, cedula), documentHash: documentHash(clave, cedula) }
+      : {};
+    // Antes de tomar el conductor: dentro no se abre otra conexión.
+    const definiciones = cambios.extra ? await this.listarCamposExtra() : [];
+
+    try {
+      await this.db.transaction(async (tx) => {
+    /*
+     * Lo de ahora se lee dentro de la transacción y con el conductor tomado
+     * (05/12/2026): si dos personas guardan a la vez desde fichas distintas,
+     * la segunda parte de lo que dejó la primera y solo cambia lo suyo.
+     */
+    const [fila] = await tx
       .select({
         code: drivers.code,
         name: drivers.name,
@@ -287,12 +329,17 @@ export class FleetAdminService {
         emergencyName: drivers.emergencyName,
         emergencyPhone: drivers.emergencyPhone,
         extra: drivers.extra,
+        eliminadoAt: drivers.eliminadoAt,
       })
       .from(drivers)
       .where(eq(drivers.id, driverId))
-      .limit(1);
+      .for('no key update');
 
-    if (!antes) throw new AppError('NOT_FOUND', 'El conductor no existe');
+    if (!fila) throw new AppError('NOT_FOUND', 'El conductor no existe');
+    const { eliminadoAt, ...antes } = fila;
+    // Pudo eliminarse entre la primera comprobación y este momento: sus datos
+    // personales ya se borraron y no se vuelven a escribir (05/12/2026).
+    if (eliminadoAt) throw new AppError('VALIDATION_FAILED', 'Este conductor fue eliminado');
 
     /*
      * Las capacidades mandan sobre la marca vieja de «pago electrónico»: si
@@ -304,9 +351,21 @@ export class FleetAdminService {
      * «Mascotas» no puede quitarle el pago electrónico que ya recibía; la
      * marca se le va cuando se le anote y luego se le quite un medio.
      */
-    const capacidades = cambios.capacidades ? capacidadesValidas(cambios.capacidades) : antes.capacidades;
+    /*
+     * Con lo que la ficha tenía al abrirse, solo cuenta lo que se marcó o
+     * desmarcó (05/12/2026): lo que otro cambió mientras tanto se conserva.
+     */
+    const capacidadesPedidas = cambios.capacidades
+      ? cambios.capacidadesAntes
+        ? [
+            ...antes.capacidades.filter((c) => !(cambios.capacidadesAntes!.includes(c) && !cambios.capacidades!.includes(c))),
+            ...cambios.capacidades.filter((c) => !cambios.capacidadesAntes!.includes(c)),
+          ]
+        : cambios.capacidades
+      : null;
+    const capacidades = capacidadesPedidas ? capacidadesValidas(capacidadesPedidas) : antes.capacidades;
     const soloMarcaVieja = antes.aceptaPagoElectronico && !antes.capacidades.some(esMedioElectronico);
-    const aceptaElectronico = cambios.capacidades
+    const aceptaElectronico = capacidadesPedidas
       ? capacidades.some(esMedioElectronico) || soloMarcaVieja
       : (cambios.aceptaPagoElectronico ?? antes.aceptaPagoElectronico);
 
@@ -320,6 +379,7 @@ export class FleetAdminService {
       birthDate: cambios.birthDate === undefined ? antes.birthDate : cambios.birthDate,
       emergencyName: opcional(cambios.emergencyName, antes.emergencyName),
       emergencyPhone: opcional(cambios.emergencyPhone, antes.emergencyPhone),
+      code: cambios.code?.trim() || antes.code,
       name: cambios.name?.trim() ?? antes.name,
       phone: cambios.phone?.trim() ?? antes.phone,
       active: cambios.active ?? antes.active,
@@ -329,16 +389,13 @@ export class FleetAdminService {
       licenseExpiresOn: cambios.licenseExpiresOn === undefined ? antes.licenseExpiresOn : cambios.licenseExpiresOn,
       licenseRestriction:
         cambios.licenseRestriction === undefined ? antes.licenseRestriction : cambios.licenseRestriction?.trim() || null,
-      extra: cambios.extra ? await this.extraValidado('conductor', antes.extra, cambios.extra) : antes.extra,
+      extra: cambios.extra ? this.extraValidado(definiciones, 'conductor', antes.extra, cambios.extra) : antes.extra,
     };
-    // La cédula va aparte: cifrada, con su huella para no repetirla.
-    const clave = loadEnv().ENCRYPTION_KEY;
-    const cedula = cambios.cedula?.replace(/\D/g, '');
-    const documento = cedula
-      ? { documentEncrypted: encryptColumn(clave, cedula), documentHash: documentHash(clave, cedula) }
-      : {};
+    // El código, primero: es lo que se busca después en la bitácora.
     const accion =
-      despues.active === false && antes.active
+      despues.code !== antes.code
+        ? 'Cambió el código de un conductor'
+        : despues.active === false && antes.active
         ? 'Desactivó un conductor'
         : despues.esPrueba !== antes.esPrueba
           ? despues.esPrueba
@@ -352,12 +409,19 @@ export class FleetAdminService {
                 : 'Quitó los pagos electrónicos a un conductor'
               : 'Editó un conductor';
 
-    try {
-      await this.db.transaction(async (tx) => {
+        const cambiaCodigo = despues.code !== antes.code;
+        // Volver a uno suyo de antes: deja de estar retirado.
+        if (cambiaCodigo) {
+          await tx.delete(codigosRetirados).where(and(eq(codigosRetirados.code, despues.code), eq(codigosRetirados.driverId, driverId)));
+        }
         await tx
           .update(drivers)
           .set({ ...despues, ...documento, updatedAt: new Date() })
           .where(eq(drivers.id, driverId));
+        // El de antes queda retirado: no se le da a nadie más (05/12/2026).
+        if (cambiaCodigo) {
+          await tx.insert(codigosRetirados).values({ code: antes.code, driverId }).onConflictDoNothing();
+        }
 
         await this.audit.record(
           {
@@ -379,6 +443,12 @@ export class FleetAdminService {
     } catch (error) {
       if (isUniqueViolation(error, 'drivers_document_hash_key')) {
         throw new AppError('VALIDATION_FAILED', 'Esa cédula ya es de otro conductor.');
+      }
+      if (isUniqueViolation(error, 'drivers_code_key')) {
+        throw new AppError('VALIDATION_FAILED', `El código ${codigoPedido} ya es de otro conductor.`);
+      }
+      if (isUniqueViolation(error, 'codigos_retirados_pkey')) {
+        throw new AppError('VALIDATION_FAILED', `El código ${codigoPedido} fue de otro conductor y no se vuelve a usar. Use otro.`);
       }
       throw error;
     }
@@ -663,6 +733,7 @@ export class FleetAdminService {
     actor: AdminActor,
   ): Promise<{ code: string; modo: 'borrado' | 'baja' }> {
     const resultado = await this.db.transaction(async (tx) => {
+      await esperarTurnoDeVinculos(tx as unknown as Database);
       const [conductor] = await tx
         .select({ code: drivers.code, name: drivers.name, eliminadoAt: drivers.eliminadoAt })
         .from(drivers)
@@ -828,17 +899,45 @@ export class FleetAdminService {
    * carga del listado no borra. Si se le quita el carro en el que está en
    * turno sin carrera, el turno se le cierra y su celular se entera.
    */
-  async fijarVehiculos(driverId: string, vehicleIds: string[], actor: AdminActor): Promise<{ placas: string[] }> {
+  async fijarVehiculos(
+    driverId: string,
+    vehicleIds: string[],
+    actor: AdminActor,
+    vistos?: string[],
+  ): Promise<{ placas: string[] }> {
     await this.exigirVigente(driverId);
-    const deseados = [...new Set(vehicleIds)];
+    const elegidos = [...new Set(vehicleIds)];
 
     const { code, antes, placas } = await this.db.transaction(async (tx) => {
-      const [conductor] = await tx.select({ code: drivers.code }).from(drivers).where(eq(drivers.id, driverId)).limit(1);
+      // El conductor queda tomado: dos personas cambiando su lista a la vez
+      // se turnan, y la segunda parte de lo que dejó la primera.
+      await esperarTurnoDeVinculos(tx as unknown as Database);
+      const [conductor] = await tx
+        .select({ code: drivers.code, eliminadoAt: drivers.eliminadoAt })
+        .from(drivers)
+        .where(eq(drivers.id, driverId))
+        .for('no key update');
+      // Pudo eliminarse entre la primera comprobación y este momento.
+      if (!conductor) throw new AppError('NOT_FOUND', 'El conductor no existe');
+      if (conductor.eliminadoAt) throw new AppError('VALIDATION_FAILED', 'Este conductor fue eliminado');
       const actuales = await tx
         .select({ id: vehicleDrivers.id, vehicleId: vehicleDrivers.vehicleId, plate: vehicles.plate })
         .from(vehicleDrivers)
         .innerJoin(vehicles, eq(vehicles.id, vehicleDrivers.vehicleId))
         .where(eq(vehicleDrivers.driverId, driverId));
+      /*
+       * Con lo que había al abrir el editor, solo cuenta lo que se cambió
+       * (05/12/2026): quitado lo que se desmarcó, agregado lo que se marcó, y
+       * lo que otro le asignó mientras tanto se conserva.
+       */
+      const deseados = vistos
+        ? [
+            ...new Set([
+              ...actuales.map((v) => v.vehicleId).filter((v) => !(vistos.includes(v) && !elegidos.includes(v))),
+              ...elegidos.filter((v) => !vistos.includes(v)),
+            ]),
+          ]
+        : elegidos;
 
       const quitar = actuales.filter((v) => !deseados.includes(v.vehicleId));
       if (quitar.length) {
@@ -890,6 +989,190 @@ export class FleetAdminService {
   }
 
   /**
+   * Cambia si es el conductor titular de un vehículo o un relevador
+   * (04/12/2026). Un vehículo tiene un solo titular: al nombrar uno, el que
+   * había pasa a relevador. El vehículo ya tiene que estar entre los que
+   * puede manejar. Si el vínculo vino del listado maestro, la próxima carga
+   * del Excel vuelve a poner el rol que diga el Excel.
+   */
+  async rolEnVehiculo(driverId: string, vehicleId: string, role: 'conductor' | 'relevador', actor: AdminActor): Promise<void> {
+    await this.exigirVigente(driverId);
+    await this.db.transaction(async (tx) => {
+      await esperarTurnoDeVinculos(tx as unknown as Database);
+      // El vehículo queda tomado hasta el final: dos nombramientos a la vez
+      // no pueden dejarlo con dos titulares.
+      await tx.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.id, vehicleId)).for('no key update');
+      const [vinculo] = await tx
+        .select({ id: vehicleDrivers.id, role: vehicleDrivers.role, plate: vehicles.plate, code: drivers.code })
+        .from(vehicleDrivers)
+        .innerJoin(vehicles, eq(vehicles.id, vehicleDrivers.vehicleId))
+        .innerJoin(drivers, eq(drivers.id, vehicleDrivers.driverId))
+        .where(and(eq(vehicleDrivers.driverId, driverId), eq(vehicleDrivers.vehicleId, vehicleId)))
+        .limit(1);
+      if (!vinculo) throw new AppError('NOT_FOUND', 'Ese vehículo no está entre los que puede manejar.');
+      if (vinculo.role === role) return;
+
+      let antesTitular: string | null = null;
+      if (role === 'conductor') {
+        const otros = await tx
+          .update(vehicleDrivers)
+          .set({ role: 'relevador' })
+          .where(and(eq(vehicleDrivers.vehicleId, vehicleId), eq(vehicleDrivers.role, 'conductor')))
+          .returning({ driverId: vehicleDrivers.driverId });
+        if (otros[0]) {
+          const [otro] = await tx.select({ code: drivers.code }).from(drivers).where(eq(drivers.id, otros[0].driverId)).limit(1);
+          antesTitular = otro?.code ?? null;
+        }
+      }
+      await tx.update(vehicleDrivers).set({ role }).where(eq(vehicleDrivers.id, vinculo.id));
+
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role,
+          action: role === 'conductor' ? 'Nombró el conductor titular de un vehículo' : 'Pasó un conductor a relevador',
+          entity: 'drivers',
+          entityId: vinculo.code,
+          before: { vehiculo: vinculo.plate, rol: vinculo.role, ...(antesTitular ? { titularAnterior: antesTitular } : {}) },
+          after: { vehiculo: vinculo.plate, rol: role },
+          ip: actor.ip,
+        },
+        tx as unknown as Database,
+      );
+    });
+  }
+
+  /**
+   * Quiénes manejan un vehículo, desde la ficha del vehículo (05/12/2026).
+   *
+   * Solo aplica lo que la oficina cambió —a quién quitó y a quién puso o le
+   * cambió el rol—, no reemplaza la lista entera: si mientras tanto alguien
+   * le asignó este carro a otro conductor desde la ficha de ese conductor, o
+   * llegó el listado maestro, eso se conserva. Un solo titular: al nombrar
+   * uno, el que hubiera pasa a relevador. A quien se le quita estando en
+   * turno en él sin carrera, el turno se le cierra, igual que desde su ficha.
+   */
+  async fijarConductoresDelVehiculo(
+    vehicleId: string,
+    cambios: {
+      quitar: string[];
+      /** Los que se agregan al vehículo. */
+      agregar: { driverId: string; role: 'conductor' | 'relevador' }[];
+      /**
+       * A los que ya estaban se les cambia el rol. Si mientras tanto otra
+       * persona los quitó, no se vuelven a poner: se respeta lo que ella hizo.
+       */
+      roles: { driverId: string; role: 'conductor' | 'relevador' }[];
+    },
+    actor: AdminActor,
+  ): Promise<void> {
+    const { quitar: aQuitar, agregar, roles } = cambios;
+    const poner = [...agregar, ...roles];
+    const ids = [...aQuitar, ...poner.map((c) => c.driverId)];
+    if (new Set(ids).size !== ids.length) {
+      throw new AppError('VALIDATION_FAILED', 'Un conductor aparece dos veces en los cambios.');
+    }
+    if (poner.filter((c) => c.role === 'conductor').length > 1) {
+      throw new AppError('VALIDATION_FAILED', 'Un vehículo tiene un solo conductor titular; los demás son relevadores.');
+    }
+
+    const resultado = await this.db.transaction(async (tx) => {
+      await esperarTurnoDeVinculos(tx as unknown as Database);
+      // El vehículo queda tomado: lo que se cambie desde la ficha de un
+      // conductor (rol, vehículos permitidos) espera a que esto termine.
+      const [vehiculo] = await tx
+        .select({ id: vehicles.id, plate: vehicles.plate })
+        .from(vehicles)
+        .where(eq(vehicles.id, vehicleId))
+        .for('no key update');
+      if (!vehiculo) throw new AppError('NOT_FOUND', 'El vehículo no existe');
+
+      const leer = () =>
+        tx
+          .select({ id: vehicleDrivers.id, driverId: vehicleDrivers.driverId, role: vehicleDrivers.role, code: drivers.code })
+          .from(vehicleDrivers)
+          .innerJoin(drivers, eq(drivers.id, vehicleDrivers.driverId))
+          .where(eq(vehicleDrivers.vehicleId, vehicleId));
+      const actuales = await leer();
+
+      const nuevos = agregar.filter((c) => !actuales.some((a) => a.driverId === c.driverId));
+      if (nuevos.length) {
+        const encontrados = await tx
+          .select({ id: drivers.id, code: drivers.code, eliminadoAt: drivers.eliminadoAt })
+          .from(drivers)
+          .where(inArray(drivers.id, nuevos.map((c) => c.driverId)));
+        if (encontrados.length !== nuevos.length) throw new AppError('NOT_FOUND', 'Alguno de los conductores elegidos no existe.');
+        const eliminado = encontrados.find((d) => d.eliminadoAt);
+        if (eliminado) throw new AppError('VALIDATION_FAILED', `El conductor ${eliminado.code} fue eliminado.`);
+      }
+
+      // Quitar: solo los que de verdad están (otro pudo haberlo quitado ya).
+      const quitar = actuales.filter((a) => aQuitar.includes(a.driverId));
+      if (quitar.length) await tx.delete(vehicleDrivers).where(inArray(vehicleDrivers.id, quitar.map((a) => a.id)));
+
+      // Primero los que bajan a relevador; el titular nuevo, al final, baja
+      // al que hubiera: en ningún momento quedan dos titulares.
+      // Un cambio de rol de alguien que ya no está se descarta.
+      const vigentes = [...agregar, ...roles.filter((c) => actuales.some((a) => a.driverId === c.driverId))];
+      const orden = vigentes.sort((a, b) => Number(a.role === 'conductor') - Number(b.role === 'conductor'));
+      for (const c of orden) {
+        if (c.role === 'conductor') {
+          await tx
+            .update(vehicleDrivers)
+            .set({ role: 'relevador' })
+            .where(and(eq(vehicleDrivers.vehicleId, vehicleId), eq(vehicleDrivers.role, 'conductor'), ne(vehicleDrivers.driverId, c.driverId)));
+        }
+        const actual = actuales.find((a) => a.driverId === c.driverId);
+        if (actual) {
+          if (actual.role !== c.role) await tx.update(vehicleDrivers).set({ role: c.role }).where(eq(vehicleDrivers.id, actual.id));
+        } else {
+          await tx
+            .insert(vehicleDrivers)
+            .values({ id: uuidv7(), vehicleId, driverId: c.driverId, role: c.role, origen: 'panel' })
+            .onConflictDoUpdate({ target: [vehicleDrivers.vehicleId, vehicleDrivers.driverId], set: { role: c.role } });
+        }
+      }
+
+      const despues = await leer();
+      const resumen = (filas: { code: string; role: string }[]) => filas.map((f) => `${f.code} (${f.role})`).sort();
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role,
+          action: 'Cambió quién maneja un vehículo',
+          entity: 'vehicles',
+          entityId: vehiculo.plate,
+          before: { conductores: resumen(actuales) },
+          after: { conductores: resumen(despues) },
+          ip: actor.ip,
+        },
+        tx as unknown as Database,
+      );
+      return { plate: vehiculo.plate, quitados: quitar.map((a) => a.driverId) };
+    });
+    const { plate, quitados } = resultado;
+
+    // Al que se le quitó el vehículo en el que está en turno sin carrera,
+    // se le cierra el turno y su celular se entera.
+    for (const driverId of quitados) {
+      if ((await this.fleet.placaDelTurno(driverId)) !== plate) continue;
+      if (await this.fleet.tieneCarreraActiva(driverId)) continue;
+      const cerro = await this.fleet.closeShift(driverId, undefined, 'oficina').catch((error: unknown) => {
+        this.logger.warn({ err: error, driverId }, 'No se pudo cerrar el turno al cambiar quién maneja un vehículo');
+        return false;
+      });
+      if (cerro) {
+        this.realtime.turnoCerrado(
+          driverId,
+          `La oficina ya no te permite el móvil ${plate}: tu turno quedó cerrado. Abre turno en uno de tus vehículos.`,
+        );
+      }
+    }
+  }
+
+  /**
    * Crea los vínculos que faltan entre un conductor y unos vehículos, como
    * asignados en el panel. El primero que toma un carro sin titular queda de
    * conductor y los demás de relevadores, igual que en el listado maestro.
@@ -904,7 +1187,10 @@ export class FleetAdminService {
     if (encontrados.length !== vehicleIds.length) {
       throw new AppError('VALIDATION_FAILED', 'Alguno de los vehículos elegidos no existe.');
     }
-    for (const vehicleId of vehicleIds) {
+    // Siempre en el mismo orden: dos altas a la vez no se traban.
+    for (const vehicleId of [...vehicleIds].sort()) {
+      // Igual que al nombrar titular: el vehículo tomado mientras se decide.
+      await db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.id, vehicleId)).for('no key update');
       const [titular] = await db
         .select({ id: vehicleDrivers.id })
         .from(vehicleDrivers)
@@ -966,7 +1252,17 @@ export class FleetAdminService {
    * él aunque lo tenga permitido.
    */
   async editarVehiculo(vehicleId: string, cambios: CambiosVehiculo, actor: AdminActor): Promise<void> {
-    const [antes] = await this.db
+    // Antes de tomar el vehículo: dentro no se abre otra conexión.
+    const definiciones = cambios.extra ? await this.listarCamposExtra() : [];
+    try {
+      await this.db.transaction(async (tx) => {
+    /*
+     * Lo de ahora se lee dentro de la transacción y con el vehículo tomado
+     * (05/12/2026): el vehículo se edita desde su ficha y desde la de cada
+     * conductor, y el SOAT y la técnico-mecánica también desde Documentos.
+     * Si dos guardan a la vez, el segundo parte de lo que dejó el primero.
+     */
+    const [antes] = await tx
       .select({
         plate: vehicles.plate,
         internalNumber: vehicles.internalNumber,
@@ -990,7 +1286,7 @@ export class FleetAdminService {
       })
       .from(vehicles)
       .where(eq(vehicles.id, vehicleId))
-      .limit(1);
+      .for('no key update');
     if (!antes) throw new AppError('NOT_FOUND', 'El vehículo no existe');
 
     // Lo que no viene se queda como estaba; lo que viene vacío o nulo se borra.
@@ -1015,7 +1311,7 @@ export class FleetAdminService {
       registeredOn: cambios.registeredOn === undefined ? antes.registeredOn : cambios.registeredOn,
       soatExpiresOn: cambios.soatExpiresOn === undefined ? antes.soatExpiresOn : cambios.soatExpiresOn,
       rtoExpiresOn: cambios.rtoExpiresOn === undefined ? antes.rtoExpiresOn : cambios.rtoExpiresOn,
-      extra: cambios.extra ? await this.extraValidado('vehiculo', antes.extra, cambios.extra) : antes.extra,
+      extra: cambios.extra ? this.extraValidado(definiciones, 'vehiculo', antes.extra, cambios.extra) : antes.extra,
     };
     const accion =
       despues.active !== antes.active
@@ -1026,8 +1322,6 @@ export class FleetAdminService {
           ? 'Corrigió la placa de un vehículo'
           : 'Editó un vehículo';
 
-    try {
-      await this.db.transaction(async (tx) => {
         // La cédula del propietario va cifrada y no entra en la bitácora.
         const cedulaDelPropietario =
           cambios.ownerCedula === undefined
@@ -1058,10 +1352,10 @@ export class FleetAdminService {
       });
     } catch (error) {
       if (isUniqueViolation(error, 'vehicles_internal_number_key')) {
-        throw new AppError('VALIDATION_FAILED', `El número interno ${despues.internalNumber} ya es de otro vehículo.`);
+        throw new AppError('VALIDATION_FAILED', `El número interno ${cambios.internalNumber?.trim()} ya es de otro vehículo.`);
       }
       if (isUniqueViolation(error, 'vehicles_plate_key')) {
-        throw new AppError('VALIDATION_FAILED', `La placa ${despues.plate} ya es de otro vehículo.`);
+        throw new AppError('VALIDATION_FAILED', `La placa ${cambios.plate?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')} ya es de otro vehículo.`);
       }
       throw error;
     }
@@ -1153,12 +1447,13 @@ export class FleetAdminService {
    * Los valores adicionales de una ficha tras aplicar los cambios: solo de
    * campos activos de esa entidad, con el formato de su tipo. Vacío borra.
    */
-  private async extraValidado(
+  private extraValidado(
+    definiciones: CampoExtra[],
     entidad: CampoExtra['entidad'],
     actual: Record<string, string>,
     cambios: Record<string, string>,
-  ): Promise<Record<string, string>> {
-    const campos = new Map((await this.listarCamposExtra()).filter((c) => c.entidad === entidad && c.activo).map((c) => [c.id, c]));
+  ): Record<string, string> {
+    const campos = new Map(definiciones.filter((c) => c.entidad === entidad && c.activo).map((c) => [c.id, c]));
     const resultado = { ...actual };
     for (const [id, valor] of Object.entries(cambios)) {
       const campo = campos.get(id);

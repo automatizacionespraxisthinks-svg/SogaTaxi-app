@@ -390,6 +390,8 @@ export class DocumentosService {
         capacity: vehicles.capacity,
         active: vehicles.active,
         role: vehicleDrivers.role,
+        /** Si lo puso el listado maestro o la oficina: la próxima carga del Excel manda sobre el rol. */
+        origen: vehicleDrivers.origen,
         soatExpiresOn: vehicles.soatExpiresOn,
         soatNumber: vehicles.soatNumber,
         rtoExpiresOn: vehicles.rtoExpiresOn,
@@ -442,7 +444,7 @@ export class DocumentosService {
               soat: { venceEl: soatExpiresOn, numero: soatNumber },
               tecnomecanica: { venceEl: rtoExpiresOn, numero: rtoNumber },
             })
-          ).map((doc) => ({ clave: doc.clave, nombre: doc.nombre, venceEl: doc.venceEl })),
+          ).map((doc) => ({ clave: doc.clave, nombre: doc.nombre, venceEl: doc.venceEl, numero: doc.numero })),
         })),
       ),
       excepcion: await this.excepcionDe('conductor', id),

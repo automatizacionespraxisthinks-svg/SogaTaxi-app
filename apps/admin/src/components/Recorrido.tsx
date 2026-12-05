@@ -991,7 +991,7 @@ function Hallado({ u }: { u: Extract<Ubicacion, { hallado: true }> }) {
       )}
 
       {verFicha ? (
-        <Link to={`/flota/conductor/${u.driverId}`} className="inline-block text-caption font-medium text-brand-ink hover:underline">
+        <Link to={`/conductores/${u.driverId}`} className="inline-block text-caption font-medium text-brand-ink hover:underline">
           Ver su ficha y sus turnos
         </Link>
       ) : null}

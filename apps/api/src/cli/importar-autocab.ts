@@ -11,6 +11,7 @@ import { drivers, vehicleDrivers, vehicles } from '../db/schema';
 import { documentHash, encryptColumn, generarCodigoDeAcceso, hashSecret } from '../common/crypto';
 import { loadEnv } from '../config/env';
 import { AuditService } from '../modules/audit/audit.service';
+import { esperarTurnoDeVinculos } from '../modules/fleet/turno-de-vinculos';
 import { leerAutocab, type PersonaDeAutocab } from '../modules/fleet/autocab';
 
 /**
@@ -226,6 +227,8 @@ async function cargar(
   /* ------------------------------------------------------------ vínculos --- */
   const vinculosActuales = await tx.select().from(vehicleDrivers);
   const yaVinculados = new Set(vinculosActuales.map((v) => `${v.vehicleId}|${v.driverId}`));
+  // Un carro tiene un solo titular: si ya lo tiene, el nuevo entra de relevador.
+  const conTitular = new Set(vinculosActuales.filter((v) => v.role === 'conductor').map((v) => v.vehicleId));
   for (const p of leido.personas) {
     const driverId = idDePersona.get(p)!;
     for (const carro of p.carros) {
@@ -235,7 +238,9 @@ async function cargar(
         informe.vinculos.yaEstaban += 1;
         continue;
       }
-      await tx.insert(vehicleDrivers).values({ id: uuidv7(), vehicleId, driverId, role: carro.rol, origen: 'listado' });
+      const role = carro.rol === 'conductor' && conTitular.has(vehicleId) ? 'relevador' : carro.rol;
+      await tx.insert(vehicleDrivers).values({ id: uuidv7(), vehicleId, driverId, role, origen: 'listado' });
+      if (role === 'conductor') conTitular.add(vehicleId);
       yaVinculados.add(`${vehicleId}|${driverId}`);
       informe.vinculos.nuevos += 1;
     }
@@ -274,6 +279,8 @@ async function main(): Promise<void> {
     let informe: Informe | undefined;
     try {
       await db.transaction(async (tx) => {
+        // Mientras carga, nadie más cambia quién maneja qué carro (05/12/2026).
+        await esperarTurnoDeVinculos(tx as unknown as Database);
         informe = await cargar(tx as unknown as Database, leido, aplicar, clave);
         if (!aplicar) throw new Simulacion();
         await app.get(AuditService).record(

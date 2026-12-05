@@ -107,6 +107,9 @@ async function main(): Promise<void> {
 
 begin;
 
+-- Mientras carga, nadie más cambia quién maneja qué carro: el panel espera.
+select pg_advisory_xact_lock(7051205);
+
 -- >>> Pega aquí la ENCRYPTION_KEY (64 caracteres hexadecimales, entre las comillas):
 select set_config('tax.clave', 'PEGA_AQUI_LA_ENCRYPTION_KEY', true) is not null as "Clave puesta";
 
@@ -252,6 +255,7 @@ libres as (
   select c::text as codigo, row_number() over (order by c) as n
     from generate_series(101, 99999) c
    where not exists (select 1 from drivers d where d.code = c::text)
+     and not exists (select 1 from codigos_retirados r where r.code = c::text)
 ),
 escritos as (
   insert into drivers (id, code, name, phone, document_hash, license_expires_on, license_restriction, pin_hash, access_code_at, access_code_by)

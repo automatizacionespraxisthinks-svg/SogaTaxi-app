@@ -82,7 +82,34 @@ function movilFijo(d: Driver): string | null {
   return movilDe(d) ?? d.moviles?.find((m) => m.interno)?.interno ?? null;
 }
 
-export function Flota() {
+/**
+ * Vehículos (05/12/2026): antes era una pestaña de Flota. La lista con su
+ * buscador y el alta, y aparte los campos adicionales de los vehículos.
+ */
+export function Vehiculos() {
+  const [params, setParams] = useSearchParams();
+  const vista = params.get('vista') === 'campos' ? 'campos' : 'lista';
+  const gestionar = usePuede()('conductores.gestionar');
+  return (
+    <div className="space-y-4 p-5">
+      <Tabs
+        value={vista}
+        onChange={(v) => setParams(v === 'campos' ? { vista: 'campos' } : {}, { replace: true })}
+        options={[
+          { value: 'lista', label: 'Vehículos' },
+          { value: 'campos', label: 'Campos adicionales del vehículo' },
+        ]}
+      />
+      {vista === 'campos' ? <GestionCamposExtra gestionar={gestionar} entidad="vehiculo" /> : <VehiculosAdmin gestionar={gestionar} />}
+    </div>
+  );
+}
+
+/**
+ * Conductores (05/12/2026): antes la primera pestaña de Flota. Cifras,
+ * filtros, buscador y alta como estaban; aparte, sus campos adicionales.
+ */
+export function Conductores() {
   const drivers = useLive((s) => s.drivers);
   const navigate = useNavigate();
   // En la dirección: al volver de una ficha, la lista queda como estaba.
@@ -102,10 +129,8 @@ export function Flota() {
     );
   const setFilter = (f: Filter) => cambiar('ver', f === 'turno' ? '' : f);
   const setQuery = (q: string) => cambiar('q', q);
-  // Conductores o vehículos (18/11/2026): los vehículos se eligen como
-  // permitidos de cada conductor, así que viven aquí al lado.
-  const vista = (['conductores', 'vehiculos', 'campos'] as const).find((v) => v === params.get('vista')) ?? 'conductores';
-  const setVista = (v: 'conductores' | 'vehiculos' | 'campos') => cambiar('vista', v === 'conductores' ? '' : v);
+  const vista = params.get('vista') === 'campos' ? 'campos' : 'lista';
+  const setVista = (v: 'lista' | 'campos') => cambiar('vista', v === 'lista' ? '' : v);
 
   // Solo cortesía: quien autoriza es el guardia de la API, que exige el
   // permiso. Enseñar un botón que siempre falla es peor que ocultarlo.
@@ -180,16 +205,13 @@ export function Flota() {
         value={vista}
         onChange={setVista}
         options={[
-          { value: 'conductores', label: 'Conductores' },
-          { value: 'vehiculos', label: 'Vehículos' },
-          { value: 'campos', label: 'Campos adicionales' },
+          { value: 'lista', label: 'Conductores' },
+          { value: 'campos', label: 'Campos adicionales del conductor' },
         ]}
       />
 
       {vista === 'campos' ? (
-        <GestionCamposExtra gestionar={gestionar} />
-      ) : vista === 'vehiculos' ? (
-        <VehiculosAdmin gestionar={gestionar} />
+        <GestionCamposExtra gestionar={gestionar} entidad="conductor" />
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -273,7 +295,7 @@ export function Flota() {
                         key={driver.id}
                         driver={driver}
                         hoy={hoyDe.get(driver.id)}
-                        onAbrir={() => navigate(`/flota/conductor/${driver.id}`)}
+                        onAbrir={() => navigate(`/conductores/${driver.id}`)}
                       />
                     ))}
                   </tbody>

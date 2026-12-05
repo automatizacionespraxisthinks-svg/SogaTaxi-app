@@ -124,6 +124,21 @@ export const drivers = pgTable(
   ],
 );
 
+/**
+ * Los códigos que un conductor tuvo y se le cambiaron (05/12/2026). No se le
+ * vuelven a dar a nadie más: la bitácora, que no se borra, nombra a cada
+ * conductor por su código, y dos personas con el mismo se mezclarían. El
+ * mismo conductor sí puede volver a tomar uno suyo. Lo hace cumplir también
+ * la base: un disparador en `drivers` rechaza un código retirado de otro.
+ */
+export const codigosRetirados = pgTable('codigos_retirados', {
+  code: text('code').primaryKey(),
+  driverId: uuid('driver_id')
+    .notNull()
+    .references(() => drivers.id, { onDelete: 'cascade' }),
+  retiradoAt: timestamp('retirado_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const vehicles = pgTable(
   'vehicles',
   {

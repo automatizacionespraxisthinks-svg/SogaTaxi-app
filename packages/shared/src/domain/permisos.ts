@@ -66,8 +66,9 @@ export const PERMISOS = [
   {
     clave: 'flota.ver',
     area: 'Flota',
-    nombre: 'Ver Flota',
-    descripcion: 'La sección Flota: conductores, vehículos y la ficha de cada uno.',
+    // Flota se partió en Conductores y Vehículos (05/12/2026); el permiso es el mismo.
+    nombre: 'Ver conductores y vehículos',
+    descripcion: 'Las secciones Conductores y Vehículos, y la ficha de cada uno.',
   },
   {
     clave: 'conductores.gestionar',

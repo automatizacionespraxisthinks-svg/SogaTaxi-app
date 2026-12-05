@@ -3,13 +3,14 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Award, BadgeCheck, ListChecks, Pencil, UserRound } from 'lucide-react';
-import type { CampoExtra } from '@tax/shared';
+import type { CampoExtra, Capacidad } from '@tax/shared';
 import { DRIVER_STATUS_LABEL, DRIVER_STATUS_TONE, formatRelative, formatTime, telefonoColombiano, valorDeCampoExtraValido } from '@tax/shared';
-import { Button, EmptyState, StatusPill, Tabs, cn, useToast } from '@tax/ui';
+import { Button, EmptyState, Input, StatusPill, Tabs, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { usePuede } from '../api/queries';
+import { useRefrescarDocumentos } from '../api/documentos';
 import { useCifrasDeHoy } from '../api/informes';
-import { actions, useLive } from '../live/store';
+import { useLive } from '../live/store';
 import { movilDe } from '../map/taxis';
 import {
   AccesoDelConductor,
@@ -19,7 +20,7 @@ import {
   PagosYServicios,
   useDispositivos,
 } from '../components/ConductorAdmin';
-import { camposExtraValidos, soloCamposEnUso, useCamposExtra } from '../components/CamposExtra';
+import { camposExtraCambiados, camposExtraValidos, soloCamposEnUso, useCamposExtra } from '../components/CamposExtra';
 import { PastillaDePapeles, estadoDeFecha, fechaCorta } from '../components/Papeles';
 import {
   BarraDeCambios,
@@ -52,6 +53,18 @@ interface DocumentoDeVehiculo {
   clave: string;
   nombre: string;
   venceEl: string | null;
+  /** Llega con la API del 04/12/2026; antes no venía. */
+  numero?: string | null;
+}
+
+/** Lo que se edita de cada vehículo desde la ficha del conductor (04/12/2026). */
+interface BorradorDeVehiculo {
+  internalNumber: string;
+  brand: string;
+  modelYear: string;
+  capacity: string;
+  role: string;
+  docs: Record<string, { numero: string; venceEl: string }>;
 }
 
 interface Ficha {
@@ -80,6 +93,8 @@ interface Ficha {
     capacity: number;
     active: boolean;
     role: string;
+    /** `listado` si lo puso el listado maestro: la próxima carga manda sobre el rol. */
+    origen?: string;
     vence: string | null;
     documentos: DocumentoDeVehiculo[];
   }[];
@@ -88,6 +103,7 @@ interface Ficha {
 }
 
 interface Borrador {
+  code: string;
   name: string;
   phone: string;
   cedula: string;
@@ -99,6 +115,10 @@ interface Borrador {
   licenseRestriction: string;
   extra: Record<string, string>;
   docs: Record<string, { numero: string; venceEl: string }>;
+  /** Medios de pago y servicios: van con «Guardar» desde el 04/12/2026. */
+  capacidades: Capacidad[];
+  /** Por id del vehículo. */
+  vehiculos: Record<string, BorradorDeVehiculo>;
 }
 
 type Pestana = 'datos' | 'documentos' | 'vehiculos' | 'acceso' | 'turnos';
@@ -141,8 +161,9 @@ function enCuanto(dias: number): string {
   return `en ${Math.round(dias / 30.4)} meses`;
 }
 
-function borradorDe(f: Ficha, extra: Record<string, string>): Borrador {
+function borradorDe(f: Ficha, extra: Record<string, string>, capacidades: readonly Capacidad[]): Borrador {
   return {
+    code: f.code,
     name: f.name,
     phone: local(f.phone),
     cedula: f.personales?.cedula ?? '',
@@ -154,10 +175,37 @@ function borradorDe(f: Ficha, extra: Record<string, string>): Borrador {
     licenseRestriction: f.licenseRestriction ?? '',
     extra: { ...extra },
     docs: Object.fromEntries(f.documentos.map((d) => [d.clave, { numero: d.numero ?? '', venceEl: d.venceEl ?? '' }])),
+    capacidades: [...capacidades],
+    vehiculos: Object.fromEntries(
+      f.vehiculos.map((v) => [
+        v.id,
+        {
+          internalNumber: v.internalNumber ?? '',
+          brand: v.brand ?? '',
+          modelYear: v.modelYear != null ? String(v.modelYear) : '',
+          capacity: String(v.capacity),
+          role: v.role,
+          docs: Object.fromEntries(v.documentos.map((d) => [d.clave, { numero: d.numero ?? '', venceEl: d.venceEl ?? '' }])),
+        },
+      ]),
+    ),
   };
 }
 
+/** Los datos de un vehículo que se editan desde aquí, con su nombre para la barra. */
+const DATO_DE_VEHICULO: Record<'internalNumber' | 'brand' | 'modelYear' | 'capacity' | 'role', string> = {
+  internalNumber: 'Móvil',
+  brand: 'Marca',
+  modelYear: 'Modelo',
+  capacity: 'Puestos',
+  role: 'Rol',
+};
+
+/** Misma lista de capacidades, sin importar el orden. */
+const mismasCapacidades = (a: readonly Capacidad[], b: readonly Capacidad[]) => [...a].sort().join() === [...b].sort().join();
+
 const ETIQUETA: Record<string, string> = {
+  code: 'Código',
   name: 'Nombre',
   phone: 'Celular',
   cedula: 'Cédula',
@@ -174,6 +222,7 @@ export function FichaConductor() {
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
+  const refrescarTodo = useRefrescarDocumentos();
   const puede = usePuede();
   const gestionar = puede('conductores.gestionar');
   const suspender = puede('conductores.suspender');
@@ -196,14 +245,34 @@ export function FichaConductor() {
     queryKey: ['ficha-conductor', driverId],
     queryFn: () => api.get<Ficha>(`/v1/admin/documentos/ficha/conductor/${driverId}`),
     enabled: Boolean(driverId),
+    // Se comparte con la otra sección y con otras personas (05/12/2026): al
+    // abrirse se lee de nuevo, y mientras está a la vista, cada 30 s.
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
   });
   const f = ficha.data;
   const ventana = Math.max(...(f?.reglas.diasDeAviso ?? [30]));
 
   const [editando, setEditando] = useState(false);
   const [cambiandoVehiculos, setCambiandoVehiculos] = useState(false);
-  const original = useMemo(() => (f ? borradorDe(f, driver?.extra ?? {}) : null), [f, driver?.extra]);
+  /** Lo guardado ahora mismo: la ficha y lo que trae la flota en vivo (se recarga cada 15 s). */
+  const guardado = useMemo(() => (f ? borradorDe(f, driver?.extra ?? {}, driver?.capacidades ?? []) : null), [f, driver?.extra, driver?.capacidades]);
+  /*
+   * Contra qué se compara al editar (05/12/2026): lo guardado al pulsar
+   * «Editar», congelado. Si siguiera a la flota en vivo, un cambio que otra
+   * persona hiciera mientras tanto aparecería aquí como cambio propio, y al
+   * guardar se le pisaría con lo viejo.
+   */
+  const [congelado, setCongelado] = useState<Borrador | null>(null);
+  const original = editando && congelado ? congelado : guardado;
   const [b, setB] = useState<Borrador | null>(null);
+  const empezarAEditar = () => {
+    setCambiandoVehiculos(false);
+    setCongelado(guardado);
+    setB(guardado);
+    setEditando(true);
+  };
   const [error, setError] = useState<string | null>(null);
   // Otra ficha: lo que se estaba editando era de la anterior.
   const [fichaDe, setFichaDe] = useState(driverId);
@@ -239,6 +308,22 @@ export function FichaConductor() {
     if (JSON.stringify(soloCamposEnUso(campos, 'conductor', b.extra)) !== JSON.stringify(soloCamposEnUso(campos, 'conductor', original.extra))) {
       lista.push('Datos de la empresa');
     }
+    if (!mismasCapacidades(b.capacidades, original.capacidades)) lista.push('Medios de pago y servicios');
+    for (const v of f.vehiculos) {
+      const ahora = b.vehiculos[v.id];
+      const antes = original.vehiculos[v.id];
+      if (!ahora || !antes) continue;
+      for (const [campo, nombre] of Object.entries(DATO_DE_VEHICULO) as [keyof typeof DATO_DE_VEHICULO, string][]) {
+        if (ahora[campo] !== antes[campo]) lista.push(`${nombre} de ${v.plate}`);
+      }
+      for (const d of v.documentos) {
+        const doc = ahora.docs[d.clave];
+        const docAntes = antes.docs[d.clave];
+        if (!doc || !docAntes) continue;
+        if (doc.venceEl !== docAntes.venceEl) lista.push(`Vence ${d.nombre} de ${v.plate}`);
+        if (doc.numero !== docAntes.numero) lista.push(`Número de ${d.nombre} de ${v.plate}`);
+      }
+    }
     return lista;
   }, [b, original, f, campos]);
 
@@ -255,6 +340,7 @@ export function FichaConductor() {
   const errores = useMemo(() => {
     if (!b || !original) return {} as Record<string, string>;
     const e: Record<string, string> = {};
+    if (b.code !== original.code && !/^\d{1,10}$/.test(b.code.trim())) e.code = 'Solo números, hasta 10 dígitos';
     if (b.name.trim().length < 3) e.name = 'Escriba el nombre completo';
     if (b.phone !== original.phone && !/^\+57\d{10}$/.test(telefonoColombiano(b.phone))) e.phone = 'Son 10 dígitos y empieza por 3';
     if (b.cedula !== original.cedula && !/^\d{6,10}$/.test(b.cedula)) e.cedula = 'Entre 6 y 10 dígitos, sin puntos';
@@ -267,8 +353,32 @@ export function FichaConductor() {
       if (!fechaValida(v.venceEl)) e[`doc-${clave}`] = 'Una fecha de vencimiento no es una fecha';
     }
     if (!camposExtraValidos(campos, 'conductor', b.extra)) e.extra = 'Revise los datos de la empresa';
+    for (const [id, v] of Object.entries(b.vehiculos)) {
+      const antes = original.vehiculos[id];
+      if (v.modelYear !== antes?.modelYear && v.modelYear && !(/^\d{4}$/.test(v.modelYear) && Number(v.modelYear) >= 1980 && Number(v.modelYear) <= 2035)) {
+        e[`veh-${id}-modelYear`] = 'El modelo es un año entre 1980 y 2035';
+      }
+      if (v.capacity !== antes?.capacity && !(/^\d{1,2}$/.test(v.capacity) && Number(v.capacity) >= 1 && Number(v.capacity) <= 20)) {
+        e[`veh-${id}-capacity`] = 'Los puestos van de 1 a 20';
+      }
+      for (const [clave, d] of Object.entries(v.docs)) {
+        if (!fechaValida(d.venceEl)) e[`veh-${id}-doc-${clave}`] = 'Una fecha de vencimiento de un vehículo no es una fecha';
+      }
+    }
+    /*
+     * Un carro que otra persona le quitó mientras se editaba ya no se ve
+     * (05/12/2026): si lo escrito en él no sirve, se dice cuál es el problema
+     * en vez de nombrar una casilla que no está en pantalla.
+     */
+    const visibles = new Set((f?.vehiculos ?? []).map((v) => v.id));
+    for (const clave of Object.keys(e)) {
+      const id = /^veh-(.+?)-(modelYear|capacity|doc-)/.exec(clave)?.[1];
+      if (id && !visibles.has(id)) {
+        e[clave] = 'Mientras usted editaba, otra persona le quitó un vehículo y lo escrito en él no es válido. Pulse «Descartar» y vuelva a editar.';
+      }
+    }
     return e;
-  }, [b, original, campos]);
+  }, [b, original, campos, f?.vehiculos]);
 
   /* ------------------------------------------------ lo que falta llenar --- */
 
@@ -307,7 +417,7 @@ export function FichaConductor() {
     if (!f || !b) return cuenta;
     const fechas = [
       ...f.documentos.map((d) => b.docs[d.clave]?.venceEl ?? d.venceEl),
-      ...f.vehiculos.filter((v) => v.active).flatMap((v) => v.documentos.map((d) => d.venceEl)),
+      ...f.vehiculos.filter((v) => v.active).flatMap((v) => v.documentos.map((d) => b.vehiculos[v.id]?.docs[d.clave]?.venceEl ?? d.venceEl)),
     ];
     for (const fecha of fechas) {
       const { estado } = estadoDeFecha(fecha, ventana);
@@ -346,8 +456,24 @@ export function FichaConductor() {
     }
     setGuardando(true);
     setError(null);
+    /*
+     * Lo que ya quedó guardado, paso a paso (05/12/2026). Si algo falla a
+     * mitad de camino, lo guardado deja de contar como pendiente y no se
+     * vuelve a mandar: solo queda resaltado lo que de verdad falta.
+     */
+    let hecho: Borrador = original;
+    const ponVehiculoHecho = (id: string, cambio: Partial<BorradorDeVehiculo>) => {
+      const v = hecho.vehiculos[id];
+      if (v) hecho = { ...hecho, vehiculos: { ...hecho.vehiculos, [id]: { ...v, ...cambio } } };
+    };
     try {
       const cuerpo: Record<string, unknown> = {};
+      if (b.code !== original.code) cuerpo.code = b.code.trim();
+      // Con las que tenía al abrir: solo cuenta lo que se marcó o desmarcó aquí.
+      if (!mismasCapacidades(b.capacidades, original.capacidades)) {
+        cuerpo.capacidades = b.capacidades;
+        cuerpo.capacidadesAntes = original.capacidades;
+      }
       if (b.name !== original.name) cuerpo.name = b.name.trim();
       if (b.phone !== original.phone) cuerpo.phone = telefonoColombiano(b.phone);
       if (b.cedula !== original.cedula) cuerpo.cedula = b.cedula;
@@ -357,9 +483,11 @@ export function FichaConductor() {
       if (b.emergencyPhone !== original.emergencyPhone) cuerpo.emergencyPhone = b.emergencyPhone ? telefonoColombiano(b.emergencyPhone) : null;
       if (b.licenseCategory !== original.licenseCategory) cuerpo.licenseCategory = b.licenseCategory.trim() || null;
       if (b.licenseRestriction !== original.licenseRestriction) cuerpo.licenseRestriction = b.licenseRestriction.trim() || null;
-      const extraNuevo = soloCamposEnUso(campos, 'conductor', b.extra);
-      if (JSON.stringify(extraNuevo) !== JSON.stringify(soloCamposEnUso(campos, 'conductor', original.extra))) cuerpo.extra = extraNuevo;
+      const extraCambiado = camposExtraCambiados(campos, 'conductor', b.extra, original.extra);
+      if (Object.keys(extraCambiado).length > 0) cuerpo.extra = extraCambiado;
       if (Object.keys(cuerpo).length > 0) await api.patch(`/v1/admin/drivers/${f.id}`, cuerpo);
+      // Todo lo del conductor va en ese único envío: ya es lo guardado.
+      hecho = { ...b, docs: hecho.docs, vehiculos: hecho.vehiculos };
 
       // Cada documento que cambió, por la misma puerta, sea fijo o agregado.
       for (const d of f.documentos) {
@@ -374,14 +502,82 @@ export function FichaConductor() {
           ...(ahora.venceEl !== antes.venceEl ? { venceEl: ahora.venceEl || null } : {}),
           ...(ahora.numero !== antes.numero ? { numero: ahora.numero.trim() || null } : {}),
         });
+        hecho = { ...hecho, docs: { ...hecho.docs, [d.clave]: ahora } };
       }
-      await Promise.all([ficha.refetch(), actions.refreshDrivers(), qc.invalidateQueries({ queryKey: ['cedula', f.id] })]);
-      toast.push({ tone: 'positive', title: 'Cambios guardados', description: `${b.name.trim()} · código ${f.code}` });
+
+      /*
+       * Sus vehículos (04/12/2026): los datos y los documentos. Se recorre lo
+       * que se editó, no la ficha vuelta a leer (05/12/2026): si mientras
+       * tanto otra persona le quitó un carro, lo escrito de ese carro igual se
+       * guarda en el carro.
+       */
+      for (const vehicleId of Object.keys(b.vehiculos)) {
+        const v = { id: vehicleId };
+        const ahora = b.vehiculos[vehicleId];
+        const antes = original.vehiculos[vehicleId];
+        if (!ahora || !antes) continue;
+        const delCarro: Record<string, unknown> = {};
+        if (ahora.internalNumber !== antes.internalNumber) delCarro.internalNumber = ahora.internalNumber.trim() || null;
+        if (ahora.brand !== antes.brand) delCarro.brand = ahora.brand.trim() || null;
+        if (ahora.modelYear !== antes.modelYear) delCarro.modelYear = ahora.modelYear ? Number(ahora.modelYear) : null;
+        if (ahora.capacity !== antes.capacity) delCarro.capacity = Number(ahora.capacity);
+        if (Object.keys(delCarro).length > 0) {
+          await api.patch(`/v1/admin/vehicles/${v.id}`, delCarro);
+          ponVehiculoHecho(v.id, { internalNumber: ahora.internalNumber, brand: ahora.brand, modelYear: ahora.modelYear, capacity: ahora.capacity });
+        }
+        for (const clave of Object.keys(ahora.docs)) {
+          const doc = ahora.docs[clave];
+          const docAntes = antes.docs[clave];
+          if (!doc || !docAntes || (doc.venceEl === docAntes.venceEl && doc.numero === docAntes.numero)) continue;
+          await api.put('/v1/admin/documentos/valor', {
+            entidad: 'vehiculo',
+            de: v.id,
+            clave,
+            ...(doc.venceEl !== docAntes.venceEl ? { venceEl: doc.venceEl || null } : {}),
+            ...(doc.numero !== docAntes.numero ? { numero: doc.numero.trim() || null } : {}),
+          });
+          const hv = hecho.vehiculos[v.id];
+          if (hv) ponVehiculoHecho(v.id, { docs: { ...hv.docs, [clave]: doc } });
+        }
+      }
+
+      /*
+       * Los roles al final, después de los datos de todos los carros
+       * (05/12/2026): si mientras se editaba otra persona le quitó uno de los
+       * carros, ese rol ya no aplica. No traba el guardado: se avisa y sigue.
+       */
+      let rolesSinCarro = 0;
+      for (const vehicleId of Object.keys(b.vehiculos)) {
+        const ahora = b.vehiculos[vehicleId];
+        const antes = original.vehiculos[vehicleId];
+        if (!ahora || !antes || ahora.role === antes.role) continue;
+        try {
+          await api.patch(`/v1/admin/drivers/${f.id}/vehicles/${vehicleId}`, { role: ahora.role });
+        } catch (causa) {
+          if (!(causa instanceof ApiError && causa.status === 404)) throw causa;
+          rolesSinCarro += 1;
+        }
+        ponVehiculoHecho(vehicleId, { role: ahora.role });
+      }
+
+      // Vehículos, la ficha de cada vehículo y Documentos leen esto mismo. Si
+      // releer falla, lo guardado igual quedó guardado: no se dice lo contrario.
+      await Promise.all([ficha.refetch(), refrescarTodo(), qc.invalidateQueries({ queryKey: ['cedula', f.id] })]).catch(() => undefined);
+      toast.push({ tone: 'positive', title: 'Cambios guardados', description: `${b.name.trim()} · código ${b.code.trim()}` });
+      if (rolesSinCarro > 0) {
+        toast.push({
+          tone: 'warning',
+          title: rolesSinCarro === 1 ? 'Un rol no se cambió' : `${rolesSinCarro} roles no se cambiaron`,
+          description: 'Mientras usted editaba, otra persona le quitó ese vehículo a este conductor.',
+        });
+      }
       setEditando(false);
     } catch (causa) {
       setError(causa instanceof ApiError ? causa.message : 'No se pudo guardar. Revise la conexión.');
-      // Parte pudo haberse guardado: se vuelve a leer para no mostrar lo que no es.
-      void ficha.refetch();
+      // Parte pudo haberse guardado: deja de contar como pendiente, y se
+      // vuelve a leer para que el resto de la pantalla muestre lo que es.
+      setCongelado(hecho);
+      void Promise.all([ficha.refetch(), refrescarTodo()]).catch(() => undefined);
     } finally {
       setGuardando(false);
     }
@@ -403,8 +599,8 @@ export function FichaConductor() {
           <EmptyState
             icon={<UserRound className="size-4" />}
             title="No se encontró ese conductor"
-            description="Puede que se haya eliminado. Vuelva a Flota y búsquelo."
-            action={<Button onClick={() => navigate('/flota')}>Ir a Flota</Button>}
+            description="Puede que se haya eliminado. Vuelva a Conductores y búsquelo."
+            action={<Button onClick={() => navigate('/conductores')}>Ir a Conductores</Button>}
           />
         ) : (
           <p className="mt-4 text-base text-ink-muted">Cargando la ficha…</p>
@@ -415,6 +611,23 @@ export function FichaConductor() {
 
   const pon = (campo: keyof Borrador) => (valor: string) => setB((actual) => (actual ? { ...actual, [campo]: valor } : actual));
   const cambio = (campo: keyof Borrador) => editando && (b as unknown as Record<string, unknown>)[campo] !== (original as unknown as Record<string, unknown>)[campo];
+  /** Un dato de uno de sus vehículos. */
+  const ponVehiculo = (id: string, campo: Exclude<keyof BorradorDeVehiculo, 'docs'>) => (valor: string) =>
+    setB((actual) => {
+      const v = actual?.vehiculos[id];
+      return actual && v ? { ...actual, vehiculos: { ...actual.vehiculos, [id]: { ...v, [campo]: valor } } } : actual;
+    });
+  /** La fecha o el número de un documento de uno de sus vehículos. */
+  const ponDocDeVehiculo = (id: string, clave: string, campo: 'numero' | 'venceEl', valor: string) =>
+    setB((actual) => {
+      const v = actual?.vehiculos[id];
+      const doc = v?.docs[clave];
+      return actual && v && doc
+        ? { ...actual, vehiculos: { ...actual.vehiculos, [id]: { ...v, docs: { ...v.docs, [clave]: { ...doc, [campo]: valor } } } } }
+        : actual;
+    });
+  const cambioDeVehiculo = (id: string, campo: Exclude<keyof BorradorDeVehiculo, 'docs'>) =>
+    editando && b.vehiculos[id]?.[campo] !== original?.vehiculos[id]?.[campo];
   const movil = movilDe(driver) ?? f.vehiculos.find((v) => v.internalNumber)?.internalNumber ?? null;
   const placa = driver.vehicle.plate && driver.vehicle.plate !== '—' ? driver.vehicle.plate : (f.vehiculos[0]?.plate ?? null);
   const iniciales = f.name.split(/\s+/).slice(0, 2).map((p) => p.charAt(0)).join('').toUpperCase();
@@ -424,7 +637,7 @@ export function FichaConductor() {
   const columnas = f.vehiculos[0]?.documentos.map((d) => ({ clave: d.clave, nombre: d.nombre })) ?? [];
   const llenarLoQueFalta = () => {
     setPestana('datos');
-    setEditando(true);
+    empezarAEditar();
     setIrAFalta(true);
   };
 
@@ -470,9 +683,18 @@ export function FichaConductor() {
               ) : (
                 <StatusPill tone={DRIVER_STATUS_TONE[driver.status]} inverse>{DRIVER_STATUS_LABEL[driver.status]}</StatusPill>
               )}
-              {/* Solo donde hay algo que editar con «Editar»: Datos y Documentos. */}
-              {gestionar && !editando && (pestana === 'datos' || pestana === 'documentos') ? (
-                <Button variant="primary" icon={<Pencil className="size-4" />} onClick={() => setEditando(true)}>
+              {/*
+                Donde hay algo que editar con «Editar» (04/12/2026): Datos,
+                Documentos y Vehículos y servicios. Es un solo modo: al
+                cambiar de pestaña lo escrito se conserva. Acceso y estado
+                tiene sus propios botones; Turnos es historia.
+              */}
+              {gestionar && !editando && (pestana === 'datos' || pestana === 'documentos' || pestana === 'vehiculos') ? (
+                <Button
+                  variant="primary"
+                  icon={<Pencil className="size-4" />}
+                  onClick={empezarAEditar}
+                >
                   Editar
                 </Button>
               ) : null}
@@ -570,6 +792,24 @@ export function FichaConductor() {
                 <Cuadricula>
                   <Casilla ancha>
                     <Dato etiqueta="Nombre completo" valor={b.name} editando={editando} onCambiar={pon('name')} cambiado={cambio('name')} error={editando ? errores.name : undefined} maxLength={120} />
+                  </Casilla>
+                  <Casilla>
+                    <Dato
+                      etiqueta="Código"
+                      valor={b.code}
+                      editando={editando}
+                      onCambiar={(v) => pon('code')(v.replace(/\D/g, ''))}
+                      cambiado={cambio('code')}
+                      error={editando ? errores.code : undefined}
+                      ayuda={
+                        f.personales && !f.personales.cedula && !f.personales.cedulaIlegible
+                          ? 'Sin cédula registrada entra a la app con este código: avísele si lo cambia. El anterior queda reservado.'
+                          : 'Con este se le conoce en el panel. Si lo cambia, el anterior queda reservado: no se le da a nadie más.'
+                      }
+                      tipo="tel"
+                      mono
+                      maxLength={10}
+                    />
                   </Casilla>
                   {f.personales ? (
                     <Casilla>
@@ -709,7 +949,9 @@ export function FichaConductor() {
                       key={d.clave}
                       documento={d}
                       valor={b.docs[d.clave] ?? { numero: d.numero ?? '', venceEl: d.venceEl ?? '' }}
-                      editando={editando}
+                      // Uno que se empezó a exigir mientras se editaba no tiene
+                      // borrador: se ve, pero se llena después de guardar.
+                      editando={editando && Boolean(b.docs[d.clave] && original?.docs[d.clave])}
                       ventana={ventana}
                       onCambiar={(campo, valor) =>
                         setB((actual) => (actual ? { ...actual, docs: { ...actual.docs, [d.clave]: { ...actual.docs[d.clave]!, [campo]: valor } } } : actual))
@@ -733,7 +975,9 @@ export function FichaConductor() {
                 </div>
               ) : null}
 
-              <TituloDeBloque lado="Se actualizan en la ficha de cada vehículo">De sus vehículos</TituloDeBloque>
+              <TituloDeBloque lado={editando ? 'Son del vehículo: cambian también para los demás que lo manejan' : 'Fecha y número de cada documento'}>
+                De sus vehículos
+              </TituloDeBloque>
               {f.vehiculos.length === 0 ? (
                 <p className="text-base text-ink-muted">No tiene vehículos asignados.</p>
               ) : (
@@ -754,7 +998,7 @@ export function FichaConductor() {
                         {f.vehiculos.map((v) => (
                           <tr key={v.id} className={cn('border-t border-line', !v.active && 'text-ink-muted')}>
                             <td className="px-4 py-2.5">
-                              <Link to={`/flota/vehiculo/${v.id}`} className="tnum rounded-sm border border-ink bg-[var(--plate)] px-1.5 font-mono text-caption text-ink hover:underline">
+                              <Link to={`/vehiculos/${v.id}`} className="tnum rounded-sm border border-ink bg-[var(--plate)] px-1.5 font-mono text-caption text-ink hover:underline">
                                 {v.plate}
                               </Link>
                               <span className="block text-micro text-ink-muted">
@@ -763,7 +1007,30 @@ export function FichaConductor() {
                               </span>
                             </td>
                             {columnas.map((c) => {
-                              const fecha = v.documentos.find((d) => d.clave === c.clave)?.venceEl ?? null;
+                              const guardado = v.documentos.find((d) => d.clave === c.clave);
+                              const escrito = b.vehiculos[v.id]?.docs[c.clave];
+                              const antes = original?.vehiculos[v.id]?.docs[c.clave];
+                              if (editando && escrito && antes) {
+                                return (
+                                  <td key={c.clave} className="px-4 py-2.5 align-top">
+                                    <EntradaDeFecha
+                                      valor={escrito.venceEl}
+                                      onCambiar={(valor) => ponDocDeVehiculo(v.id, c.clave, 'venceEl', valor)}
+                                      etiqueta={`Vence ${c.nombre} de ${v.plate}`}
+                                      className={cn('h-9 w-36 text-caption', escrito.venceEl !== antes.venceEl && 'border-ink ring-[3px] ring-accent-soft')}
+                                    />
+                                    <Input
+                                      value={escrito.numero}
+                                      maxLength={40}
+                                      placeholder="Número"
+                                      aria-label={`Número de ${c.nombre} de ${v.plate}`}
+                                      onChange={(e) => ponDocDeVehiculo(v.id, c.clave, 'numero', e.target.value)}
+                                      className={cn('tnum mt-1.5 h-9 w-36 font-mono text-caption', escrito.numero !== antes.numero && 'border-ink ring-[3px] ring-accent-soft')}
+                                    />
+                                  </td>
+                                );
+                              }
+                              const fecha = guardado?.venceEl ?? null;
                               const { estado, dias } = estadoDeFecha(fecha, ventana);
                               return (
                                 <td
@@ -787,8 +1054,9 @@ export function FichaConductor() {
                                       </span>
                                     </>
                                   ) : (
-                                    <span className="text-micro text-ink-muted">Sin fecha</span>
+                                    <span className="block text-micro text-ink-muted">Sin fecha</span>
                                   )}
+                                  {guardado?.numero ? <span className="tnum block font-mono text-micro text-ink-muted">N.º {guardado.numero}</span> : null}
                                 </td>
                               );
                             })}
@@ -812,7 +1080,9 @@ export function FichaConductor() {
             <div className="mt-5">
               <TituloDeBloque
                 lado={
-                  gestionar && !cambiandoVehiculos ? (
+                  editando ? (
+                    'Son del vehículo: cambian también para los demás que lo manejan'
+                  ) : gestionar && !cambiandoVehiculos ? (
                     <Button size="sm" onClick={() => setCambiandoVehiculos(true)}>
                       Agregar o quitar
                     </Button>
@@ -836,10 +1106,88 @@ export function FichaConductor() {
                         </tr>
                       </thead>
                       <tbody>
-                        {f.vehiculos.map((v) => (
+                        {f.vehiculos.map((v) => {
+                          const escrito = b.vehiculos[v.id];
+                          if (editando && escrito) {
+                            const anillo = (campo: Exclude<keyof BorradorDeVehiculo, 'docs'>) => cambioDeVehiculo(v.id, campo) && 'border-ink ring-[3px] ring-accent-soft';
+                            const errorDe = (campo: string) => errores[`veh-${v.id}-${campo}`];
+                            return (
+                              <tr key={v.id} className="border-t border-line align-top">
+                                <td className="px-4 py-2.5">
+                                  <span className="tnum rounded-sm border border-ink bg-[var(--plate)] px-1.5 font-mono text-caption text-ink">{v.plate}</span>
+                                  <label className="mt-2 block">
+                                    <span className="block text-micro text-ink-muted">Móvil</span>
+                                    <Input
+                                      value={escrito.internalNumber}
+                                      maxLength={10}
+                                      aria-label={`Móvil de ${v.plate}`}
+                                      onChange={(e) => ponVehiculo(v.id, 'internalNumber')(e.target.value)}
+                                      className={cn('tnum h-9 w-24 font-mono text-caption', anillo('internalNumber'))}
+                                    />
+                                  </label>
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  <Input
+                                    value={escrito.brand}
+                                    maxLength={60}
+                                    placeholder="Marca"
+                                    aria-label={`Marca de ${v.plate}`}
+                                    onChange={(e) => ponVehiculo(v.id, 'brand')(e.target.value)}
+                                    className={cn('h-9 w-40 text-caption', anillo('brand'))}
+                                  />
+                                  <div className="mt-1.5 flex gap-1.5">
+                                    <Input
+                                      value={escrito.modelYear}
+                                      inputMode="numeric"
+                                      maxLength={4}
+                                      placeholder="Modelo"
+                                      aria-label={`Modelo de ${v.plate}`}
+                                      onChange={(e) => ponVehiculo(v.id, 'modelYear')(e.target.value.replace(/\D/g, ''))}
+                                      className={cn('tnum h-9 w-20 text-caption', anillo('modelYear'), errorDe('modelYear') && 'border-danger-fill')}
+                                    />
+                                    <Input
+                                      value={escrito.capacity}
+                                      inputMode="numeric"
+                                      maxLength={2}
+                                      placeholder="Puestos"
+                                      aria-label={`Puestos de ${v.plate}`}
+                                      onChange={(e) => ponVehiculo(v.id, 'capacity')(e.target.value.replace(/\D/g, ''))}
+                                      className={cn('tnum h-9 w-[4.5rem] text-caption', anillo('capacity'), errorDe('capacity') && 'border-danger-fill')}
+                                    />
+                                  </div>
+                                  <span className="mt-1 block text-micro text-ink-muted">Modelo · puestos</span>
+                                  {errorDe('modelYear') || errorDe('capacity') ? (
+                                    <span className="block text-micro text-danger">{errorDe('modelYear') ?? errorDe('capacity')}</span>
+                                  ) : null}
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  <select
+                                    value={escrito.role}
+                                    aria-label={`Rol en ${v.plate}`}
+                                    onChange={(e) => ponVehiculo(v.id, 'role')(e.target.value)}
+                                    className={cn('h-9 rounded-md border border-line-strong bg-surface px-2 text-caption text-ink outline-none focus:border-ink', anillo('role'))}
+                                  >
+                                    <option value="conductor">Conductor</option>
+                                    <option value="relevador">Relevador</option>
+                                  </select>
+                                  {cambioDeVehiculo(v.id, 'role') && escrito.role === 'conductor' ? (
+                                    <span className="mt-1 block max-w-44 text-micro text-ink-muted">Si el vehículo ya tenía conductor, ese pasa a relevador.</span>
+                                  ) : null}
+                                  {cambioDeVehiculo(v.id, 'role') && escrito.role === 'relevador' ? (
+                                    <span className="mt-1 block max-w-44 text-micro text-ink-muted">El vehículo queda sin conductor titular.</span>
+                                  ) : null}
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  <PastillaDeVehiculo documentos={v.documentos} ventana={ventana} />
+                                  <span className="mt-1 block text-micro text-ink-muted">Fechas y números en Documentos</span>
+                                </td>
+                              </tr>
+                            );
+                          }
+                          return (
                           <tr key={v.id} className={cn('border-t border-line', !v.active && 'text-ink-muted')}>
                             <td className="px-4 py-2.5">
-                              <Link to={`/flota/vehiculo/${v.id}`} className="tnum rounded-sm border border-ink bg-[var(--plate)] px-1.5 font-mono text-caption text-ink hover:underline">
+                              <Link to={`/vehiculos/${v.id}`} className="tnum rounded-sm border border-ink bg-[var(--plate)] px-1.5 font-mono text-caption text-ink hover:underline">
                                 {v.plate}
                               </Link>
                               <span className="block text-micro text-ink-muted">
@@ -859,17 +1207,28 @@ export function FichaConductor() {
                               <PastillaDeVehiculo documentos={v.documentos} ventana={ventana} />
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
                 )}
-                {cambiandoVehiculos ? (
+                {editando && f.vehiculos.length > 0 ? (
+                  <p className="border-t border-line px-4 py-2.5 text-micro text-ink-muted">
+                    Si el vehículo está en el listado maestro, la próxima carga del Excel vuelve a poner el móvil, la marca, el modelo, los puestos y el titular que diga el Excel.
+                  </p>
+                ) : null}
+                {cambiandoVehiculos && !editando ? (
                   <EditorDeVehiculos driver={driver} onCerrar={() => setCambiandoVehiculos(false)} onGuardado={() => void ficha.refetch()} />
                 ) : null}
               </Caja>
 
-              <PagosYServicios driver={driver} puede={gestionar} />
+              <PagosYServicios
+                valor={b.capacidades}
+                original={original?.capacidades ?? b.capacidades}
+                editando={editando}
+                onCambiar={(capacidades) => setB((actual) => (actual ? { ...actual, capacidades } : actual))}
+              />
             </div>
           ) : null}
 
@@ -1072,9 +1431,9 @@ function DatoExtra({
 
 function Volver() {
   return (
-    <Link to="/flota" className="inline-flex items-center gap-1.5 text-base font-medium text-ink-secondary hover:text-ink">
+    <Link to="/conductores" className="inline-flex items-center gap-1.5 text-base font-medium text-ink-secondary hover:text-ink">
       <ArrowLeft className="size-4" />
-      Flota · Conductores
+      Conductores
     </Link>
   );
 }

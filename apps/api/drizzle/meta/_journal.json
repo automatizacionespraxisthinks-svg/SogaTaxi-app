@@ -372,6 +372,13 @@
       "when": 1796300000000,
       "tag": "0052_ver_secciones",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796454348952,
+      "tag": "0053_codigos_retirados",
+      "breakpoints": true
     }
   ]
 }

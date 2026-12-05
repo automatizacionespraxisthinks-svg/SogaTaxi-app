@@ -245,8 +245,17 @@ function cerrada(ride: Ride): boolean {
   return ride.status === 'COMPLETED' || ride.status === 'CANCELLED';
 }
 
+/**
+ * Cada lectura de la flota lleva su número (05/12/2026): si una vieja (la
+ * del sondeo cada 15 s) contesta después de una pedida al guardar, se
+ * descarta, para que no vuelva a pintar lo de antes del cambio.
+ */
+let lecturaDeFlota = 0;
+
 async function loadDrivers(): Promise<void> {
+  const esta = ++lecturaDeFlota;
   const rows = await api.get<ApiDriver[]>('/v1/admin/drivers');
+  if (esta !== lecturaDeFlota) return;
   emit({ drivers: rows.map(toDriver) });
 }
 

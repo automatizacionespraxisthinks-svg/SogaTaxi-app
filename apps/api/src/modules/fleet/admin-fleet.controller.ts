@@ -38,6 +38,12 @@ const nuevoConductorSchema = z.object({
 
 const vehiculosPermitidosSchema = z.object({
   vehicleIds: z.array(z.string().uuid()).max(100),
+  /**
+   * Los que tenía al abrir el editor (05/12/2026). Con ellos solo se aplica lo
+   * que la oficina cambió, y no se deshace lo que otro guardó mientras tanto
+   * (por ejemplo, desde la ficha del vehículo).
+   */
+  antes: z.array(z.string().uuid()).max(100).optional(),
 });
 
 const nuevoVehiculoSchema = z.object({
@@ -77,8 +83,21 @@ const cambiosVehiculoSchema = z
   })
   .refine((v) => Object.keys(v).length > 0, 'No hay nada que cambiar');
 
+/** El rol en un vehículo: el conductor titular o un relevador (04/12/2026). */
+const rolEnVehiculoSchema = z.object({ role: z.enum(['conductor', 'relevador']) });
+
+/** Solo lo que cambió (05/12/2026): a quién se quita, a quién se agrega y a quién se le cambia el rol. */
+const conConRol = z.array(z.object({ driverId: z.string().uuid(), role: z.enum(['conductor', 'relevador']) })).max(50).default([]);
+const conductoresDelVehiculoSchema = z.object({
+  quitar: z.array(z.string().uuid()).max(50).default([]),
+  agregar: conConRol,
+  roles: conConRol,
+});
+
 const cambiosSchema = z
   .object({
+    /** El código con el que se le conoce (04/12/2026): numérico y sin repetir. */
+    code: z.string().trim().min(1).max(10).regex(/^[0-9]+$/, 'El código es numérico').optional(),
     name: z.string().trim().min(3).max(120).optional(),
     phone: z.string().trim().regex(/^\+\d{8,15}$/).optional(),
     active: z.boolean().optional(),
@@ -88,6 +107,8 @@ const cambiosSchema = z
     aceptaPagoElectronico: z.boolean().optional(),
     /** Medios de pago que recibe y servicios que presta: la lista completa. */
     capacidades: z.array(z.enum(CAPACIDADES)).max(CAPACIDADES.length).optional(),
+    /** Las que tenía al abrir la ficha (05/12/2026): con ellas solo se aplica lo que se marcó o desmarcó. */
+    capacidadesAntes: z.array(z.enum(CAPACIDADES)).max(CAPACIDADES.length).optional(),
     cedula: z.string().trim().regex(/^\d{6,10}$/, 'La cédula son entre 6 y 10 dígitos, sin puntos').optional(),
     licenseExpiresOn: fecha.nullable().optional(),
     licenseRestriction: z.string().trim().max(120).nullable().optional(),
@@ -162,7 +183,7 @@ export class AdminFleetController {
     @Body(zodBody(nuevoConductorSchema)) body: z.infer<typeof nuevoConductorSchema>,
   ) {
     const { id, code, pin } = await this.admin.createDriver(body, actorDe(request));
-    return { id, code, pin, aviso: 'Este código no se vuelve a mostrar. Entrégaselo al conductor ahora.' };
+    return { id, code, pin, aviso: 'Este código no se vuelve a mostrar. Entrégueselo al conductor ahora.' };
   }
 
   @Patch(':driverId')
@@ -218,7 +239,23 @@ export class AdminFleetController {
     @Param('driverId', ParseUUIDPipe) driverId: string,
     @Body(zodBody(vehiculosPermitidosSchema)) body: z.infer<typeof vehiculosPermitidosSchema>,
   ) {
-    return this.admin.fijarVehiculos(driverId, body.vehicleIds, actorDe(request));
+    return this.admin.fijarVehiculos(driverId, body.vehicleIds, actorDe(request), body.antes);
+  }
+
+  /**
+   * Si es el conductor titular de un vehículo o un relevador (04/12/2026).
+   * Un vehículo tiene un solo titular: el que había pasa a relevador.
+   */
+  @Patch(':driverId/vehicles/:vehicleId')
+  @RequierePermiso('conductores.gestionar')
+  @HttpCode(204)
+  async rolEnVehiculo(
+    @Req() request: FastifyRequest,
+    @Param('driverId', ParseUUIDPipe) driverId: string,
+    @Param('vehicleId', ParseUUIDPipe) vehicleId: string,
+    @Body(zodBody(rolEnVehiculoSchema)) body: z.infer<typeof rolEnVehiculoSchema>,
+  ) {
+    await this.admin.rolEnVehiculo(driverId, vehicleId, body.role, actorDe(request));
   }
 
   /**
@@ -301,6 +338,22 @@ export class AdminVehiclesController {
     @Body(zodBody(cambiosVehiculoSchema)) body: z.infer<typeof cambiosVehiculoSchema>,
   ) {
     await this.admin.editarVehiculo(vehicleId, body, actorDe(request));
+  }
+
+  /**
+   * Quiénes manejan el vehículo y con qué rol (05/12/2026). Aplica solo lo
+   * que cambió, para no deshacer lo que otro guardó mientras tanto; un solo
+   * titular.
+   */
+  @Patch(':vehicleId/drivers')
+  @RequierePermiso('conductores.gestionar')
+  @HttpCode(204)
+  async conductores(
+    @Req() request: FastifyRequest,
+    @Param('vehicleId', ParseUUIDPipe) vehicleId: string,
+    @Body(zodBody(conductoresDelVehiculoSchema)) body: z.infer<typeof conductoresDelVehiculoSchema>,
+  ) {
+    await this.admin.fijarConductoresDelVehiculo(vehicleId, body, actorDe(request));
   }
 }
 

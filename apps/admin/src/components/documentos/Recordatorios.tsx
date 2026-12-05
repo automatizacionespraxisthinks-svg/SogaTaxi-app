@@ -322,7 +322,7 @@ function Fila({
           ) : null}
           {verFicha ? (
             <Link
-              to={item.entidad === 'vehiculo' ? `/flota/vehiculo/${item.id}` : `/flota/conductor/${item.id}`}
+              to={item.entidad === 'vehiculo' ? `/vehiculos/${item.id}` : `/conductores/${item.id}`}
               className="inline-flex h-10 items-center rounded-md border border-line bg-surface px-3 text-base text-ink hover:border-line-strong"
             >
               Abrir su ficha

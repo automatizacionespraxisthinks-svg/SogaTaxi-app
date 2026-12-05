@@ -40,6 +40,7 @@ import {
   useToast,
 } from '@tax/ui';
 import { ApiError, api } from '../api/client';
+import { useRefrescarDocumentos } from '../api/documentos';
 import { actions } from '../live/store';
 import { SelectorDeVehiculos, useVehiculos } from './VehiculosAdmin';
 import { Caja, FilaDeFicha, TituloDeBloque } from './FichaPiezas';
@@ -128,6 +129,7 @@ export function NuevoConductorBoton() {
   const [creado, setCreado] = useState<{ code: string; pin: string } | null>(null);
   const [error, setError] = useState<string>();
   const toast = useToast();
+  const refrescarTodo = useRefrescarDocumentos();
 
   const vehiculos = useVehiculos(abierto);
 
@@ -137,7 +139,7 @@ export function NuevoConductorBoton() {
     onSuccess: async (respuesta) => {
       setCreado({ code: respuesta.code, pin: respuesta.pin });
       setError(undefined);
-      await actions.refreshDrivers();
+      await refrescarTodo();
     },
     onError: (causa: unknown) => {
       setError(
@@ -232,7 +234,7 @@ export function NuevoConductorBoton() {
 
             {/* Solo podrá abrir turno o cambiar de carro dentro de estos
                 (18/11/2026). Un vehículo nuevo se da de alta antes en la
-                pestaña Vehículos de Flota. */}
+                sección Vehículos. */}
             <Field
               label="Vehículos que puede manejar"
               htmlFor="vehiculos-nuevo"
@@ -288,6 +290,7 @@ interface Dispositivo {
  */
 function Suspension({ driver }: { driver: Driver }) {
   const toast = useToast();
+  const refrescarTodo = useRefrescarDocumentos();
   const [abierta, setAbierta] = useState(false);
   const [dias, setDias] = useState<number>(3);
   const [otra, setOtra] = useState('');
@@ -304,7 +307,7 @@ function Suspension({ driver }: { driver: Driver }) {
         motivo: motivo.trim(),
       }),
     onSuccess: async (r) => {
-      await actions.refreshDrivers();
+      await refrescarTodo();
       setAbierta(false);
       setOtra('');
       setMotivo('');
@@ -325,7 +328,7 @@ function Suspension({ driver }: { driver: Driver }) {
   const levantar = useMutation({
     mutationFn: () => api.del(`/v1/admin/drivers/${driver.id}/suspension`),
     onSuccess: async () => {
-      await actions.refreshDrivers();
+      await refrescarTodo();
       toast.push({ tone: 'positive', title: 'Suspensión levantada', description: 'Ya puede volver a trabajar.' });
     },
     onError: () => toast.push({ tone: 'critical', title: 'No se pudo levantar la suspensión' }),
@@ -467,46 +470,43 @@ const ICONO_DE_CAPACIDAD: Record<Capacidad, ReactNode> = {
 };
 
 /**
- * Medios de pago y servicios: uno por casilla, con su interruptor. Se guarda
- * al tocarlo, mandando la lista completa.
+ * Medios de pago y servicios: uno por casilla, con su interruptor.
+ *
+ * 04/12/2026: ya no se guarda al tocarlo. Va con el «Editar» de la ficha,
+ * como todo lo demás, y se guarda con «Guardar» en la lista completa.
  */
-export function PagosYServicios({ driver, puede }: { driver: Driver; puede: boolean }) {
-  const toast = useToast();
-  const capacidades = driver.capacidades ?? [];
-  const cambiar = useMutation({
-    mutationFn: (cual: Capacidad) =>
-      api.patch(`/v1/admin/drivers/${driver.id}`, {
-        capacidades: capacidades.includes(cual) ? capacidades.filter((c) => c !== cual) : [...capacidades, cual],
-      }),
-    onSuccess: async (_r, cual) => {
-      await actions.refreshDrivers();
-      const tenia = capacidades.includes(cual);
-      toast.push({
-        tone: 'info',
-        title: `${CAPACIDAD_LABEL[cual]}: ${tenia ? 'se le quitó' : 'habilitado'}`,
-        description: tenia ? 'Las carreras que lo exigen ya no se le ofrecen.' : 'Desde ahora también le llegan las carreras que lo exigen.',
-      });
-    },
-    onError: () => toast.push({ tone: 'critical', title: 'No se pudo guardar el cambio' }),
-  });
-
+export function PagosYServicios({
+  valor,
+  original,
+  editando,
+  onCambiar,
+}: {
+  valor: readonly Capacidad[];
+  original: readonly Capacidad[];
+  editando: boolean;
+  onCambiar: (capacidades: Capacidad[]) => void;
+}) {
   const casillas = (lista: readonly Capacidad[]) => (
     <Caja>
       <div className="grid gap-px bg-line sm:grid-cols-3">
-        {lista.map((c) => (
-          <div key={c} className="flex items-center gap-3 bg-surface px-4 py-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface-sunk text-ink-secondary [&>svg]:size-4" aria-hidden="true">
-              {ICONO_DE_CAPACIDAD[c]}
-            </span>
-            <span className="min-w-0 flex-1 text-base text-ink">{c === 'cables' ? 'Cables de inicio' : CAPACIDAD_LABEL[c]}</span>
-            <Interruptor
-              checked={capacidades.includes(c)}
-              disabled={!puede || cambiar.isPending}
-              onChange={() => cambiar.mutate(c)}
-              aria-label={CAPACIDAD_LABEL[c]}
-            />
-          </div>
-        ))}
+        {lista.map((c) => {
+          const tiene = valor.includes(c);
+          const cambiado = editando && tiene !== original.includes(c);
+          return (
+            <div key={c} className={cn('flex items-center gap-3 bg-surface px-4 py-3', cambiado && 'ring-[3px] ring-inset ring-accent-soft')}>
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-surface-sunk text-ink-secondary [&>svg]:size-4" aria-hidden="true">
+                {ICONO_DE_CAPACIDAD[c]}
+              </span>
+              <span className="min-w-0 flex-1 text-base text-ink">{c === 'cables' ? 'Cables de inicio' : CAPACIDAD_LABEL[c]}</span>
+              <Interruptor
+                checked={tiene}
+                disabled={!editando}
+                onChange={() => onCambiar(tiene ? valor.filter((x) => x !== c) : [...valor, c])}
+                aria-label={CAPACIDAD_LABEL[c]}
+              />
+            </div>
+          );
+        })}
       </div>
     </Caja>
   );
@@ -529,16 +529,23 @@ export function PagosYServicios({ driver, puede }: { driver: Driver; puede: bool
 export function EditorDeVehiculos({ driver, onCerrar, onGuardado }: { driver: Driver; onCerrar: () => void; onGuardado: () => void }) {
   const toast = useToast();
   const vehiculos = useVehiculos();
-  const actuales = (driver.moviles ?? []).map((m) => m.vehiculoId).filter((x): x is string => Boolean(x));
+  /*
+   * Los que tenía al abrir el editor, fijos (05/12/2026): la flota en vivo se
+   * recarga cada 15 s y desde la ficha del vehículo también se asigna. Se
+   * mandan con lo elegido para que solo cuente lo que se cambió aquí.
+   */
+  const [actuales] = useState<string[]>(() => (driver.moviles ?? []).map((m) => m.vehiculoId).filter((x): x is string => Boolean(x)));
   const [elegidos, setElegidos] = useState<string[]>(actuales);
+  const refrescarTodo = useRefrescarDocumentos();
   const cambiado = elegidos.length !== actuales.length || elegidos.some((x) => !actuales.includes(x));
   const delListado = new Set((driver.moviles ?? []).filter((m) => m.origen === 'listado').map((m) => m.vehiculoId));
   const quitaDelListado = actuales.some((x) => delListado.has(x) && !elegidos.includes(x));
 
   const guardar = useMutation({
-    mutationFn: () => api.post<{ placas: string[] }>(`/v1/admin/drivers/${driver.id}/vehicles`, { vehicleIds: elegidos }),
+    mutationFn: () => api.post<{ placas: string[] }>(`/v1/admin/drivers/${driver.id}/vehicles`, { vehicleIds: elegidos, antes: actuales }),
     onSuccess: async (r) => {
-      await actions.refreshDrivers();
+      // Vehículos, la ficha de cada vehículo y Documentos también lo muestran.
+      await refrescarTodo();
       onGuardado();
       onCerrar();
       toast.push({
@@ -719,10 +726,11 @@ export function AccesoDelConductor({ driver, rideCode }: { driver: Driver; rideC
  */
 export function EstadoDelConductor({ driver, gestionar, suspender }: { driver: Driver; gestionar: boolean; suspender: boolean }) {
   const toast = useToast();
+  const refrescarTodo = useRefrescarDocumentos();
   const cambiarActivo = useMutation({
     mutationFn: (activo: boolean) => api.patch(`/v1/admin/drivers/${driver.id}`, { active: activo }),
     onSuccess: async (_r, activo) => {
-      await actions.refreshDrivers();
+      await refrescarTodo();
       toast.push({
         tone: activo ? 'positive' : 'warning',
         title: activo ? 'Puede recibir carreras' : 'Ya no recibe carreras',
@@ -735,7 +743,7 @@ export function EstadoDelConductor({ driver, gestionar, suspender }: { driver: D
   const cambiarPrueba = useMutation({
     mutationFn: (esPrueba: boolean) => api.patch(`/v1/admin/drivers/${driver.id}`, { esPrueba }),
     onSuccess: async (_r, esPrueba) => {
-      await actions.refreshDrivers();
+      await refrescarTodo();
       toast.push({
         tone: 'info',
         title: esPrueba ? 'Marcado como cuenta de prueba' : 'Ya no es cuenta de prueba',
@@ -796,6 +804,7 @@ export function EstadoDelConductor({ driver, gestionar, suspender }: { driver: D
  */
 export function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: string }) {
   const toast = useToast();
+  const refrescarTodo = useRefrescarDocumentos();
   const [abierta, setAbierta] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [confirmacion, setConfirmacion] = useState('');
@@ -819,7 +828,7 @@ export function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCo
     onSuccess: async (r) => {
       cerrar();
       // Al refrescar desaparece de la lista y la ficha dice que no existe.
-      await actions.refreshDrivers();
+      await refrescarTodo();
       toast.push({
         tone: 'positive',
         title: `Conductor ${r.code} eliminado`,
@@ -839,7 +848,7 @@ export function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCo
           peligro
           icono={<Trash2 />}
           titulo="Eliminar conductor"
-          nota="Definitivo: sale de Flota, pierde el acceso y se borran sus datos personales. Pide motivo y escribir su código."
+          nota="Definitivo: sale de Conductores, pierde el acceso y se borran sus datos personales. Pide motivo y escribir su código."
           accion={
             <Button size="sm" variant="danger" icon={<Trash2 className="size-4" />} onClick={() => setAbierta(true)}>
               Eliminar…
@@ -885,7 +894,7 @@ export function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCo
           <div className="space-y-1.5 text-base text-ink-secondary">
             <p>Al eliminarlo:</p>
             <ul className="list-disc space-y-1 pl-5">
-              <li>Desaparece de Flota y deja de recibir carreras.</li>
+              <li>Desaparece de Conductores y deja de recibir carreras.</li>
               <li>Se cierran sus celulares y su sesión, y ya no puede entrar a la aplicación.</li>
               <li>Se borran su cédula, teléfono, licencia y código de acceso.</li>
               <li>

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import type { Permiso } from '@tax/shared';
@@ -13,7 +13,7 @@ import { cuandoFaltePermiso } from './api/client';
 import { Operacion } from './pages/Operacion';
 import { Carreras } from './pages/Carreras';
 import { NuevaCarrera } from './pages/NuevaCarrera';
-import { Flota } from './pages/Flota';
+import { Conductores, Vehiculos } from './pages/Flota';
 import { FichaConductor } from './pages/FichaConductor';
 import { FichaVehiculo } from './pages/FichaVehiculo';
 import { Zonas } from './pages/Zonas';
@@ -80,15 +80,21 @@ function AnimatedRoutes() {
             }
           />
           {/* Cada sección con su permiso de «ver» (03/12/2026). */}
-          <Route path="/flota" element={<ConPermiso permiso="flota.ver"><Flota /></ConPermiso>} />
+          {/* Flota se partió en Conductores y Vehículos (05/12/2026). */}
+          <Route path="/conductores" element={<ConPermiso permiso="flota.ver"><Conductores /></ConPermiso>} />
           <Route
-            path="/flota/conductor/:driverId"
+            path="/conductores/:driverId"
             element={<ConPermiso permiso="flota.ver"><FichaConductor /></ConPermiso>}
           />
+          <Route path="/vehiculos" element={<ConPermiso permiso="flota.ver"><Vehiculos /></ConPermiso>} />
           <Route
-            path="/flota/vehiculo/:vehicleId"
+            path="/vehiculos/:vehicleId"
             element={<ConPermiso permiso="flota.ver"><FichaVehiculo /></ConPermiso>}
           />
+          {/* Los enlaces guardados de Flota siguen llegando. */}
+          <Route path="/flota" element={<DeFlota />} />
+          <Route path="/flota/conductor/:id" element={<DeFlota />} />
+          <Route path="/flota/vehiculo/:id" element={<DeFlota />} />
           <Route path="/zonas" element={<ConPermiso permiso="zonas.ver"><Zonas /></ConPermiso>} />
           <Route path="/documentos" element={<ConPermiso permiso="documentos.ver"><Documentos /></ConPermiso>} />
           {/* «Avisos» pasó a ser «Documentos» (29/11/2026): los enlaces guardados siguen llegando. */}
@@ -134,6 +140,29 @@ function ConPermiso({ permiso, children }: { permiso: Permiso; children: ReactNo
   const puede = usePuede();
   if (sesion.isLoading) return null;
   return puede(permiso) ? children : <Navigate to="/" replace />;
+}
+
+/**
+ * Una dirección vieja de Flota (antes del 05/12/2026) a la de ahora:
+ * `/flota?vista=vehiculos` → `/vehiculos`, `/flota/conductor/:id` →
+ * `/conductores/:id`, y así. Los demás filtros de la lista se conservan.
+ */
+function DeFlota() {
+  const { pathname, search } = useLocation();
+  const { id } = useParams();
+  const params = new URLSearchParams(search);
+  const vista = params.get('vista');
+  params.delete('vista');
+  let destino: string;
+  if (pathname.startsWith('/flota/conductor/')) destino = `/conductores/${id}`;
+  else if (pathname.startsWith('/flota/vehiculo/')) destino = `/vehiculos/${id}`;
+  else if (vista === 'vehiculos') destino = '/vehiculos';
+  else {
+    if (vista === 'campos') params.set('vista', 'campos');
+    destino = '/conductores';
+  }
+  const resto = params.toString();
+  return <Navigate to={`${destino}${resto ? `?${resto}` : ''}`} replace />;
 }
 
 /** El estado en vivo arranca solo cuando hay sesión: sin ella, todo da 401. */
