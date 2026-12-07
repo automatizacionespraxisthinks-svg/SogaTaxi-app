@@ -81,7 +81,7 @@ const VIAS: { tipo: TipoDeVia; formas: string[]; conNumero: boolean }[] = [
   { tipo: 'diagonal', formas: ['diagonales', 'diagonal', 'diagona', 'diagina', 'diag', 'dgl', 'dg'], conNumero: true },
   {
     tipo: 'transversal',
-    formas: ['transversales', 'transversal', 'tranversal', 'transverzal', 'trasversal', 'transv', 'trans', 'trv', 'tv', 'tr'],
+    formas: ['transversales', 'transversal', 'tranversal', 'transverzal', 'trasversal', 'transv', 'tranv', 'trans', 'trv', 'tv', 'tr'],
     conNumero: true,
   },
   { tipo: 'circular', formas: ['circular', 'circ', 'cq'], conNumero: true },
@@ -181,6 +181,66 @@ function palabrasANumeros(t: string): string {
   );
 }
 
+/*
+ * La vía mal escrita (07/12/2026): «caye 12 # 10-20», «kaye», «carrra»,
+ * «diagnal», «trasnversal». Por WhatsApp el asistente copia la dirección tal
+ * cual, y con la vía mal escrita no se leía nada: la carrera salía «sin
+ * ubicar» aunque la dirección estuviera completa.
+ *
+ * Se compara por cómo suena («y» = «ll», «k» = «c», «v» = «b», «z» = «s»,
+ * letras repetidas = una) y se perdona una letra en «calle» y dos en las
+ * demás. Con cuidado, porque una palabra cualquiera no es una vía:
+ *
+ *  - tiene que seguirle el número y, detrás, algo de una dirección («#»,
+ *    «no», otro número, un guion, «con»): «casa 12» o «cada 15 minutos» no
+ *    cambian;
+ *  - si se parece igual a dos vías («care 12»), no se adivina;
+ *  - las palabras de un conjunto (casa, lote, torre, bloque…) nunca.
+ */
+const SONIDO_DE_VIA: Array<{ tipo: TipoDeVia; clave: string; perdona: number }> = [
+  { tipo: 'calle', clave: 'cale', perdona: 1 },
+  { tipo: 'carrera', clave: 'carera', perdona: 2 },
+  { tipo: 'diagonal', clave: 'diagonal', perdona: 2 },
+  { tipo: 'transversal', clave: 'transbersal', perdona: 2 },
+];
+const NUNCA_ES_VIA = new Set([
+  'casa', 'casas', 'cada', 'caja', 'cama', 'carro', 'carros', 'cancha', 'canal', 'clase', 'cable', 'cuadra', 'cuadras', 'cerca', 'celda', 'caseta', 'capilla',
+  'lote', 'local', 'torre', 'bloque', 'etapa', 'piso', 'manzana', 'apto', 'interior', 'sector', 'portal', 'zona', 'unidad', 'oficina', 'edificio', 'conjunto',
+  'como', 'con', 'entre', 'hasta', 'desde', 'tengo', 'tiene', 'taxi', 'taxis', 'dias', 'dia', 'dos', 'tres', 'cuatro', 'cinco', 'diez', 'doce', 'trece', 'casi',
+  'total', 'tarde', 'calma', 'carga', 'carta', 'cita', 'cel', 'celular', 'km', 'kilometro', 'ruta', 'bus', 'tel', 'telefono', 'tienda', 'terminal', 'tramo', 'cruce',
+]);
+const FORMAS_DE_VIA = new Set(VIAS.flatMap((v) => v.formas));
+
+function sonido(palabra: string): string {
+  return palabra.replace(/k/g, 'c').replace(/y/g, 'll').replace(/v/g, 'b').replace(/z/g, 's').replace(/(.)\1+/g, '$1');
+}
+
+/** Cuántas letras hay que cambiar, quitar, poner o cruzar para pasar de una palabra a otra. */
+function letrasDeDiferencia(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array<number>(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j++) d[0]![j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const costo = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + costo);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  }
+  return d[a.length]![b.length]!;
+}
+
+function viasMalEscritas(t: string): string {
+  return t.replace(
+    /(^|[^a-z0-9])([a-z]{3,13})(\.?\s*)(?=\d{1,3}\s*[a-h]?(?:\s*bis)?\s*(?:#|-|\d|(?:n|no|nro|num|numero|con|x|y|esq|esquina|entre)\b))/g,
+    (todo: string, antes: string, palabra: string) => {
+      if (FORMAS_DE_VIA.has(palabra) || NUNCA_ES_VIA.has(palabra) || NUMEROS_EN_PALABRAS.has(palabra)) return todo;
+      const s = sonido(palabra);
+      const parecidas = SONIDO_DE_VIA.filter((v) => v.clave[0] === s[0] && letrasDeDiferencia(s, v.clave) <= v.perdona);
+      return parecidas.length === 1 ? `${antes}${parecidas[0]!.tipo} ` : todo;
+    },
+  );
+}
+
 /**
  * La dirección con las abreviaturas en palabras completas, en minúsculas y
  * sin tildes: «Kra. 11 N° 14 – 20» → «carrera 11 # 14-20».
@@ -211,6 +271,11 @@ export function normalizarDireccion(texto: string): string {
    */
   t = t.replace(/(\d)(sur|este|norte|oeste)\b/g, '$1 $2');
 
+  // «guion» dicho en palabras y «nmro»: «calle 49 numero 12a guion 79».
+  t = t.replace(/(\d\s*[a-h]?)\s+guion\s+(?=\d)/g, '$1-');
+  t = t.replace(/\b(?:nmro|nmero|numer|numro)\b\.?/g, 'numero');
+  t = viasMalEscritas(t);
+
   // Las vías. Una forma pegada al número también cuenta: «k11», «cl12».
   for (const via of VIAS) {
     for (const forma of [...via.formas].sort((a, b) => b.length - a.length)) {
@@ -235,6 +300,8 @@ export function normalizarDireccion(texto: string): string {
   // «11a N° 14», «11 nro. 14». «Manzana N 4» no lleva vía delante y no cambia.
   t = t.replace(new RegExp(`((?:${TIPOS})\\s+\\d{1,3}(?:\\s*[a-h](?![a-z]))?(?:\\s*bis)?(?:\\s*[a-h](?![a-z]))?(?:\\s+(?:sur|este|norte|oeste))?)\\s*(?:n\\s*\\.?\\s*[°º]|nro|num|numero|no|n)\\s*\\.?\\s*(?=\\d)`, 'g'), '$1 # ');
   t = t.replace(/[°º]/g, ' ');
+  // La letra del cruce pegada a la puerta (07/12/2026): «calle 49 12a79» es «12a-79».
+  t = t.replace(new RegExp(`(\\b(?:${TIPOS})\\s+\\d{1,3}(?!\\d)(?:\\s*[a-h](?![a-z0-9]))?(?:\\s*#\\s*|\\s+)\\d{1,3}[a-h])(\\d{1,4})\\b`, 'g'), '$1-$2');
 
   // Una esquina: «calle 12 x carrera 10», «cl 12 y kr 10», «calle 12 & carrera 10».
   t = t.replace(new RegExp(`\\s*(?:\\bx\\b|\\by\\b|&|\\bcon\\b|\\bpor\\b|\\besquina(?:\\s+con)?\\b|\\besq\\b\\.?(?:\\s+con)?)\\s*(?=(?:${TIPOS})\\s+\\d)`, 'g'), ' con ');

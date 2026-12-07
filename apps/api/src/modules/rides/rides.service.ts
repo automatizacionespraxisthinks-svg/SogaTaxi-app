@@ -1155,8 +1155,19 @@ export class RidesService {
     // Lo aprendido de los conductores también, sin cliente: solo con nomenclatura.
     const aprendida = await this.aprendidas.buscar(texto, null);
     if (aprendida) return { point: aprendida.point, direccion: `${texto} (donde se ha recogido ${aprendida.veces} veces)` };
-    const { resuelta } = await this.geocoding.resolverConMotivo(texto, { esquinas: false });
-    return resuelta ? { point: resuelta.point, direccion: resuelta.formatted } : null;
+    /*
+     * El mismo orden que al crear la carrera (07/12/2026): si el texto nombra
+     * un sitio del catálogo («Calle 49 # 12A-79, conjunto La Turquesa») y
+     * Google no da la puerta exacta, manda el sitio. Antes la vista previa no
+     * miraba el catálogo y decía «sin ubicar» una dirección que al crear sí
+     * quedaba ubicada. El uso del lugar no se cuenta: todavía no hay carrera.
+     */
+    const { hallazgo } = await ubicarRecogida(texto, null, {
+      google: (t) => this.geocoding.resolverConMotivo(t, { esquinas: false }),
+      lugar: (t) => this.catalogo.buscar(t),
+      contarUso: async () => {},
+    });
+    return hallazgo ? { point: hallazgo.point, direccion: hallazgo.direccion } : null;
   }
 
   /**

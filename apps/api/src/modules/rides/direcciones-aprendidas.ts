@@ -24,6 +24,9 @@ import { cercaDelMunicipio } from '../../db/limite-municipal';
  *  - hacen falta al menos DOS recogidas que coincidan entre sí, y que sean
  *    la mayoría de las de esa dirección: si unas dicen un sitio y otras otro,
  *    no se aprende nada;
+ *  - esas recogidas tienen que ser de al menos DOS conductores distintos
+ *    (07/12/2026): una sola persona probando la aplicación desde su casa
+ *    marcaba «Llegué» dos veces en el mismo sitio y enseñaba un punto falso;
  *  - una dirección con nomenclatura («calle 13 # 10-25») es la misma para
  *    cualquier cliente; una sin ella («mi casa», «donde la señora Rosa») solo
  *    vale para el mismo cliente.
@@ -32,6 +35,7 @@ import { cercaDelMunicipio } from '../../db/limite-municipal';
 const MISMA_RECOGIDA_M = 80;
 const MISMO_SITIO_M = 60;
 const MINIMO_DE_RECOGIDAS = 2;
+const MINIMO_DE_CONDUCTORES = 2;
 /** Un año: más atrás puede haber cambiado la entrada o el cliente. */
 const DIAS_DE_MEMORIA = 365;
 const REFRESCO_MS = 10 * 60_000;
@@ -42,6 +46,8 @@ export interface Recogida {
   clave: string;
   customerId: string;
   punto: Point;
+  /** Quién recogió. Sin él (pruebas viejas), cada recogida cuenta como de un conductor distinto. */
+  conductorId?: string | null;
 }
 
 /** La forma de comparar dos direcciones: el núcleo si tiene nomenclatura; si no, el texto limpio. */
@@ -65,16 +71,17 @@ export function puntoAprendido(
   if (clave.length < 6) return null;
   const puntos = recogidas
     .filter((r) => r.clave === clave && (conNomenclatura || (customerId !== null && r.customerId === customerId)))
-    .map((r) => r.punto);
+    .map((r, i) => ({ ...r.punto, quien: r.conductorId ?? `sin-${i}` }));
   if (puntos.length < MINIMO_DE_RECOGIDAS) return null;
 
   // El grupo más grande de recogidas que coinciden entre sí.
-  let grupo: Point[] = [];
+  let grupo: Array<Point & { quien: string }> = [];
   for (const p of puntos) {
     const cerca = puntos.filter((q) => haversineKm(p, q) * 1000 <= MISMO_SITIO_M);
     if (cerca.length > grupo.length) grupo = cerca;
   }
   if (grupo.length < MINIMO_DE_RECOGIDAS || grupo.length * 2 <= puntos.length) return null;
+  if (new Set(grupo.map((p) => p.quien)).size < MINIMO_DE_CONDUCTORES) return null;
   const point = {
     lat: grupo.reduce((s, p) => s + p.lat, 0) / grupo.length,
     lng: grupo.reduce((s, p) => s + p.lng, 0) / grupo.length,
@@ -127,6 +134,7 @@ export class DireccionesAprendidasService {
         rideId: rides.id,
         texto: rides.pickupText,
         customerId: rides.customerId,
+        conductorId: rides.driverId,
         estado: rideStatusHistory.toStatus,
         lat: rideStatusHistory.lat,
         lng: rideStatusHistory.lng,
@@ -145,9 +153,9 @@ export class DireccionesAprendidasService {
       .orderBy(desc(rides.createdAt))
       .limit(MAXIMO_DE_FILAS);
 
-    const porCarrera = new Map<string, { texto: string; customerId: string; llegue: Point | null; aBordo: Point | null }>();
+    const porCarrera = new Map<string, { texto: string; customerId: string; conductorId: string | null; llegue: Point | null; aBordo: Point | null }>();
     for (const f of filas) {
-      const c = porCarrera.get(f.rideId) ?? { texto: f.texto, customerId: f.customerId, llegue: null, aBordo: null };
+      const c = porCarrera.get(f.rideId) ?? { texto: f.texto, customerId: f.customerId, conductorId: f.conductorId, llegue: null, aBordo: null };
       const p = { lat: f.lat!, lng: f.lng! };
       if (f.estado === 'DRIVER_ARRIVED') c.llegue = p;
       else c.aBordo = p;
@@ -156,7 +164,7 @@ export class DireccionesAprendidasService {
     const recogidas: Recogida[] = [];
     for (const c of porCarrera.values()) {
       const punto = puntoDeLaRecogida(c.llegue, c.aBordo);
-      if (punto && cercaDelMunicipio(punto, 0.5)) recogidas.push({ clave: claveDeDireccion(c.texto).clave, customerId: c.customerId, punto });
+      if (punto && cercaDelMunicipio(punto, 0.5)) recogidas.push({ clave: claveDeDireccion(c.texto).clave, customerId: c.customerId, punto, conductorId: c.conductorId });
     }
     this.recogidas = recogidas;
     this.leidasEn = Date.now();

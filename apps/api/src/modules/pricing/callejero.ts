@@ -69,6 +69,8 @@ const CUADRA_MINIMA_M = 25;
 const CUADRA_MAXIMA_M = 300;
 /** Lo que se le perdona a una puerta que se pasa del largo medido de la cuadra. */
 const HOLGURA_DE_PUERTA_M = 15;
+/** Hasta dónde se prolonga una vía que el mapa dejó corta para hallar su cruce (07/12/2026). */
+const PROLONGA_MAXIMA_M = 300;
 /**
  * Desempate por pistas (05/12/2026): de dos sitios posibles gana el que
  * queda a menos de esto de una pista (una recogida anterior del cliente, el
@@ -291,7 +293,7 @@ export class Callejero {
    */
   private placa(via: Via, cruce: NumeroConCardinal, puerta: number, nucleo: string): UbicadaPorElCallejero | null {
     const primera = this.conNumero(via, cruce, queCruza(via.via));
-    if (!primera) return null;
+    if (!primera) return this.placaSinEsquina(via, cruce, puerta, nucleo);
     const enLaEsquina: UbicadaPorElCallejero = {
       point: primera.punto,
       formatted: `${nucleo} (aproximada: esquina con la ${textoDeVia(primera.otra.via)})`,
@@ -341,6 +343,106 @@ export class Callejero {
           como: 'placa',
         }
       : enLaEsquina;
+  }
+
+  /**
+   * La placa cuando el mapa no une la vía con la que cruza (07/12/2026).
+   *
+   * «Calle 49 # 12A-79»: la calle 49 y la carrera 12A existen, pero en
+   * OpenStreetMap la 12A se acaba 224 m antes de llegar. No había esquina y
+   * la carrera salía «sin ubicar». Ahora:
+   *
+   *  1. Se prolonga la vía que cruza, derecho desde su punta, hasta tocar la
+   *     vía de la dirección: ese es el cruce que el mapa no dibujó. La puerta
+   *     se camina desde ahí, alejándose de la esquina anterior (la 12) o
+   *     hacia la siguiente (la 13). Sin ninguna de las dos no se sabe hacia
+   *     dónde, y el punto queda en el cruce.
+   *  2. Si ni prolongada llega y el cruce lleva letra o «bis», se mide desde
+   *     la vía del mismo número («12A» → la 12): la 12A queda entre la 12 y
+   *     la 13, así que el error es de una cuadra como mucho.
+   *
+   * Siempre aproximada: es un cálculo sobre un mapa incompleto.
+   */
+  private placaSinEsquina(via: Via, cruce: NumeroConCardinal, puerta: number, nucleo: string): UbicadaPorElCallejero | null {
+    const tipo = queCruza(via.via);
+    if (!tipo) return null;
+    const nombreDelCruce = `${tipo} ${textoDeNumero(cruce)}`;
+    const otra = this.vias.get(`${nombreDelCruce}${cruce.cardinal ? ` ${cruce.cardinal}` : ''}`);
+    const toque = otra ? this.prolongada(otra, via) : null;
+    if (toque) {
+      const hacia = (numero: number, alejarse: boolean): Point | null => {
+        const ref = this.vias.get(`${tipo} ${numero}${cruce.cardinal ? ` ${cruce.cardinal}` : ''}`);
+        const e = ref ? this.esquinaEntre(via, ref) : null;
+        if (!e || e === 'ambigua') return null;
+        const porA = this.camino(via, e.punto, toque.a);
+        const porB = this.camino(via, e.punto, toque.b);
+        if (!porA || !porB) return null;
+        const aEsMasLejos = Callejero.largo(porA) > Callejero.largo(porB);
+        // El extremo del tramo hacia donde se camina.
+        const destino = aEsMasLejos === alejarse ? toque.a : toque.b;
+        const origen = destino === toque.a ? toque.b : toque.a;
+        const hastaElNodo = m(toque.punto, destino);
+        if (puerta <= hastaElNodo) {
+          const t = puerta / (hastaElNodo || 1);
+          return { lat: toque.punto.lat + (destino.lat - toque.punto.lat) * t, lng: toque.punto.lng + (destino.lng - toque.punto.lng) * t };
+        }
+        return this.seguir(via, destino, origen, puerta - hastaElNodo) ?? destino;
+      };
+      const anterior = cruce.letra || cruce.bis ? cruce.numero : cruce.numero - 1;
+      const punto = puerta <= CUADRA_MAXIMA_M ? (hacia(anterior, true) ?? hacia(cruce.numero + 1, false)) : null;
+      return punto
+        ? { point: punto, formatted: `${nucleo} (aproximada: a ${puerta} m de donde llegaría la ${nombreDelCruce})`, exacta: false, como: 'placa' }
+        : { point: toque.punto, formatted: `${nucleo} (aproximada: donde llegaría la ${nombreDelCruce})`, exacta: false, como: 'placa_en_esquina' };
+    }
+    if (cruce.letra || cruce.bis) {
+      const base = this.placa(via, { numero: cruce.numero, ...(cruce.cardinal ? { cardinal: cruce.cardinal } : {}) }, puerta, nucleo);
+      if (base) return { ...base, formatted: `${nucleo} (aproximada: medida desde la ${tipo} ${cruce.numero}; la ${nombreDelCruce} no llega en el mapa)` };
+    }
+    return null;
+  }
+
+  /**
+   * Dónde tocaría `otra` a `via` si siguiera derecho desde una de sus puntas,
+   * y entre qué dos nodos de `via` cae. La prolongación más corta, y nunca
+   * más de `PROLONGA_MAXIMA_M`: más lejos ya no es «le falta un pedazo».
+   */
+  private prolongada(otra: Via, via: Via): { punto: Point; a: Point; b: Point } | null {
+    let mejor: { punto: Point; a: Point; b: Point; largo: number } | null = null;
+    for (const [k, punta] of otra.nodos) {
+      const vecinos = otra.vecinos.get(k) ?? [];
+      if (vecinos.length !== 1) continue;
+      const atras = otra.nodos.get(vecinos[0]!.nodo)!;
+      // Plano local en metros, con la punta en el origen.
+      const kx = Math.cos((punta.lat * Math.PI) / 180) * 111_320;
+      const xy = (p: Point) => ({ x: (p.lng - punta.lng) * kx, y: (p.lat - punta.lat) * 110_540 });
+      const d = xy(atras);
+      const n = Math.hypot(d.x, d.y);
+      if (n < 1) continue;
+      const u = { x: -d.x / n, y: -d.y / n };
+      const vistos = new Set<string>();
+      for (const [ka, vecinosDeA] of via.vecinos) {
+        for (const { nodo: kb } of vecinosDeA) {
+          const clave = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+          if (vistos.has(clave)) continue;
+          vistos.add(clave);
+          const a = via.nodos.get(ka)!;
+          const b = via.nodos.get(kb)!;
+          const pa = xy(a);
+          const pb = xy(b);
+          const s = { x: pb.x - pa.x, y: pb.y - pa.y };
+          const det = u.x * s.y - u.y * s.x;
+          if (Math.abs(det) < 1e-9) continue;
+          // punta + u·t = a + s·w
+          const t = (pa.x * s.y - pa.y * s.x) / det;
+          const w = (pa.x * u.y - pa.y * u.x) / det;
+          if (t <= 0 || t > PROLONGA_MAXIMA_M || w < 0 || w > 1) continue;
+          if (!mejor || t < mejor.largo) {
+            mejor = { punto: { lat: a.lat + (b.lat - a.lat) * w, lng: a.lng + (b.lng - a.lng) * w }, a, b, largo: t };
+          }
+        }
+      }
+    }
+    return mejor ? { punto: mejor.punto, a: mejor.a, b: mejor.b } : null;
   }
 
   private static largo(camino: Point[]): number {

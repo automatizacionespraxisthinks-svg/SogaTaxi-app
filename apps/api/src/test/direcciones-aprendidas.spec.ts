@@ -61,3 +61,15 @@ describe('direcciones aprendidas', () => {
     expect(puntoDeLaRecogida(null, null)).toBeNull();
   });
 });
+
+describe('direcciones aprendidas: dos conductores distintos (07/12/2026)', () => {
+  const de = (conductorId: string, punto = CASA): Recogida => ({ ...r('calle 13 # 10-25', punto), conductorId });
+
+  it('dos recogidas del mismo conductor no enseñan nada: puede ser una prueba desde su casa', () => {
+    expect(puntoAprendido([de('d1'), de('d1', AL_LADO)], 'calle 13 # 10-25', null)).toBeNull();
+  });
+
+  it('con dos conductores distintos en el mismo sitio sí se aprende', () => {
+    expect(puntoAprendido([de('d1'), de('d2', AL_LADO)], 'calle 13 # 10-25', null)?.veces).toBe(2);
+  });
+});

@@ -13,18 +13,22 @@ const conocidoSchema = z.object({
 });
 
 /**
- * Clientes vistos desde las integraciones (n8n). Solo responde si un
- * teléfono ya es cliente; ningún dato personal sale por aquí (19/11/2026).
+ * Clientes vistos desde las integraciones (n8n). Responde si un teléfono ya
+ * es cliente (19/11/2026) y, desde el 07/12/2026, qué taxis tiene vivos o
+ * recién cerrados: lo mismo que n8n ya podía leer carrera por carrera en
+ * `/v1/rides/:id`, pero sin depender de la lista que guarda el flujo. No sale
+ * el nombre ni ningún otro dato del cliente.
  */
 @Controller('v1/customers')
 @UseGuards(ApiKeyGuard)
 export class CustomersController {
   constructor(private readonly titulares: TitularesService) {}
 
-  /** `{ conocido: true }` si ese teléfono ya pidió algún taxi. */
+  /** `{ conocido, activas, cerradas }`: si ya pidió algún taxi y cuáles tiene ahora. */
   @Get('conocido')
   @Scopes('rides:read')
   async conocido(@Query(zodBody(conocidoSchema)) query: z.infer<typeof conocidoSchema>) {
-    return { conocido: await this.titulares.conocido(query.telefono) };
+    const [conocido, viajes] = await Promise.all([this.titulares.conocido(query.telefono), this.titulares.viajesDe(query.telefono)]);
+    return { conocido, ...viajes };
   }
 }

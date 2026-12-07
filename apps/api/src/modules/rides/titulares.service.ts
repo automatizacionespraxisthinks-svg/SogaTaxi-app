@@ -40,6 +40,23 @@ const enmascarar = (telefono: string) => `${'•'.repeat(Math.max(0, telefono.le
  * Lo que vive fuera de esta base —la conversación en Chatwoot y la memoria
  * del agente en n8n— se borra allá; la respuesta lo recuerda.
  */
+/** Cuánto tiempo después de cerrada una carrera el asistente todavía la ve. */
+const MINUTOS_RECIEN_CERRADA = 20;
+
+export interface ViajeParaElAsistente {
+  id: string;
+  code: string;
+  status: string;
+  pickupText: string;
+  createdAt: string;
+  cerradaAt: string | null;
+  pagoElectronico: boolean;
+  medioPago: string;
+  cancelledBy: string | null;
+  cancelCode: string | null;
+  movil: string | null;
+}
+
 @Injectable()
 export class TitularesService {
   private readonly logger = new Logger(TitularesService.name);
@@ -63,6 +80,65 @@ export class TitularesService {
       .where(and(eq(customers.phone, telefono), sql`${customers.suprimidoAt} is null`))
       .limit(1);
     return Boolean(fila);
+  }
+
+  /**
+   * Los taxis de ese teléfono que importan ahora (07/12/2026): los que
+   * siguen vivos y los que se cerraron hace poco.
+   *
+   * El asistente de WhatsApp guardaba su propia lista de carreras por
+   * conversación, y cuando esa lista se perdía (dos mensajes atendidos a la
+   * vez) le decía al cliente «no vemos un taxi a su nombre» con el taxi ya
+   * en camino. Ahora la lista sale de aquí en cada turno: lo que diga la base
+   * de datos es lo que hay. Las recién cerradas sirven para que, si el
+   * cliente reclama justo después, el asistente sepa de qué habla.
+   *
+   * Las reservas (SCHEDULED) no cuentan: todavía no son un taxi en camino.
+   */
+  async viajesDe(telefono: string): Promise<{ activas: ViajeParaElAsistente[]; cerradas: ViajeParaElAsistente[] }> {
+    const filas = await this.db
+      .select({
+        id: rides.id,
+        code: rides.code,
+        status: rides.status,
+        pickupText: rides.pickupText,
+        createdAt: rides.createdAt,
+        cerradaAt: sql<Date | null>`coalesce(${rides.finishedAt}, ${rides.updatedAt})`,
+        pagoElectronico: rides.pagoElectronico,
+        medioPago: rides.medioPago,
+        cancelledBy: rides.cancelledBy,
+        cancelCode: rides.cancelCode,
+        movil: vehicles.internalNumber,
+      })
+      .from(rides)
+      .innerJoin(customers, eq(customers.id, rides.customerId))
+      .leftJoin(vehicles, eq(vehicles.id, rides.vehicleId))
+      .where(
+        and(
+          eq(customers.phone, telefono),
+          sql`${customers.suprimidoAt} is null`,
+          sql`(${rides.status} in ('PENDING','NOTIFIED','ASSIGNED','DRIVER_ARRIVED','IN_PROGRESS','UNASSIGNED')
+               or (${rides.status} in ('COMPLETED','CANCELLED')
+                   and coalesce(${rides.finishedAt}, ${rides.updatedAt}) > now() - interval '${sql.raw(String(MINUTOS_RECIEN_CERRADA))} minutes'))`,
+        ),
+      )
+      .orderBy(rides.createdAt)
+      .limit(20);
+    const viaje = (f: (typeof filas)[number]): ViajeParaElAsistente => ({
+      id: f.id,
+      code: f.code,
+      status: f.status,
+      pickupText: f.pickupText,
+      createdAt: f.createdAt.toISOString(),
+      cerradaAt: f.status === 'COMPLETED' || f.status === 'CANCELLED' ? (f.cerradaAt ? new Date(f.cerradaAt).toISOString() : null) : null,
+      pagoElectronico: f.pagoElectronico,
+      medioPago: f.medioPago,
+      cancelledBy: f.cancelledBy,
+      cancelCode: f.cancelCode,
+      movil: f.movil ?? null,
+    });
+    const cerrada = (f: (typeof filas)[number]) => f.status === 'COMPLETED' || f.status === 'CANCELLED';
+    return { activas: filas.filter((f) => !cerrada(f)).map(viaje), cerradas: filas.filter(cerrada).map(viaje) };
   }
 
   /** Lo básico de un titular, buscado por su teléfono. */
