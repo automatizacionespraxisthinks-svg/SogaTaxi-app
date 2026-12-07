@@ -212,7 +212,7 @@ export class FleetAdminService {
         if (!vehicleIds.length) {
           const plate = input.plate!.trim().toUpperCase();
           const tipo = input.vehicleType ?? 'sedan';
-          const [vehiculo] = await tx.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.plate, plate)).limit(1);
+          const [vehiculo] = await tx.select({ id: vehicles.id }).from(vehicles).where(and(eq(vehicles.plate, plate), isNull(vehicles.eliminadoAt))).limit(1);
           const vehicleId = vehiculo?.id ?? uuidv7();
           if (!vehiculo) {
             await tx.insert(vehicles).values({ id: vehicleId, plate, type: tipo, capacity: capacidadPorTipo(tipo) });
@@ -862,6 +862,96 @@ export class FleetAdminService {
     return { code: resultado.code, modo: resultado.modo };
   }
 
+  /**
+   * Eliminar un vehículo (06/12/2026), con las mismas reglas que un
+   * conductor: el motivo, la placa escrita a mano para confirmar, y nada si
+   * está trabajando. Si nunca tuvo turnos ni carreras, la fila se borra con
+   * sus documentos; si los tuvo, se queda marcada para que el historial se
+   * lea, deja de aparecer y su placa y su número interno quedan libres.
+   */
+  async eliminarVehiculo(
+    vehicleId: string,
+    { motivo, confirmacion }: { motivo: string; confirmacion: string },
+    actor: AdminActor,
+  ): Promise<{ plate: string; modo: 'borrado' | 'baja' }> {
+    return this.db.transaction(async (tx) => {
+      await esperarTurnoDeVinculos(tx as unknown as Database);
+      const [vehiculo] = await tx
+        .select({ plate: vehicles.plate, internalNumber: vehicles.internalNumber, eliminadoAt: vehicles.eliminadoAt })
+        .from(vehicles)
+        .where(eq(vehicles.id, vehicleId))
+        .for('update')
+        .limit(1);
+      if (!vehiculo) throw new AppError('NOT_FOUND', 'El vehículo no existe');
+      if (vehiculo.eliminadoAt) throw new AppError('VALIDATION_FAILED', 'Este vehículo ya fue eliminado');
+      const placa = (texto: string) => texto.toUpperCase().replace(/[\s-]/g, '');
+      if (placa(confirmacion) !== placa(vehiculo.plate)) {
+        throw new AppError('VALIDATION_FAILED', `Para confirmar escriba la placa del vehículo (${vehiculo.plate}).`);
+      }
+
+      const [enTurno] = await tx
+        .select({ code: drivers.code })
+        .from(driverShifts)
+        .innerJoin(drivers, eq(drivers.id, driverShifts.driverId))
+        .where(and(eq(driverShifts.vehicleId, vehicleId), isNull(driverShifts.endedAt)))
+        .limit(1);
+      if (enTurno) {
+        throw new AppError(
+          'DRIVER_BUSY',
+          `El conductor ${enTurno.code} tiene turno abierto en este vehículo. Espere a que lo cierre antes de eliminarlo.`,
+        );
+      }
+      const [activa] = await tx
+        .select({ code: rides.code })
+        .from(rides)
+        .where(and(eq(rides.vehicleId, vehicleId), inArray(rides.status, ACTIVE_RIDE_STATUSES)))
+        .limit(1);
+      if (activa) {
+        throw new AppError('DRIVER_BUSY', `Tiene la carrera ${activa.code} en curso. Espere a que termine antes de eliminarlo.`);
+      }
+
+      const { rows } = await tx.execute<{ hay: boolean }>(sql`
+        select exists(select 1 from ${rides} where ${rides.vehicleId} = ${vehicleId})
+            or exists(select 1 from ${driverShifts} where ${driverShifts.vehicleId} = ${vehicleId})
+          as hay
+      `);
+      const modo: 'borrado' | 'baja' = rows[0]?.hay ? 'baja' : 'borrado';
+      const conductores = await tx
+        .delete(vehicleDrivers)
+        .where(eq(vehicleDrivers.vehicleId, vehicleId))
+        .returning({ driverId: vehicleDrivers.driverId });
+
+      if (modo === 'borrado') {
+        await tx.execute(sql`delete from document_reminders where vehicle_id = ${vehicleId}`);
+        await tx.execute(sql`delete from document_exceptions where vehicle_id = ${vehicleId}`);
+        await tx.execute(sql`delete from documents where vehicle_id = ${vehicleId}`);
+        await tx.delete(vehicles).where(eq(vehicles.id, vehicleId));
+      } else {
+        await tx
+          .update(vehicles)
+          .set({ active: false, eliminadoAt: new Date(), updatedAt: new Date() })
+          .where(eq(vehicles.id, vehicleId));
+      }
+
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role,
+          action: 'Eliminó un vehículo',
+          entity: 'vehicles',
+          entityId: vehiculo.plate,
+          before: { plate: vehiculo.plate, internalNumber: vehiculo.internalNumber },
+          after: { motivo: motivo.trim(), modo, conservaHistorial: modo === 'baja', conductoresDesvinculados: conductores.length },
+          ip: actor.ip,
+        },
+        tx as unknown as Database,
+      );
+      this.logger.log({ plate: vehiculo.plate, modo, actor: actor.name }, 'Vehículo eliminado');
+      return { plate: vehiculo.plate, modo };
+    });
+  }
+
   /** Si ya trabajó: con carreras, ofertas, turnos o posiciones que lo nombran. */
   private async tieneHistorial(db: Database, driverId: string): Promise<boolean> {
     const [fila] = await db.execute<{ hay: boolean }>(sql`
@@ -1082,11 +1172,12 @@ export class FleetAdminService {
       // El vehículo queda tomado: lo que se cambie desde la ficha de un
       // conductor (rol, vehículos permitidos) espera a que esto termine.
       const [vehiculo] = await tx
-        .select({ id: vehicles.id, plate: vehicles.plate })
+        .select({ id: vehicles.id, plate: vehicles.plate, eliminadoAt: vehicles.eliminadoAt })
         .from(vehicles)
         .where(eq(vehicles.id, vehicleId))
         .for('no key update');
       if (!vehiculo) throw new AppError('NOT_FOUND', 'El vehículo no existe');
+      if (vehiculo.eliminadoAt) throw new AppError('VALIDATION_FAILED', 'Este vehículo fue eliminado');
 
       const leer = () =>
         tx
@@ -1183,7 +1274,7 @@ export class FleetAdminService {
     const encontrados = await db
       .select({ id: vehicles.id, plate: vehicles.plate })
       .from(vehicles)
-      .where(inArray(vehicles.id, vehicleIds));
+      .where(and(inArray(vehicles.id, vehicleIds), isNull(vehicles.eliminadoAt)));
     if (encontrados.length !== vehicleIds.length) {
       throw new AppError('VALIDATION_FAILED', 'Alguno de los vehículos elegidos no existe.');
     }
@@ -1283,11 +1374,13 @@ export class FleetAdminService {
         soatExpiresOn: vehicles.soatExpiresOn,
         rtoExpiresOn: vehicles.rtoExpiresOn,
         extra: vehicles.extra,
+        eliminadoAt: vehicles.eliminadoAt,
       })
       .from(vehicles)
       .where(eq(vehicles.id, vehicleId))
       .for('no key update');
     if (!antes) throw new AppError('NOT_FOUND', 'El vehículo no existe');
+    if (antes.eliminadoAt) throw new AppError('VALIDATION_FAILED', 'Este vehículo fue eliminado');
 
     // Lo que no viene se queda como estaba; lo que viene vacío o nulo se borra.
     const texto = (nuevo: string | null | undefined, actual: string | null) =>
@@ -1518,6 +1611,7 @@ export class FleetAdminService {
         )`,
       })
       .from(vehicles)
+      .where(isNull(vehicles.eliminadoAt))
       .orderBy(vehicles.internalNumber, vehicles.plate);
 
     const vinculos = await this.db
@@ -1574,6 +1668,22 @@ export class FleetAdminService {
       ip: actor.ip,
     });
     return cedula;
+  }
+
+  /**
+   * Buscar por cédula en Conductores (07/12/2026). La cédula no viaja al panel,
+   * así que se busca aquí por su huella: solo con la cédula completa, y solo
+   * devuelve qué conductores la tienen, sin descifrar la de nadie. Si salen
+   * dos, es una persona cargada dos veces.
+   */
+  async idsPorCedula(texto: string): Promise<string[]> {
+    const cedula = texto.replace(/\D/g, '');
+    if (cedula.length < 6 || cedula.length > 10) return [];
+    const filas = await this.db
+      .select({ id: drivers.id })
+      .from(drivers)
+      .where(and(eq(drivers.documentHash, documentHash(loadEnv().ENCRYPTION_KEY, cedula)), isNull(drivers.eliminadoAt)));
+    return filas.map((f) => f.id);
   }
 
   /** Si tiene turno abierto; la oficina lo necesita antes de desactivarlo. */

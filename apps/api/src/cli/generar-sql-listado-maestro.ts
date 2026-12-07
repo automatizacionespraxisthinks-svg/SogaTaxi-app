@@ -180,7 +180,7 @@ do $$
 declare fila record;
 begin
   select m.interno, m.placa, v.internal_number as otro into fila
-    from carga_moviles m join vehicles v on v.plate = m.placa
+    from carga_moviles m join vehicles v on v.plate = m.placa and v.eliminado_at is null
    where v.internal_number is not null and v.internal_number <> m.interno
    limit 1;
   if found then
@@ -192,8 +192,8 @@ end $$;
 -- Un vehículo creado a mano, sin número interno, se reconoce por su placa.
 update vehicles v set internal_number = m.interno, updated_at = now()
   from carga_moviles m
- where v.plate = m.placa and v.internal_number is null
-   and not exists (select 1 from vehicles x where x.internal_number = m.interno);
+ where v.plate = m.placa and v.internal_number is null and v.eliminado_at is null
+   and not exists (select 1 from vehicles x where x.internal_number = m.interno and x.eliminado_at is null);
 
 with escritos as (
   insert into vehicles as v (id, plate, internal_number, type, capacity, active, brand, model_year, fuel,
@@ -201,7 +201,7 @@ with escritos as (
   select gen_random_uuid(), placa, interno, 'sedan', capacidad, activo, marca, modelo, combustible,
          motor, chasis, peso_kg, matricula, propietario
     from carga_moviles
-  on conflict (internal_number) do update set
+  on conflict (internal_number) where eliminado_at is null do update set
     plate = excluded.plate, capacity = excluded.capacity, active = excluded.active, brand = excluded.brand,
     model_year = excluded.model_year, fuel = excluded.fuel, engine_number = excluded.engine_number,
     chassis_number = excluded.chassis_number, weight_kg = excluded.weight_kg,
@@ -275,7 +275,7 @@ create temp table carga_deseados on commit drop as
 select distinct on (v.id, d.id) v.id as vehicle_id, d.id as driver_id, c.rol
   from carga_vinculos c
   join carga_personas p on p.cedula = c.cedula
-  join vehicles v on v.internal_number = c.interno
+  join vehicles v on v.internal_number = c.interno and v.eliminado_at is null
   join drivers d on d.document_hash = p.huella
  order by v.id, d.id, (c.rol = 'conductor') desc;
 
@@ -359,7 +359,7 @@ select 'Conductor' as "Qué", d.code as "Código o móvil", d.name as "Nombre o 
 union all
 select 'Móvil', coalesce(v.internal_number, '—'), v.plate
   from vehicles v
- where v.active and (v.internal_number is null or v.internal_number not in (select interno from carga_moviles))
+ where v.active and v.eliminado_at is null and (v.internal_number is null or v.internal_number not in (select interno from carga_moviles))
  order by 1, 2;
 
 -- ¿Todo bien? Deja COMMIT. ¿Era una prueba? Cámbialo por ROLLBACK y no se guarda nada.

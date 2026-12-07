@@ -169,7 +169,7 @@ async function prepararFlota(db: Pool, flota: Conductor[]): Promise<void> {
 
   for (const c of flota) {
     await db.query(
-      `insert into vehicles (id, plate, type, capacity) values ($1, $2, 'sedan', 4) on conflict (plate) do nothing`,
+      `insert into vehicles (id, plate, type, capacity) values ($1, $2, 'sedan', 4) on conflict (plate) where eliminado_at is null do nothing`,
       [randomUUID(), c.placa],
     );
     await db.query(

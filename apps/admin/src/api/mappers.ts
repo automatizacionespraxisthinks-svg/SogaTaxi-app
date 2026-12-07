@@ -128,6 +128,7 @@ export interface ApiDriver {
   codigoDeAccesoEn?: string | null;
   codigoDeAccesoPor?: string | null;
   papelesVence?: string | null;
+  movilSinFechas?: boolean;
   extra?: Record<string, string>;
   moviles?: {
     vehicleId?: string;
@@ -289,6 +290,7 @@ export function toDriver(row: ApiDriver): Driver {
     codigoDeAccesoEn: row.codigoDeAccesoEn ?? null,
     codigoDeAccesoPor: row.codigoDeAccesoPor ?? null,
     papelesVence: row.papelesVence ?? null,
+    movilSinFechas: row.movilSinFechas ?? false,
     extra: row.extra ?? {},
     moviles: (row.moviles ?? []).map((m) => ({
       vehiculoId: m.vehicleId,

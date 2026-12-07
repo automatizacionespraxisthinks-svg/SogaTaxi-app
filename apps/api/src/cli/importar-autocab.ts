@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { eq } from 'drizzle-orm';
+import { eq, isNull } from 'drizzle-orm';
 import { esMedioElectronico } from '@tax/shared';
 import { uuidv7 } from 'uuidv7';
 import { DB, DbModule, type Database } from '../db/db.module';
@@ -78,7 +78,7 @@ async function cargar(
   };
 
   /* ------------------------------------------------------------ carros --- */
-  const carrosActuales = await tx.select().from(vehicles);
+  const carrosActuales = await tx.select().from(vehicles).where(isNull(vehicles.eliminadoAt));
   const porPlaca = new Map(carrosActuales.map((v) => [v.plate, v]));
   const movilesUsados = new Map(carrosActuales.filter((v) => v.internalNumber).map((v) => [v.internalNumber!, v.plate]));
   const idDePlaca = new Map<string, string>();

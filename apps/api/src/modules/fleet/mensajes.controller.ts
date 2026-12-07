@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { idsDeMensajesSchema, mensajeDeLaOficinaSchema, mensajeDelConductorSchema } from '@tax/shared';
+import { idsDeMensajesSchema, mensajeATodosSchema, mensajeDeLaOficinaSchema, mensajeDelConductorSchema } from '@tax/shared';
 import { zodBody } from '../../common/zod.pipe';
 import { AppError } from '../../common/problem';
 import { DriverGuard, RequierePermiso, SessionGuard } from '../identity/guards';
@@ -68,9 +68,16 @@ export class MensajesDeLaOficinaController {
     return this.mensajes.conversaciones();
   }
 
+  /** A cuántos llegaría un mensaje a varios, y los envíos anteriores con cuántos lo leyeron. */
+  @Get('mensajes/a-todos')
+  @RequierePermiso('mensajes.conductores')
+  difusiones() {
+    return this.mensajes.difusiones();
+  }
+
   @Post('mensajes/a-todos')
   @RequierePermiso('mensajes.conductores')
-  aTodos(@Req() request: FastifyRequest, @Body(zodBody(mensajeDeLaOficinaSchema)) body: z.infer<typeof mensajeDeLaOficinaSchema>) {
+  aTodos(@Req() request: FastifyRequest, @Body(zodBody(mensajeATodosSchema)) body: z.infer<typeof mensajeATodosSchema>) {
     return this.mensajes.aTodos(body, actorDe(request));
   }
 

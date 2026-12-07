@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { Ban, Car, Search, SignalLow, UserX } from 'lucide-react';
 import type { Driver, FilaConductorInforme, MovilVinculado } from '@tax/shared';
@@ -27,6 +28,7 @@ import {
   Tabs,
   cn,
 } from '@tax/ui';
+import { api } from '../api/client';
 import { useLive } from '../live/store';
 import { zoneOf } from '../live/store';
 import { usePuede } from '../api/queries';
@@ -38,16 +40,15 @@ import { CENTRO_DEL_MAPA } from '../map/style';
 import { movilDe } from '../map/taxis';
 import { PastillaDePapeles, estadoDeFecha } from '../components/Papeles';
 
-type Filter = 'turno' | 'disponibles' | 'carrera' | 'pausa' | 'problema' | 'sin-entrar' | 'sin-cedula' | 'sin-codigo' | 'todos';
+type Filter = 'turno' | 'disponibles' | 'carrera' | 'problema' | 'con-app' | 'sin-app' | 'sin-cedula' | 'todos';
 
 /**
- * Lo que la oficina tiene que atender: suspendido, papeles vencidos, sin
- * señal en pleno turno o en un carro inactivo. «Nunca ha entrado a la
- * aplicación» NO es un problema (29/11/2026): antes iba en el mismo filtro
- * y lo marcaba a más de la mitad de la flota, con lo que la alerta ya no
- * decía nada. Ahora es un filtro aparte.
+ * Lo que la oficina tiene que atender ya: suspendido, papeles vencidos, sin
+ * señal en pleno turno o en un carro inactivo. Pinta la franja roja de la fila.
+ * «Nunca ha entrado a la aplicación» NO es un problema (29/11/2026): tiene su
+ * propio filtro, «Sin app».
  */
-function tieneProblema(d: Driver): boolean {
+function problemaUrgente(d: Driver): boolean {
   return (
     Boolean(d.suspendidoHasta) ||
     d.vehicle.active === false ||
@@ -56,18 +57,40 @@ function tieneProblema(d: Driver): boolean {
   );
 }
 
+/**
+ * Los datos clave que le faltan (07/12/2026): con alguno, el conductor entra en
+ * «Con problema» y la fila dice cuáles. Nacimiento, dirección y contacto de
+ * emergencia no cuentan: el listado no los traía y saldrían todos.
+ */
+function datosQueFaltan(d: Driver): string[] {
+  const faltan: string[] = [];
+  if (!d.tieneCedula) faltan.push('Sin cédula');
+  if (!d.phone) faltan.push('Sin celular');
+  if (!d.licenciaVence) faltan.push('Licencia sin fecha');
+  if (!(d.moviles ?? []).some((m) => m.activo)) faltan.push('Sin móvil');
+  if (d.movilSinFechas) faltan.push('Móvil sin fecha de SOAT o tecnomecánica');
+  return faltan;
+}
+
+function tieneProblema(d: Driver): boolean {
+  return problemaUrgente(d) || datosQueFaltan(d).length > 0;
+}
+
 const FILTERS: { value: Filter; label: string; match: (d: Driver) => boolean }[] = [
   { value: 'turno', label: 'En turno', match: (d) => d.status !== 'OFF_SHIFT' },
   { value: 'disponibles', label: 'Disponibles', match: (d) => d.status === 'AVAILABLE' },
   { value: 'carrera', label: 'En carrera', match: (d) => d.status === 'ON_RIDE' },
-  { value: 'pausa', label: 'En pausa', match: (d) => d.status === 'PAUSED' },
   { value: 'problema', label: 'Con problema', match: (d) => d.active !== false && tieneProblema(d) },
-  { value: 'sin-entrar', label: 'Sin entrar', match: (d) => d.active !== false && !d.deviceRegistered },
-  // El acceso es con cédula y código de seis caracteres (02/12/2026): a quién
-  // le falta la cédula (entra con su código de conductor mientras tanto) y a
-  // quién no se le ha generado el código nuevo (no puede entrar).
+  /*
+   * Con app / Sin app (07/12/2026): si ya entró a la aplicación desde un
+   * celular. Se quitó «En pausa» (es parte de «En turno» y se ve en la
+   * columna Estado) y «Sin código nuevo» (el aviso sigue en la
+   * ficha, en Acceso y estado).
+   */
+  { value: 'con-app', label: 'Con app', match: (d) => d.active !== false && Boolean(d.deviceRegistered) },
+  { value: 'sin-app', label: 'Sin app', match: (d) => d.active !== false && !d.deviceRegistered },
+  // Sin cédula entra con su código de conductor mientras tanto.
   { value: 'sin-cedula', label: 'Sin cédula', match: (d) => d.active !== false && !d.tieneCedula },
-  { value: 'sin-codigo', label: 'Sin código nuevo', match: (d) => d.active !== false && !d.codigoDeAccesoEn },
   // Los desactivados no cuentan: se ven con su propio buscador.
   { value: 'todos', label: 'Todos', match: (d) => d.active !== false },
 ];
@@ -158,6 +181,21 @@ export function Conductores() {
     [drivers],
   );
 
+  /*
+   * Por cédula (07/12/2026): la cédula no llega al panel, así que se le
+   * pregunta a la API quién la tiene. Solo con la cédula completa —de 6 a 10
+   * dígitos, con o sin puntos—; mientras se escribe, sigue buscando por lo demás.
+   */
+  const cedulaBuscada = /^[\d.\s]+$/.test(query.trim()) ? query.replace(/\D/g, '') : '';
+  const porCedula = useQuery({
+    queryKey: ['conductores', 'por-cedula', cedulaBuscada],
+    queryFn: ({ signal }) =>
+      api.get<{ ids: string[] }>(`/v1/admin/drivers/por-cedula?c=${encodeURIComponent(cedulaBuscada)}`, signal),
+    enabled: puede('conductores.gestionar') && cedulaBuscada.length >= 6 && cedulaBuscada.length <= 10,
+    staleTime: 30_000,
+  });
+  const idsPorCedula = useMemo(() => new Set(porCedula.data?.ids ?? []), [porCedula.data]);
+
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const digitos = needle.replace(/\D/g, '');
@@ -168,6 +206,7 @@ export function Conductores() {
       .filter(
         (d) =>
           !needle ||
+          idsPorCedula.has(d.id) ||
           d.name.toLowerCase().includes(needle) ||
           d.code.includes(needle) ||
           d.vehicle.plate.toLowerCase().includes(needle) ||
@@ -181,7 +220,7 @@ export function Conductores() {
             ? (hoyDe.get(b.id)?.asignadas ?? 0) - (hoyDe.get(a.id)?.asignadas ?? 0)
             : numero(a) - numero(b) || a.name.localeCompare(b.name, 'es'),
       );
-  }, [drivers, active, query, orden, hoyDe]);
+  }, [drivers, active, query, orden, hoyDe, idsPorCedula]);
 
   const stale = drivers.filter(
     (d) => d.status !== 'OFF_SHIFT' && (d.positionAgeSeconds ?? 0) > 60,
@@ -247,7 +286,7 @@ export function Conductores() {
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Móvil, nombre, placa, código o celular…"
+                placeholder="Móvil, nombre, cédula, placa, código o celular…"
                 className="pl-8"
                 aria-label="Buscar conductores"
               />
@@ -330,7 +369,8 @@ function FilaDeConductor({
   const suspendido = Boolean(driver.suspendidoHasta);
   const inactivo = driver.active === false;
   const sinSenal = driver.status !== 'OFF_SHIFT' && (driver.positionAgeSeconds ?? 0) > 60;
-  const problema = !inactivo && tieneProblema(driver);
+  const problema = !inactivo && problemaUrgente(driver);
+  const faltan = inactivo ? [] : datosQueFaltan(driver);
   const movil = movilFijo(driver);
   const placa = driver.vehicle.plate && driver.vehicle.plate !== '—' ? driver.vehicle.plate : (driver.moviles?.[0]?.placa ?? null);
 
@@ -371,6 +411,7 @@ function FilaDeConductor({
           ) : null}
           <span>cód. {driver.code}</span>
         </span>
+        {faltan.length > 0 ? <span className="mt-0.5 block text-micro text-danger">{faltan.join(' · ')}</span> : null}
       </td>
       <td className="whitespace-nowrap px-3 py-2">
         {inactivo ? (
@@ -405,7 +446,7 @@ function FilaDeConductor({
         {inactivo ? null : <PastillaDePapeles fecha={driver.papelesVence} />}
       </td>
       <td className="whitespace-nowrap px-3 py-2 pr-4 text-micro text-ink-muted">
-        {driver.deviceRegistered ? 'Registrada' : 'Sin entrar'}
+        {driver.deviceRegistered ? 'Con app' : 'Sin app'}
       </td>
     </tr>
   );

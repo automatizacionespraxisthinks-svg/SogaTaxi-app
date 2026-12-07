@@ -126,7 +126,8 @@ export class ImportacionService {
     }
 
     /* --- 2. Los móviles */
-    const existentes = await tx.select().from(vehicles);
+    // Los eliminados no cuentan: su placa y su número quedaron libres (06/12/2026).
+    const existentes = await tx.select().from(vehicles).where(isNull(vehicles.eliminadoAt));
     const porInterno = new Map(existentes.filter((v) => v.internalNumber).map((v) => [v.internalNumber!, v]));
     const porPlaca = new Map(existentes.map((v) => [v.plate, v]));
     const idDeMovil = new Map<string, string>();

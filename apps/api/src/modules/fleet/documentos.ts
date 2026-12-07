@@ -302,8 +302,8 @@ export class DocumentosService {
       if (!d || d.eliminadoAt) throw new AppError('NOT_FOUND', 'Ese conductor no existe.');
       return d.code;
     }
-    const [v] = await this.db.select({ plate: vehicles.plate }).from(vehicles).where(eq(vehicles.id, id)).limit(1);
-    if (!v) throw new AppError('NOT_FOUND', 'Ese vehículo no existe.');
+    const [v] = await this.db.select({ plate: vehicles.plate, eliminadoAt: vehicles.eliminadoAt }).from(vehicles).where(eq(vehicles.id, id)).limit(1);
+    if (!v || v.eliminadoAt) throw new AppError('NOT_FOUND', 'Ese vehículo no existe.');
     return v.plate;
   }
 
@@ -455,7 +455,8 @@ export class DocumentosService {
   /** Todo lo de un vehículo para su ficha; la cédula del propietario, solo con `verPersonal`. */
   async fichaDeVehiculo(id: string, verPersonal: boolean) {
     const [v] = await this.db.select().from(vehicles).where(eq(vehicles.id, id)).limit(1);
-    if (!v) throw new AppError('NOT_FOUND', 'Ese vehículo no existe.');
+    // Uno eliminado ya no tiene ficha: su historial se lee en las carreras.
+    if (!v || v.eliminadoAt) throw new AppError('NOT_FOUND', 'Ese vehículo no existe.');
 
     const quienes = await this.db
       .select({

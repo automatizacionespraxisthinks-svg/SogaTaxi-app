@@ -94,6 +94,14 @@ export const PERMISOS = [
     requiere: 'flota.ver',
   },
   {
+    clave: 'vehiculos.eliminar',
+    area: 'Flota',
+    nombre: 'Eliminar vehículos',
+    descripcion:
+      'Quitar un vehículo del panel. Si ya tuvo turnos o carreras se conserva su historial y su placa queda libre. No se puede deshacer; queda en la auditoría.',
+    requiere: 'flota.ver',
+  },
+  {
     clave: 'recorridos.ver',
     area: 'Flota',
     nombre: 'Ver recorridos',

@@ -76,6 +76,8 @@ export interface Driver {
    * fecha registrada.
    */
   papelesVence?: string | null;
+  /** Algún móvil suyo no tiene fecha de SOAT o de técnico-mecánica. */
+  movilSinFechas?: boolean;
   /** Los campos adicionales de la oficina, por id del campo. */
   extra?: Record<string, string>;
   /** Los móviles a los que está vinculado, como conductor o relevador. */

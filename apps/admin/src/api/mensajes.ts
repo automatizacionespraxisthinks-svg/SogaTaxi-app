@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Mensaje, NovedadDeTurno } from '@tax/shared';
+import type { DestinoDeDifusion, Mensaje, NovedadDeTurno, ResumenDeDifusiones } from '@tax/shared';
 import { api } from './client';
 
 /*
@@ -98,8 +98,21 @@ export const enviarMensaje = (driverId: string, texto: string, id: string) =>
  * así el servidor no lo manda dos veces si la primera vez salió pero la
  * respuesta se perdió (03/12/2026).
  */
-export const enviarATodos = (texto: string, id: string) =>
-  api.post<{ enviados: number }>('/v1/admin/mensajes/a-todos', { texto, clientId: id });
+export const enviarATodos = (texto: string, id: string, para: DestinoDeDifusion) =>
+  api.post<{ enviados: number }>('/v1/admin/mensajes/a-todos', { texto, clientId: id, para });
+
+/**
+ * A cuántos llegaría un mensaje a varios y los envíos anteriores con cuántos
+ * lo leyeron (06/12/2026). Solo mientras la ventana está abierta.
+ */
+export function useDifusiones(enabled: boolean) {
+  return useQuery({
+    queryKey: ['mensajes', 'difusiones'],
+    queryFn: () => api.get<ResumenDeDifusiones>('/v1/admin/mensajes/a-todos'),
+    enabled,
+    refetchInterval: enabled ? 15_000 : false,
+  });
+}
 
 export const nuevoIdDeEnvio = clientId;
 

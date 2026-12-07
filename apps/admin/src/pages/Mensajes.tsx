@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { Check, CheckCheck, Megaphone, MessageSquare, Search, Send } from 'lucide-react';
-import type { Driver, Mensaje } from '@tax/shared';
+import type { DestinoDeDifusion, Driver, Mensaje } from '@tax/shared';
 import { DRIVER_STATUS_LABEL, DRIVER_STATUS_TONE, MENSAJE_MAX, cierreAjeno, diaLocal, formatDateTime, formatTime } from '@tax/shared';
 import { Button, EmptyState, Modal, StatusPill, Textarea, cn, useToast } from '@tax/ui';
 import { ApiError } from '../api/client';
@@ -13,6 +13,7 @@ import {
   marcarLeida,
   useConversacion,
   useConversaciones,
+  useDifusiones,
   type Conversacion,
 } from '../api/mensajes';
 import { useLive } from '../live/store';
@@ -63,14 +64,13 @@ export function Mensajes() {
   }, [drivers, resumen, buscar, elegido]);
 
   const conductor = drivers.find((d) => d.id === elegido) ?? null;
-  const enTurno = drivers.filter((d) => d.status !== 'OFF_SHIFT').length;
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[19rem_minmax(0,1fr)] gap-4 p-5">
       <aside className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
         <div className="space-y-2 border-b border-line p-3">
           <Button className="w-full" icon={<Megaphone className="size-4" />} onClick={() => setATodos(true)}>
-            A todos los que están en turno
+            Mensaje a varios
           </Button>
           <label className="flex items-center gap-2 rounded-md border border-line bg-surface-sunk px-2.5 py-1.5">
             <Search className="size-4 shrink-0 text-ink-muted" />
@@ -137,7 +137,7 @@ export function Mensajes() {
         )}
       </section>
 
-      <ParaTodos open={aTodos} onClose={() => setATodos(false)} enTurno={enTurno} />
+      <ParaTodos open={aTodos} onClose={() => setATodos(false)} />
     </div>
   );
 }
@@ -331,25 +331,40 @@ function Globo({ m }: { m: Mensaje }) {
 
 /* ------------------------------------------------------------------ a todos */
 
-function ParaTodos({ open, onClose, enTurno }: { open: boolean; onClose: () => void; enTurno: number }) {
+/**
+ * Un mensaje a varios conductores (06/12/2026): a todos los de la empresa o
+ * solo a los que están en turno, y abajo los envíos anteriores con cuántos lo
+ * leyeron. Antes solo se podía a los que estaban en turno.
+ */
+function ParaTodos({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
+  const resumen = useDifusiones(open);
   const [texto, setTexto] = useState('');
+  const [para, setPara] = useState<DestinoDeDifusion>('todos');
   const [enviando, setEnviando] = useState(false);
   // El mismo envío mientras no salga bien o no cambie el texto: un reintento no duplica.
   const idDelEnvio = useRef<string | null>(null);
+
+  const cuantos = resumen.data ? (para === 'todos' ? resumen.data.todos : resumen.data.enTurno) : null;
+  const conductores = (n: number) => `${n} ${n === 1 ? 'conductor' : 'conductores'}`;
 
   const enviar = () => {
     const limpio = texto.trim();
     if (!limpio || enviando) return;
     setEnviando(true);
     idDelEnvio.current ??= nuevoIdDeEnvio();
-    enviarATodos(limpio, idDelEnvio.current)
+    enviarATodos(limpio, idDelEnvio.current, para)
       .then((r) => {
         idDelEnvio.current = null;
         toast.push({
           tone: r.enviados > 0 ? 'positive' : 'warning',
-          title: r.enviados > 0 ? `Mensaje enviado a ${r.enviados} ${r.enviados === 1 ? 'conductor' : 'conductores'}` : 'No hay conductores en turno',
+          title:
+            r.enviados > 0
+              ? `Mensaje enviado a ${conductores(r.enviados)}`
+              : para === 'todos'
+                ? 'No hay conductores a quién enviarlo'
+                : 'No hay conductores en turno',
         });
         setTexto('');
         onClose();
@@ -361,21 +376,57 @@ function ParaTodos({ open, onClose, enTurno }: { open: boolean; onClose: () => v
       .finally(() => setEnviando(false));
   };
 
+  const opciones: { clave: DestinoDeDifusion; titulo: string; nota: string }[] = [
+    {
+      clave: 'todos',
+      titulo: 'Todos los conductores',
+      nota: resumen.data
+        ? `${conductores(resumen.data.todos)}. Quien no está en turno recibe el aviso en el teléfono y lo ve al abrir la app.`
+        : 'Contando…',
+    },
+    {
+      clave: 'enTurno',
+      titulo: 'Solo los que están en turno',
+      nota: resumen.data ? `${resumen.data.enTurno} ahora mismo.` : 'Contando…',
+    },
+  ];
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Mensaje a todos los que están en turno"
-      subtitle={`Ahora hay ${enTurno} ${enTurno === 1 ? 'conductor' : 'conductores'} en turno. A cada uno le llega en su conversación y le responde solo a la oficina.`}
+      title="Mensaje a varios conductores"
+      subtitle="A cada uno le llega en su conversación y le responde solo a la oficina."
       footer={
         <>
           <Button onClick={onClose}>Cancelar</Button>
-          <Button variant="primary" loading={enviando} disabled={!texto.trim() || enTurno === 0} onClick={enviar}>
-            Enviar a todos
+          <Button variant="primary" loading={enviando} disabled={!texto.trim() || cuantos === 0} onClick={enviar}>
+            {cuantos ? `Enviar a ${conductores(cuantos)}` : 'Enviar'}
           </Button>
         </>
       }
     >
+      <p className="mb-1 text-micro font-medium uppercase tracking-[0.05em] text-ink-muted">¿A quiénes?</p>
+      <div className="mb-3 grid gap-2 sm:grid-cols-2">
+        {opciones.map((o) => (
+          <button
+            key={o.clave}
+            type="button"
+            aria-pressed={para === o.clave}
+            onClick={() => {
+              setPara(o.clave);
+              idDelEnvio.current = null;
+            }}
+            className={cn(
+              'rounded-md border-2 px-3 py-2 text-left',
+              para === o.clave ? 'border-ink bg-ink text-on-ink' : 'border-line bg-surface text-ink hover:border-line-strong',
+            )}
+          >
+            <span className="block text-base font-semibold">{o.titulo}</span>
+            <span className={cn('block text-caption', para === o.clave ? 'text-on-ink-muted' : 'text-ink-muted')}>{o.nota}</span>
+          </button>
+        ))}
+      </div>
       <Textarea
         value={texto}
         onChange={(e) => {
@@ -385,10 +436,34 @@ function ParaTodos({ open, onClose, enTurno }: { open: boolean; onClose: () => v
         rows={4}
         maxLength={MENSAJE_MAX}
         placeholder="Ej.: Hay retén en la salida a Duitama."
-        aria-label="Mensaje para todos"
+        aria-label="Mensaje para varios conductores"
         className="w-full"
       />
       <p className="mt-1 text-micro text-ink-muted">Queda en la auditoría quién lo envió.</p>
+
+      {resumen.data?.envios.length ? (
+        <div className="mt-4 border-t border-line pt-3">
+          <p className="mb-1 text-micro font-medium uppercase tracking-[0.05em] text-ink-muted">Enviados antes</p>
+          <ul className="divide-y divide-line">
+            {resumen.data.envios.map((e) => (
+              <li key={e.id} className="flex items-baseline gap-3 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-base text-ink" title={e.texto}>
+                    «{e.texto}»
+                  </span>
+                  <span className="block text-micro text-ink-muted">
+                    {hora(e.enviadoEn)}
+                    {e.autor ? ` · ${e.autor}` : ''}
+                  </span>
+                </span>
+                <span className="tnum shrink-0 text-caption text-ink-secondary">
+                  Leído {e.leidos} de {e.total}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </Modal>
   );
 }

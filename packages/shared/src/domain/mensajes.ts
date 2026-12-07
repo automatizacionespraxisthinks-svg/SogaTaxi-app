@@ -35,7 +35,7 @@ export interface Mensaje {
   autor?: string | null;
   /** En los del conductor, el que puso su aplicación: para casar lo enviado sin señal. */
   clientId?: string;
-  /** Si salió en un mensaje a todos los que estaban en turno. */
+  /** Si salió en un mensaje a varios conductores (a todos, o a los que estaban en turno). */
   aTodos?: boolean;
   enviadoEn: string;
   entregadoEn: string | null;
@@ -47,6 +47,35 @@ const texto = z.string().trim().min(1, 'Escriba el mensaje').max(MENSAJE_MAX, `M
 const clientId = z.string().min(8).max(64);
 
 export const mensajeDeLaOficinaSchema = z.object({ texto, clientId });
+
+/**
+ * Un mensaje a varios conductores (06/12/2026): a todos los de la empresa o
+ * solo a los que tienen el turno abierto, que era lo único que había.
+ */
+export const DESTINOS_DE_DIFUSION = ['todos', 'enTurno'] as const;
+export type DestinoDeDifusion = (typeof DESTINOS_DE_DIFUSION)[number];
+export const mensajeATodosSchema = mensajeDeLaOficinaSchema.extend({
+  para: z.enum(DESTINOS_DE_DIFUSION).default('enTurno'),
+});
+
+/** Un envío a varios, para la lista de «Enviados antes». */
+export interface Difusion {
+  id: string;
+  texto: string;
+  autor: string | null;
+  enviadoEn: string;
+  /** A cuántos conductores salió. */
+  total: number;
+  entregados: number;
+  leidos: number;
+}
+
+/** Lo que muestra la ventana de mensaje a varios: a cuántos llegaría y los envíos anteriores. */
+export interface ResumenDeDifusiones {
+  todos: number;
+  enTurno: number;
+  envios: Difusion[];
+}
 
 export const mensajeDelConductorSchema = z
   .object({

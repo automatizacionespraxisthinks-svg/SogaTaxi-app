@@ -295,7 +295,7 @@ async function main(): Promise<void> {
   // 0. La flota de prueba, como la crea `carga.ts`, con su PIN de prueba.
   const base = await db.query<{ pin_hash: string }>(`select pin_hash from drivers where code = '101'`);
   for (const t of flota) {
-    await db.query(`insert into vehicles (id, plate, type, capacity) values ($1, $2, 'sedan', 4) on conflict (plate) do update set active = true`, [randomUUID(), t.placa]);
+    await db.query(`insert into vehicles (id, plate, type, capacity) values ($1, $2, 'sedan', 4) on conflict (plate) where eliminado_at is null do update set active = true`, [randomUUID(), t.placa]);
     await db.query(
       `insert into drivers (id, code, name, phone, pin_hash, es_prueba, capacidades, acepta_pago_electronico)
        values ($1, $2, $3, $4, $5, true, $6, $7)

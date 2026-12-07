@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -137,6 +138,12 @@ const eliminarSchema = z.object({
   confirmacion: z.string().trim().min(1, 'Escriba el código del conductor para confirmar').max(10),
 });
 
+const eliminarVehiculoSchema = z.object({
+  motivo: z.string().trim().min(5, 'Escriba el motivo (al menos 5 letras)').max(300),
+  /** La placa del vehículo, escrita a mano por quien elimina. */
+  confirmacion: z.string().trim().min(1, 'Escriba la placa del vehículo para confirmar').max(12),
+});
+
 function actorDe(request: FastifyRequest): AdminActor {
   const user = request.user!;
   return { id: user.id, name: user.name, role: user.role, ip: request.ip };
@@ -170,6 +177,16 @@ export class AdminFleetController {
   async list(@Req() request: FastifyRequest) {
     const filas = await this.fleet.listWithPositions();
     return request.user!.permissions.includes('flota.ver') ? filas : filas.map(soloParaOperacion);
+  }
+
+  /**
+   * Qué conductores tienen esta cédula completa; el buscador de Conductores la
+   * usa. Pide el mismo permiso que ver la cédula en la ficha.
+   */
+  @Get('por-cedula')
+  @RequierePermiso('conductores.gestionar')
+  async porCedula(@Query('c') c?: string) {
+    return { ids: await this.admin.idsPorCedula(c ?? '') };
   }
 
   /**
@@ -306,8 +323,8 @@ export class AdminFleetController {
 
 /**
  * Vehículos (18/11/2026): los que se eligen como permitidos de cada
- * conductor. Se dan de alta y se editan; no se borran, porque sus turnos y
- * carreras los siguen nombrando: se desactivan.
+ * conductor. Se dan de alta, se editan y, desde el 06/12/2026, se eliminan:
+ * el que ya trabajó se queda para el historial, fuera del panel.
  */
 @Controller('v1/admin/vehicles')
 @UseGuards(SessionGuard)
@@ -338,6 +355,20 @@ export class AdminVehiclesController {
     @Body(zodBody(cambiosVehiculoSchema)) body: z.infer<typeof cambiosVehiculoSchema>,
   ) {
     await this.admin.editarVehiculo(vehicleId, body, actorDe(request));
+  }
+
+  /**
+   * Eliminar el vehículo (06/12/2026): pide el motivo y la placa escrita a
+   * mano. Ver `FleetAdminService.eliminarVehiculo`.
+   */
+  @Post(':vehicleId/eliminar')
+  @RequierePermiso('vehiculos.eliminar')
+  eliminar(
+    @Req() request: FastifyRequest,
+    @Param('vehicleId', ParseUUIDPipe) vehicleId: string,
+    @Body(zodBody(eliminarVehiculoSchema)) body: z.infer<typeof eliminarVehiculoSchema>,
+  ) {
+    return this.admin.eliminarVehiculo(vehicleId, body, actorDe(request));
   }
 
   /**

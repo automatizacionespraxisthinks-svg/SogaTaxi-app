@@ -698,6 +698,8 @@ export function FichaConductor() {
                   Editar
                 </Button>
               ) : null}
+              {/* A la vista desde el 06/12/2026: antes solo estaba al final de «Acceso y estado». */}
+              {eliminar && !editando ? <EliminarConductor driver={driver} rideCode={enCurso?.code} comoBoton /> : null}
             </div>
           </header>
 

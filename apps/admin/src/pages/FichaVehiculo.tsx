@@ -9,6 +9,7 @@ import { ApiError, api } from '../api/client';
 import { usePuede } from '../api/queries';
 import { useRefrescarDocumentos } from '../api/documentos';
 import { useLive } from '../live/store';
+import { EliminarVehiculo } from '../components/EliminarVehiculo';
 import { CamposExtraDeLaFicha, camposExtraCambiados, camposExtraValidos, soloCamposEnUso, useCamposExtra } from '../components/CamposExtra';
 import { PastillaDePapeles, estadoDeFecha, fechaCorta } from '../components/Papeles';
 import {
@@ -131,6 +132,7 @@ export function FichaVehiculo() {
   const toast = useToast();
   const puede = usePuede();
   const gestionar = puede('conductores.gestionar');
+  const eliminar = puede('vehiculos.eliminar');
   const habilitar = puede('documentos.excepcion');
   const campos = useCamposExtra().data ?? [];
   const refrescarTodo = useRefrescarDocumentos();
@@ -365,6 +367,7 @@ export function FichaVehiculo() {
                 Editar
               </Button>
             ) : null}
+            {eliminar && !editando ? <EliminarVehiculo vehiculo={f} /> : null}
           </div>
         </header>
 

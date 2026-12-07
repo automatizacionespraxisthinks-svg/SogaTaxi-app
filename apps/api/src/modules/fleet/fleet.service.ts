@@ -191,7 +191,9 @@ export interface DriverWithPosition {
  * suspensión, quién y cuándo le generó el código, si tiene cédula, el
  * vencimiento de papeles y la marca y modelo de sus móviles.
  */
-export function soloParaOperacion(conductor: DriverWithPosition & { papelesVence?: string | null }): DriverWithPosition {
+export function soloParaOperacion(
+  conductor: DriverWithPosition & { papelesVence?: string | null; movilSinFechas?: boolean },
+): DriverWithPosition {
   return {
     ...conductor,
     phone: null,
@@ -203,6 +205,7 @@ export function soloParaOperacion(conductor: DriverWithPosition & { papelesVence
     extra: {},
     motivoSuspension: undefined,
     ...(conductor.papelesVence !== undefined ? { papelesVence: null } : {}),
+    ...(conductor.movilSinFechas !== undefined ? { movilSinFechas: false } : {}),
     moviles: conductor.moviles.map((movil) => ({ ...movil, brand: null, modelYear: null })),
   };
 }
@@ -314,6 +317,15 @@ export class FleetService {
     // la base rechaza la inserción y aquí se traduce a un error legible.
     try {
       await this.db.transaction(async (tx) => {
+        // Se vuelve a mirar el carro con candado (07/12/2026): si la oficina lo
+        // eliminó o lo desactivó mientras tanto, no se abre turno en él. El
+        // candado espera a que termine quien lo esté eliminando.
+        const [sigue] = await tx
+          .select({ id: vehicles.id })
+          .from(vehicles)
+          .where(and(eq(vehicles.id, vehicle.id), eq(vehicles.active, true), isNull(vehicles.eliminadoAt)))
+          .for('share');
+        if (!sigue) throw new AppError('NOT_FOUND', `No hay un vehículo activo con placa ${vehicle.plate}`);
         await tx.insert(driverShifts).values({ id: shiftId, driverId, vehicleId: vehicle.id, fueraDeListado });
         await tx.update(drivers).set({ status: 'AVAILABLE' }).where(eq(drivers.id, driverId));
       });
@@ -1549,8 +1561,14 @@ export class FleetService {
      * «Qué se exige». Con esa sola fecha la tabla de Flota pinta la columna
      * «Papeles» sin pedir la ficha de cada conductor.
      */
-    const vencimientos = await this.db.execute<{ id: string; vence: string | null }>(sql`
-      select d.id, min(x.vence)::text as vence
+    const vencimientos = await this.db.execute<{ id: string; vence: string | null; sin_fechas: boolean }>(sql`
+      select d.id, min(x.vence)::text as vence,
+        -- Algún móvil activo suyo sin fecha de SOAT o de técnico-mecánica (07/12/2026).
+        exists (
+          select 1 from vehicle_drivers vd join vehicles v on v.id = vd.vehicle_id
+          where vd.driver_id = d.id and v.active and v.eliminado_at is null
+            and (v.soat_expires_on is null or v.rto_expires_on is null)
+        ) as sin_fechas
       from drivers d
       left join lateral (
         select d.license_expires_on as vence
@@ -1574,6 +1592,7 @@ export class FleetService {
       group by d.id
     `);
     const venceDe = new Map(vencimientos.rows.map((f) => [f.id, f.vence]));
+    const sinFechas = new Set(vencimientos.rows.filter((f) => f.sin_fechas).map((f) => f.id));
 
     const now = Date.now();
 
@@ -1589,6 +1608,7 @@ export class FleetService {
         motivoSuspension: suspendido ? (motivoSuspension ?? undefined) : undefined,
         moviles: movilesDe.get(row.id) ?? [],
         papelesVence: venceDe.get(row.id) ?? null,
+        movilSinFechas: sinFechas.has(row.id),
         deviceRegistered: registrados.has(row.id),
         position:
           position && position[0] && position[1]

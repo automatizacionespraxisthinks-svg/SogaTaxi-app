@@ -176,12 +176,21 @@ export const vehicles = pgTable(
     ownerDocumentEncrypted: text('owner_document_encrypted'),
     /** El celular del propietario: opcional (29/11/2026). */
     ownerPhone: text('owner_phone'),
+    /**
+     * Cuándo lo eliminó la oficina (06/12/2026). Si nunca trabajó, la fila se
+     * borra; si tiene turnos o carreras, se queda para que el historial se
+     * lea, pero no aparece en el panel ni se puede abrir turno en él. La
+     * placa y el número interno quedan libres para otro vehículo: un móvil
+     * que cambia de carro conserva su número.
+     */
+    eliminadoAt: timestamp('eliminado_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex('vehicles_plate_key').on(table.plate),
-    uniqueIndex('vehicles_internal_number_key').on(table.internalNumber),
+    // Únicas solo entre los vigentes: ver `eliminadoAt`.
+    uniqueIndex('vehicles_plate_key').on(table.plate).where(sql`eliminado_at is null`),
+    uniqueIndex('vehicles_internal_number_key').on(table.internalNumber).where(sql`eliminado_at is null`),
   ],
 );
 

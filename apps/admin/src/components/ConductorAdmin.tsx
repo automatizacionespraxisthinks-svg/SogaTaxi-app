@@ -801,8 +801,11 @@ export function EstadoDelConductor({ driver, gestionar, suspender }: { driver: D
  * Dos pasos: el botón solo abre la ventana, y ahí hay que escribir el motivo
  * y el código del conductor. El código escrito a mano es lo que evita
  * eliminar a otro por un clic equivocado; la API lo vuelve a comprobar.
+ *
+ * `comoBoton` (06/12/2026): el botón «Eliminar» en la cabecera de la ficha,
+ * junto a «Editar». La oficina no lo encontraba al final de «Acceso y estado».
  */
-export function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCode?: string }) {
+export function EliminarConductor({ driver, rideCode, comoBoton = false }: { driver: Driver; rideCode?: string; comoBoton?: boolean }) {
   const toast = useToast();
   const refrescarTodo = useRefrescarDocumentos();
   const [abierta, setAbierta] = useState(false);
@@ -843,19 +846,25 @@ export function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCo
 
   return (
     <>
-      <Caja peligro>
-        <FilaDeFicha
-          peligro
-          icono={<Trash2 />}
-          titulo="Eliminar conductor"
-          nota="Definitivo: sale de Conductores, pierde el acceso y se borran sus datos personales. Pide motivo y escribir su código."
-          accion={
-            <Button size="sm" variant="danger" icon={<Trash2 className="size-4" />} onClick={() => setAbierta(true)}>
-              Eliminar…
-            </Button>
-          }
-        />
-      </Caja>
+      {comoBoton ? (
+        <Button variant="danger-solid" icon={<Trash2 className="size-4" />} onClick={() => setAbierta(true)}>
+          Eliminar
+        </Button>
+      ) : (
+        <Caja peligro>
+          <FilaDeFicha
+            peligro
+            icono={<Trash2 />}
+            titulo="Eliminar conductor"
+            nota="Definitivo: sale de Conductores, pierde el acceso y se borran sus datos personales. Pide motivo y escribir su código."
+            accion={
+              <Button size="sm" variant="danger-solid" icon={<Trash2 className="size-4" />} onClick={() => setAbierta(true)}>
+                Eliminar…
+              </Button>
+            }
+          />
+        </Caja>
+      )}
 
       <Modal
         open={abierta}
@@ -870,7 +879,7 @@ export function EliminarConductor({ driver, rideCode }: { driver: Driver; rideCo
               No, volver
             </Button>
             <Button
-              variant="danger"
+              variant="danger-solid"
               icon={<Trash2 className="size-4" />}
               disabled={!listo}
               loading={eliminar.isPending}

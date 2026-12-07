@@ -5,9 +5,12 @@ import { uuidv7 } from 'uuidv7';
 import {
   MENSAJES_POR_MINUTO,
   RESPUESTAS_RAPIDAS,
+  type DestinoDeDifusion,
+  type Difusion,
   type Mensaje,
   type NovedadDeTurno,
   type RespuestaRapida,
+  type ResumenDeDifusiones,
 } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
 import { driverMessages, driverShifts, drivers } from '../../db/schema';
@@ -189,22 +192,57 @@ export class MensajesService {
     return aMensaje(fila, false);
   }
 
-  /** El mismo mensaje a cada conductor con turno abierto, cada uno en su conversación. */
-  async aTodos(entrada: { texto: string; clientId: string }, actor: AdminActor): Promise<{ enviados: number }> {
-    await this.limitar(`u:${actor.id}`, TOPE_DE_LA_OFICINA);
-    const enTurno = await this.db
+  /** Los conductores a los que llega un mensaje a varios. */
+  private async destinatarios(para: DestinoDeDifusion): Promise<string[]> {
+    if (para === 'todos') {
+      // Todos los activos de la empresa, estén o no en turno: quien no tiene la
+      // app abierta recibe el aviso al teléfono y lo ve al abrirla. Los
+      // desactivados y los eliminados no: son los mismos que cuenta «Todos» en
+      // Conductores.
+      const filas = await this.db
+        .select({ id: drivers.id })
+        .from(drivers)
+        .where(and(isNull(drivers.eliminadoAt), eq(drivers.active, true)));
+      return filas.map((f) => f.id);
+    }
+    const filas = await this.db
       .selectDistinct({ driverId: driverShifts.driverId })
       .from(driverShifts)
       .where(isNull(driverShifts.endedAt));
-    if (enTurno.length === 0) return { enviados: 0 };
+    return filas.map((f) => f.driverId);
+  }
 
-    const difusionId = uuidv7();
+  /**
+   * El mismo mensaje a varios conductores, cada uno en su conversación: a
+   * todos los de la empresa o solo a los que tienen turno abierto
+   * (06/12/2026; antes solo existía lo segundo).
+   */
+  async aTodos(
+    entrada: { texto: string; clientId: string; para?: DestinoDeDifusion },
+    actor: AdminActor,
+  ): Promise<{ enviados: number }> {
+    const para = entrada.para ?? 'enTurno';
+    await this.limitar(`u:${actor.id}`, TOPE_DE_LA_OFICINA);
+    const ids = await this.destinatarios(para);
+    if (ids.length === 0) return { enviados: 0 };
+
+    /*
+     * Un reintento del mismo envío (la respuesta no llegó a la oficina) sigue
+     * siendo el mismo envío: si alguno ya lo tiene, se usa su misma marca, y
+     * «Enviados antes» no lo muestra dos veces con las cuentas partidas.
+     */
+    const [anterior] = await this.db
+      .select({ difusionId: driverMessages.difusionId })
+      .from(driverMessages)
+      .where(and(eq(driverMessages.de, 'oficina'), eq(driverMessages.clientId, entrada.clientId)))
+      .limit(1);
+    const difusionId = anterior?.difusionId ?? uuidv7();
     const filas = await this.db
       .insert(driverMessages)
       .values(
-        enTurno.map((t) => ({
+        ids.map((driverId) => ({
           id: uuidv7(),
-          driverId: t.driverId,
+          driverId,
           de: 'oficina',
           texto: entrada.texto,
           userId: actor.id,
@@ -216,23 +254,35 @@ export class MensajesService {
       .onConflictDoNothing({ target: [driverMessages.driverId, driverMessages.de, driverMessages.clientId] })
       .returning();
 
-    for (const fila of filas) {
-      await this.entregar(fila);
-      this.realtime.mensajesCambiaron(fila.driverId);
-    }
     if (filas.length > 0) {
       await this.audit.record({
         actorId: actor.id,
         actorName: actor.name,
         role: actor.role,
-        action: 'Envió un mensaje a todos los conductores en turno',
+        action: para === 'todos' ? 'Envió un mensaje a todos los conductores' : 'Envió un mensaje a todos los conductores en turno',
         entity: 'driver_messages',
         entityId: difusionId,
         after: { conductores: filas.length },
         ip: actor.ip,
       });
     }
-    if (filas.length === enTurno.length) return { enviados: filas.length };
+    /*
+     * La entrega sigue sin esperarla: con toda la flota, los avisos a los
+     * teléfonos de quien no tiene la app abierta tardan, y los mensajes ya
+     * quedaron guardados. Cada aplicación los pide también al conectarse.
+     */
+    void (async () => {
+      for (const fila of filas) {
+        try {
+          await this.entregar(fila);
+          this.realtime.mensajesCambiaron(fila.driverId);
+        } catch (error) {
+          this.logger.warn({ err: error, driverId: fila.driverId }, 'No se pudo entregar un mensaje a varios');
+        }
+      }
+    })();
+
+    if (filas.length === ids.length) return { enviados: filas.length };
     /*
      * Un reintento del mismo envío (03/12/2026): a quien ya lo tenía no se le
      * repite, y la oficina ve a cuántos les llegó en total, no un cero.
@@ -241,6 +291,49 @@ export class MensajesService {
       sql`select count(*)::int as total from driver_messages where de = 'oficina' and client_id = ${entrada.clientId}`,
     );
     return { enviados: rows[0]?.total ?? filas.length };
+  }
+
+  /** A cuántos llegaría un mensaje a varios y los últimos envíos, con cuántos lo leyeron. */
+  async difusiones(): Promise<ResumenDeDifusiones> {
+    const [todos, enTurno, envios] = await Promise.all([
+      this.destinatarios('todos'),
+      this.destinatarios('enTurno'),
+      this.db.execute<{
+        id: string;
+        texto: string;
+        autor: string | null;
+        enviado: string;
+        total: number;
+        entregados: number;
+        leidos: number;
+      }>(sql`
+        select difusion_id as id, min(texto) as texto, min(user_name) as autor,
+               to_char(min(created_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as enviado,
+               count(*)::int as total,
+               count(delivered_at)::int as entregados,
+               count(read_at)::int as leidos
+          from driver_messages
+         where difusion_id is not null and created_at > now() - interval '30 days'
+         group by difusion_id
+         order by min(created_at) desc
+         limit 10
+      `),
+    ]);
+    return {
+      todos: todos.length,
+      enTurno: enTurno.length,
+      envios: envios.rows.map(
+        (e): Difusion => ({
+          id: e.id,
+          texto: e.texto,
+          autor: e.autor,
+          enviadoEn: e.enviado,
+          total: e.total,
+          entregados: e.entregados,
+          leidos: e.leidos,
+        }),
+      ),
+    };
   }
 
   /** Las conversaciones que tienen algo, la más reciente primero, con lo que está sin leer. */
