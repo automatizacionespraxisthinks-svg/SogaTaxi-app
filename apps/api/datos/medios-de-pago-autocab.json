@@ -1,0 +1,2454 @@
+{
+ "fuente": "Exportación de Autocab (Conductores.csv), columna «Capacidades»: N = Nequi, D = Daviplata, K = Llave",
+ "exportadoEl": "2026-11-26",
+ "conductores": [
+  {
+   "codigo": "2006",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2013",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "2035",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2036",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2040",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "2058",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2059",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2064",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2077",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2082",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2087",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2110",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2111",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "2119",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2130",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2131",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2159",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2162",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2174",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "2178",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2185",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2186",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2209",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2240",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2272",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2275",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "2292",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2358",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2374",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "2462",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2503",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "2555",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "2989",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4002",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4003",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4004",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4008",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4010",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4013",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4015",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4020",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4022",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4024",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4032",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4036",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4037",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4041",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4042",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4043",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4045",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4049",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4055",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4057",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4059",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4060",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4061",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4062",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4063",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4064",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4065",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4067",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4068",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4070",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4072",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4074",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4075",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4076",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4077",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4081",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4085",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4088",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4090",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4091",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4097",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4099",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4103",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4106",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4111",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4123",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4125",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4130",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4131",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4135",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4136",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4140",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4141",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4144",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4150",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4153",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4155",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4170",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4173",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4180",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4185",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4186",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4187",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4189",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4193",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4195",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4196",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4203",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4211",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4214",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4223",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4236",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4238",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4248",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4252",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4258",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4265",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4269",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4282",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4286",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4307",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4329",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4352",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4359",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4372",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4385",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4391",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4406",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4422",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4453",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4485",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4488",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4505",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4559",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4611",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4679",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4707",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "4786",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4823",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "4914",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "4938",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "5006",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "5009",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "5010",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "5015",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "5027",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "5057",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "5149",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "5164",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "5165",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "5221",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "5255",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "5321",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "5339",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "5399",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "5402",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "5430",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "5441",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "5602",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "5666",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "9999",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "12077",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "14005",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "20131",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "20133",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "20351",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "20403",
+   "medios": [
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "20404",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "20581",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "20582",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "20771",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "20772",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "20773",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "20821",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "20822",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "20913",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "20914",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "21091",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "21101",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "21102",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "21111",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "21112",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "21381",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "21382",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "21383",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "21751",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "21971",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "22401",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "22702",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "22721",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "23581",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "23582",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "23741",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "23742",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "23781",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "24621",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "24622",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40031",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40073",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40074",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40081",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40131",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40172",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40211",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40271",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40291",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40292",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40301",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40321",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40322",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40324",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40371",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40373",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40394",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40412",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40421",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40423",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40425",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40432",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40471",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40491",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40492",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40551",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40581",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40582",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40612",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40623",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40651",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40672",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40673",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40681",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40701",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40741",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40742",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40751",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40783",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40786",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40788",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40803",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40805",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40811",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40841",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40861",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40901",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40902",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "40904",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "40962",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "40992",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41023",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "41024",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41025",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41042",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41062",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41073",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "41074",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41083",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41092",
+   "medios": [
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "41093",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41101",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41103",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41121",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41155",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41195",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41211",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41241",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "41282",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41294",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41341",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41352",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41382",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41383",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41384",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41392",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41393",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41401",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41412",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41442",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41452",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41455",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41456",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "41493",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41494",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41501",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41731",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41733",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41791",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41793",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41801",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41803",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41822",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41851",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41852",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41853",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41871",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41873",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "41891",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "41971",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42034",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42051",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42052",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42053",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42174",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42181",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42361",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42381",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42382",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42481",
+   "medios": [
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42652",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42653",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "42654",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42656",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42751",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42761",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42762",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42821",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "42822",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "42823",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42824",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42862",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "42983",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "42984",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "43511",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "43512",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "43521",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "43601",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "43722",
+   "medios": [
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "43751",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "43753",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "43852",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "43853",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "43911",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "44082",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "44083",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "44085",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "44182",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "44193",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "44534",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "44535",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "44861",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "45051",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "45052",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "45222",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "45591",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "45594",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "45623",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "47071",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "47073",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "48223",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "50102",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "50103",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "50182",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "50192",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "50271",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "50272",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "50571",
+   "medios": [
+    "nequi",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "50634",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "50821",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "50871",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "51292",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "51293",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "52211",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "52458",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "52552",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "54411",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "54412",
+   "medios": [
+    "nequi"
+   ]
+  },
+  {
+   "codigo": "56021",
+   "medios": [
+    "nequi",
+    "daviplata",
+    "llave"
+   ]
+  },
+  {
+   "codigo": "56661",
+   "medios": [
+    "nequi",
+    "daviplata"
+   ]
+  },
+  {
+   "codigo": "56662",
+   "medios": [
+    "nequi"
+   ]
+  }
+ ]
+}
