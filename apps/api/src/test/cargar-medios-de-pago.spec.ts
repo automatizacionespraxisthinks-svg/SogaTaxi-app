@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { decidirMedios } from '../cli/cargar-medios-de-pago';
+import { decidirCapacidades } from '../cli/cargar-medios-de-pago';
 
-/** La carga de medios de pago desde Autocab (09/12/2026): sobre todo, qué NO toca. */
-describe('cargar medios de pago', () => {
+/** La carga de medios de pago y servicios desde Autocab (09/12/2026): sobre todo, qué NO toca. */
+describe('cargar medios de pago y servicios', () => {
   const conductores = new Map([
     ['100', { id: 'a', capacidades: [] as string[], eliminado: false }],
     ['200', { id: 'b', capacidades: ['daviplata'], eliminado: false }],
@@ -11,47 +11,48 @@ describe('cargar medios de pago', () => {
     ['viejo', { id: 'a', capacidades: [], eliminado: false }],
   ]);
 
-  it('carga a quien no tiene ningún medio y conserva sus servicios', () => {
-    const { cambios, informe } = decidirMedios(
+  it('a quien no tiene nada le carga medios y servicios', () => {
+    const { cambios, informe } = decidirCapacidades([{ codigo: '100', medios: ['nequi', 'llave'], servicios: ['mascotas', 'cables'] }], conductores);
+    expect(cambios).toEqual([{ id: 'a', capacidades: ['nequi', 'llave', 'mascotas', 'cables'], aceptaPagoElectronico: true }]);
+    expect(informe.porCapacidad).toEqual({ nequi: 1, llave: 1, mascotas: 1, cables: 1 });
+  });
+
+  it('los medios y los servicios se deciden por separado: no pisa lo que la oficina ya marcó', () => {
+    const { cambios, informe } = decidirCapacidades(
       [
-        { codigo: '100', medios: ['nequi', 'llave'] },
-        { codigo: '300', medios: ['nequi'] },
+        { codigo: '200', medios: ['nequi'], servicios: ['licorera'] },
+        { codigo: '300', medios: ['nequi'], servicios: ['cables'] },
       ],
       conductores,
     );
     expect(cambios).toEqual([
-      { id: 'a', capacidades: ['nequi', 'llave'] },
-      { id: 'c', capacidades: ['nequi', 'mascotas'] },
+      { id: 'b', capacidades: ['daviplata', 'licorera'], aceptaPagoElectronico: true },
+      { id: 'c', capacidades: ['nequi', 'mascotas'], aceptaPagoElectronico: true },
     ]);
-    expect(informe.porMedio).toEqual({ nequi: 2, llave: 1 });
+    expect(informe.medios).toEqual({ cargados: 1, yaTenian: 1 });
+    expect(informe.servicios).toEqual({ cargados: 1, yaTenian: 1 });
   });
 
-  it('no pisa lo que la oficina ya marcó, no toca eliminados y cuenta los códigos que no existen', () => {
-    const { cambios, informe } = decidirMedios(
+  it('solo servicios: la marca de pago electrónico queda en falso', () => {
+    const { cambios } = decidirCapacidades([{ codigo: '100', servicios: ['licorera'] }], conductores);
+    expect(cambios).toEqual([{ id: 'a', capacidades: ['licorera'], aceptaPagoElectronico: false }]);
+  });
+
+  it('no toca eliminados, cuenta los códigos que no existen y no repite al del código viejo', () => {
+    const { cambios, informe } = decidirCapacidades(
       [
-        { codigo: '200', medios: ['nequi'] },
         { codigo: '400', medios: ['nequi'] },
         { codigo: '999', medios: ['nequi'] },
-      ],
-      conductores,
-    );
-    expect(cambios).toEqual([]);
-    expect(informe).toMatchObject({ yaTenian: 1, eliminados: 1, noEncontrados: 1, cargados: 0 });
-  });
-
-  it('el mismo conductor por su código viejo y el nuevo se carga una sola vez', () => {
-    const { cambios } = decidirMedios(
-      [
         { codigo: '100', medios: ['nequi'] },
         { codigo: 'viejo', medios: ['nequi'] },
       ],
       conductores,
     );
     expect(cambios).toHaveLength(1);
+    expect(informe).toMatchObject({ eliminados: 1, noEncontrados: 1, actualizados: 1 });
   });
 
-  it('ignora lo que no es un medio de pago', () => {
-    const { cambios } = decidirMedios([{ codigo: '100', medios: ['mascotas', 'otra'] }], conductores);
-    expect(cambios).toEqual([]);
+  it('ignora lo que no conoce', () => {
+    expect(decidirCapacidades([{ codigo: '100', medios: ['bitcoin'], servicios: ['otra'] }], conductores).cambios).toEqual([]);
   });
 });

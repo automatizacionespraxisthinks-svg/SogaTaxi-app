@@ -1,24 +1,41 @@
 {
- "fuente": "Exportación de Autocab (Conductores.csv), columna «Capacidades»: N = Nequi, D = Daviplata, K = Llave",
+ "fuente": "Exportación de Autocab (Conductores.csv), columna «Capacidades»: N = Nequi, D = Daviplata, K = Llave, M = Mascotas, L = Licorera, C = Cables",
  "exportadoEl": "2026-11-26",
  "conductores": [
   {
    "codigo": "2006",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "2013",
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "2028",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2035",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -26,6 +43,9 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "cables"
    ]
   },
   {
@@ -33,24 +53,48 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "2058",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "2059",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "2062",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2064",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -58,12 +102,20 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2082",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -71,12 +123,43 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "2091",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
+   ]
+  },
+  {
+   "codigo": "2092",
+   "medios": [],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "2103",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2110",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -84,6 +167,9 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -92,12 +178,27 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "cables"
+   ]
+  },
+  {
+   "codigo": "2120",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "2130",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -105,6 +206,17 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "2158",
+   "medios": [],
+   "servicios": [
+    "cables"
    ]
   },
   {
@@ -112,12 +224,29 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2162",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "2164",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -125,13 +254,19 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "2178",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "2185",
@@ -139,6 +274,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -146,42 +285,79 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "2197",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "2209",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2240",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "2264",
+   "medios": [],
+   "servicios": [
+    "cables"
    ]
   },
   {
    "codigo": "2272",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "2275",
    "medios": [
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2292",
    "medios": [
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "2358",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -189,37 +365,56 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "2462",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2503",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "2555",
    "medios": [
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "2989",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "4002",
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -228,30 +423,72 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4004",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4005",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4008",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4010",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4011",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4013",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4014",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -260,6 +497,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -267,6 +508,11 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -274,12 +520,34 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "4024",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4027",
+   "medios": [],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "4029",
+   "medios": [],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -287,12 +555,18 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4036",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -300,6 +574,9 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -307,6 +584,9 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -314,6 +594,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -322,6 +606,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -329,6 +617,18 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "cables"
+   ]
+  },
+  {
+   "codigo": "4046",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -336,6 +636,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -343,6 +647,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -350,6 +658,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -357,12 +669,21 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "4060",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -371,12 +692,19 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4062",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -384,12 +712,19 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4064",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -397,12 +732,21 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "4067",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -411,18 +755,38 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4070",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4071",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4072",
    "medios": [
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -430,12 +794,21 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "4075",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -444,6 +817,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -451,24 +828,42 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4081",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4085",
    "medios": [
     "llave"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "4086",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4088",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -476,48 +871,129 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4091",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4093",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
+   ]
+  },
+  {
+   "codigo": "4096",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4097",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4099",
    "medios": [
     "llave"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "4102",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4103",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4106",
    "medios": [
     "llave"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "4107",
+   "medios": [],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "4109",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4110",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4111",
    "medios": [
     "nequi"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "4119",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4123",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4124",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -525,6 +1001,9 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -533,18 +1012,43 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4131",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera",
+    "cables"
+   ]
+  },
+  {
+   "codigo": "4132",
+   "medios": [],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "4134",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4135",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -553,6 +1057,18 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4138",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -561,6 +1077,11 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -569,6 +1090,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -576,6 +1100,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -583,6 +1111,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -590,19 +1122,57 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4155",
    "medios": [
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4157",
+   "medios": [],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "4158",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
+   ]
+  },
+  {
+   "codigo": "4160",
+   "medios": [],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "4165",
+   "medios": [],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4170",
    "medios": [
     "daviplata"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "4173",
@@ -610,42 +1180,67 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4180",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "4183",
+   "medios": [],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4185",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "4186",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4187",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "4189",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4193",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -653,6 +1248,9 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -660,6 +1258,17 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4197",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -668,19 +1277,49 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "4205",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4207",
+   "medios": [],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4211",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "4214",
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4216",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -689,6 +1328,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -697,6 +1340,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -705,6 +1351,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -712,6 +1362,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -719,6 +1373,9 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -727,6 +1384,17 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4262",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -734,12 +1402,20 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "4269",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -747,6 +1423,17 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4285",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -754,6 +1441,17 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4298",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -762,18 +1460,42 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4315",
+   "medios": [],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4329",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "4352",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4358",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -781,13 +1503,25 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "4360",
+   "medios": [],
+   "servicios": [
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "4372",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "4385",
@@ -795,6 +1529,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -803,18 +1541,46 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4406",
    "medios": [
     "nequi"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "4408",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4418",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "4422",
    "medios": [
     "nequi"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "4436",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -823,12 +1589,20 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "4485",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -837,12 +1611,20 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "4505",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -851,6 +1633,17 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "4562",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -859,12 +1652,19 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4679",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "cables"
    ]
   },
   {
@@ -873,18 +1673,28 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "4786",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "4823",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -892,6 +1702,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -899,25 +1713,42 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "5000",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "5006",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "5009",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "5010",
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -926,6 +1757,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -933,12 +1767,43 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "5034",
+   "medios": [],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "5045",
+   "medios": [],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "5050",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "5057",
    "medios": [
     "nequi"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "5059",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -947,6 +1812,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -954,18 +1823,29 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "5165",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "5221",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -973,6 +1853,16 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "5278",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -980,6 +1870,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -987,18 +1881,27 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "5399",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "5402",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1007,12 +1910,28 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "5441",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "5587",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1021,6 +1940,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1029,6 +1952,24 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "5719",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "5752",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -1036,6 +1977,11 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -1043,18 +1989,34 @@
    "medios": [
     "nequi",
     "llave"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "14005",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "14372",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "20131",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1063,12 +2025,27 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "20211",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "20351",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -1076,6 +2053,10 @@
    "medios": [
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1084,12 +2065,20 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "20581",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -1098,6 +2087,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1105,12 +2098,20 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "20772",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1118,6 +2119,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1126,6 +2131,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1134,12 +2143,19 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "20913",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1147,25 +2163,45 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "21032",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "21091",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "21101",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "21102",
    "medios": [
     "llave"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "21111",
@@ -1173,6 +2209,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1181,18 +2220,37 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "21311",
+   "medios": [],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "21381",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "21382",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1201,6 +2259,18 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "21583",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1209,6 +2279,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1216,6 +2290,16 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "22081",
+   "medios": [],
+   "servicios": [
+    "cables"
    ]
   },
   {
@@ -1223,18 +2307,36 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "22701",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "22702",
    "medios": [
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "22721",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -1242,12 +2344,19 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "23582",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1255,12 +2364,20 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "23742",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1268,12 +2385,20 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "24621",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1281,6 +2406,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1289,12 +2418,20 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40073",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1303,12 +2440,19 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40081",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1316,13 +2460,18 @@
    "medios": [
     "nequi",
     "llave"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "40172",
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1330,6 +2479,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1337,6 +2490,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1344,12 +2501,16 @@
    "medios": [
     "nequi",
     "daviplata"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "40292",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -1357,6 +2518,9 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -1365,6 +2529,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1373,6 +2541,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1381,12 +2552,19 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40371",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -1394,12 +2572,19 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40394",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -1407,6 +2592,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1415,6 +2604,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1423,6 +2616,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1431,12 +2628,20 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40432",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1445,6 +2650,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1452,18 +2661,24 @@
    "medios": [
     "nequi",
     "llave"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "40492",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "40551",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1471,12 +2686,19 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40582",
    "medios": [
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1484,18 +2706,31 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40623",
    "medios": [
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40651",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -1504,19 +2739,26 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "40673",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "40681",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "40701",
@@ -1524,6 +2766,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1532,6 +2777,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "cables"
    ]
   },
   {
@@ -1540,6 +2788,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1548,6 +2800,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -1555,6 +2810,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1563,6 +2822,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1571,19 +2834,27 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "40803",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40805",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "40811",
@@ -1591,6 +2862,17 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "40821",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -1599,19 +2881,27 @@
     "nequi",
     "daviplata",
     "llave"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "40861",
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "40901",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1619,6 +2909,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1627,12 +2921,20 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "40962",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1640,24 +2942,47 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "41021",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41023",
    "medios": [
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41024",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "41025",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1666,6 +2991,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1674,43 +3002,73 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41073",
    "medios": [
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "41074",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "41081",
+   "medios": [],
+   "servicios": [
+    "cables"
    ]
   },
   {
    "codigo": "41083",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41092",
    "medios": [
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41093",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "41101",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "41103",
@@ -1718,24 +3076,49 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41121",
    "medios": [
     "llave"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "41151",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
+   ]
+  },
+  {
+   "codigo": "41152",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41155",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "41195",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -1743,6 +3126,27 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "41221",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "41222",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -1750,18 +3154,29 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41282",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "cables"
    ]
   },
   {
    "codigo": "41294",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1770,18 +3185,34 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "41352",
    "medios": [
     "nequi"
+   ],
+   "servicios": []
+  },
+  {
+   "codigo": "41371",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
    "codigo": "41382",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1789,6 +3220,9 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -1797,6 +3231,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -1805,25 +3242,35 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "41393",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "41401",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "41412",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "41442",
@@ -1831,19 +3278,28 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41452",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "41455",
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1851,24 +3307,54 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41493",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "41494",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41501",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "41583",
+   "medios": [],
+   "servicios": [
+    "licorera",
+    "cables"
+   ]
+  },
+  {
+   "codigo": "41682",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1877,12 +3363,20 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41733",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1890,6 +3384,11 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -1897,6 +3396,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1904,6 +3407,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1911,36 +3418,59 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "41821",
+   "medios": [],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "41822",
    "medios": [
     "llave"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "41851",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "41852",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41853",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "41871",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1949,36 +3479,54 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "41891",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "41971",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "42034",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "42051",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
    "codigo": "42052",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -1987,12 +3535,27 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "42151",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "42174",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2001,6 +3564,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2008,6 +3575,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2016,18 +3587,36 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "42382",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "42481",
    "medios": [
     "llave"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "42651",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -2036,6 +3625,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera",
+    "cables"
    ]
   },
   {
@@ -2043,12 +3636,20 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "42654",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2057,24 +3658,40 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "42751",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "cables"
    ]
   },
   {
    "codigo": "42761",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "42762",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2082,6 +3699,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2089,6 +3710,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2097,6 +3722,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2105,12 +3734,33 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "42862",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "42961",
+   "medios": [],
+   "servicios": [
+    "cables"
+   ]
+  },
+  {
+   "codigo": "42982",
+   "medios": [],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -2119,6 +3769,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2127,12 +3781,19 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "43511",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2140,6 +3801,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2148,6 +3813,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2155,6 +3824,9 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2162,6 +3834,9 @@
    "medios": [
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2170,6 +3845,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2178,6 +3856,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2186,6 +3867,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2193,6 +3878,9 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "cables"
    ]
   },
   {
@@ -2201,25 +3889,33 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "44082",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "44083",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "44085",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "44182",
@@ -2227,6 +3923,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2234,13 +3933,17 @@
    "medios": [
     "nequi",
     "llave"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "44534",
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2249,18 +3952,29 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "44861",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "45051",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2268,6 +3982,10 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2275,6 +3993,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2282,7 +4004,8 @@
    "medios": [
     "nequi",
     "daviplata"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "45594",
@@ -2290,42 +4013,75 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "45621",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "45623",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "47071",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "47073",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "48223",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "50102",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "50103",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2334,25 +4090,51 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "50192",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
    "codigo": "50271",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "50272",
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "50452",
+   "medios": [],
+   "servicios": [
+    "mascotas"
+   ]
+  },
+  {
+   "codigo": "50453",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "cables"
    ]
   },
   {
@@ -2360,12 +4142,27 @@
    "medios": [
     "nequi",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
+   ]
+  },
+  {
+   "codigo": "50601",
+   "medios": [],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "50634",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas"
    ]
   },
   {
@@ -2374,6 +4171,9 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
@@ -2381,6 +4181,10 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2388,7 +4192,8 @@
    "medios": [
     "nequi",
     "daviplata"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "51293",
@@ -2396,6 +4201,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2403,31 +4212,47 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "52458",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera",
+    "cables"
    ]
   },
   {
    "codigo": "52552",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "54411",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "licorera"
    ]
   },
   {
    "codigo": "54412",
    "medios": [
     "nequi"
-   ]
+   ],
+   "servicios": []
   },
   {
    "codigo": "56021",
@@ -2435,6 +4260,10 @@
     "nequi",
     "daviplata",
     "llave"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
@@ -2442,12 +4271,20 @@
    "medios": [
     "nequi",
     "daviplata"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   },
   {
    "codigo": "56662",
    "medios": [
     "nequi"
+   ],
+   "servicios": [
+    "mascotas",
+    "licorera"
    ]
   }
  ]

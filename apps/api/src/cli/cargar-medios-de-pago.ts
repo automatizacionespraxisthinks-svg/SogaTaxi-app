@@ -4,26 +4,29 @@ import { join } from 'node:path';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { eq, inArray } from 'drizzle-orm';
-import { MEDIOS_ELECTRONICOS, capacidadesValidas, type Capacidad } from '@tax/shared';
+import { MEDIOS_ELECTRONICOS, SERVICIOS, capacidadesValidas, type Capacidad } from '@tax/shared';
 import { DB, DbModule, type Database } from '../db/db.module';
 import { codigosRetirados, drivers } from '../db/schema';
 import { AuditService } from '../modules/audit/audit.service';
 
 /**
- * Carga qué conductores reciben Nequi, Daviplata o Llave (09/12/2026).
+ * Carga qué conductores reciben Nequi, Daviplata o Llave, y qué servicios
+ * prestan: mascotas, licorera, cables (09/12/2026).
  *
- * En producción solo un conductor tenía algún medio marcado: la carga desde
- * Autocab los traía, pero no llegaron. Sin ellos, una carrera que el cliente
- * paga por Nequi solo se le ofrece a ese conductor y se queda buscando.
+ * En producción solo un conductor tenía algún medio marcado y ninguno tenía
+ * servicios: la carga desde Autocab los traía, pero no llegaron. Sin ellos,
+ * una carrera que el cliente paga por Nequi, o con una mascota, solo se le
+ * ofrece a quien lo tenga marcado, y se queda buscando.
  *
  * El dato sale de `datos/medios-de-pago-autocab.json`: el código del
- * conductor y sus medios, tomados de la columna «Capacidades» de Autocab
- * (exportación del 26/11/2026). No lleva nombres ni ningún dato personal.
+ * conductor, sus medios y sus servicios, tomados de la columna «Capacidades»
+ * de Autocab (exportación del 26/11/2026). No lleva nombres ni ningún dato
+ * personal. No crea conductores ni borra nada: solo actualiza la ficha.
  *
  * Con cuidado:
- *  - solo se toca a quien hoy NO tiene ningún medio electrónico: lo que la
- *    oficina ya marcó en el panel no se pisa;
- *  - los servicios que ya tenga (mascotas, licorera, cables) se conservan;
+ *  - los medios se cargan solo a quien hoy NO tiene ninguno, y los servicios
+ *    solo a quien no tiene ninguno: lo que la oficina ya marcó en el panel
+ *    no se pisa;
  *  - un código que cambió se sigue por `codigos_retirados`;
  *  - los conductores eliminados no se tocan.
  *
@@ -41,30 +44,42 @@ class Simulacion extends Error {}
 
 interface Entrada {
   codigo: string;
-  medios: string[];
+  medios?: string[];
+  servicios?: string[];
 }
 
-export interface InformeDeMedios {
+export interface InformeDeCapacidades {
   enElArchivo: number;
   noEncontrados: number;
   eliminados: number;
-  yaTenian: number;
-  cargados: number;
-  porMedio: Record<string, number>;
+  /** Conductores a los que se les cambia algo. */
+  actualizados: number;
+  medios: { cargados: number; yaTenian: number };
+  servicios: { cargados: number; yaTenian: number };
+  /** Cuántos conductores reciben cada medio o servicio nuevo. */
+  porCapacidad: Record<string, number>;
 }
 
 const esMedio = (c: string) => (MEDIOS_ELECTRONICOS as readonly string[]).includes(c);
+const esServicio = (c: string) => (SERVICIOS as readonly string[]).includes(c);
 
 /** Lo que cambia en cada conductor. Pura, para probarla sin base de datos. */
-export function decidirMedios(
+export function decidirCapacidades(
   entradas: Entrada[],
   conductores: Map<string, { id: string; capacidades: string[]; eliminado: boolean }>,
-): { informe: InformeDeMedios; cambios: Array<{ id: string; capacidades: Capacidad[] }> } {
-  const informe: InformeDeMedios = { enElArchivo: entradas.length, noEncontrados: 0, eliminados: 0, yaTenian: 0, cargados: 0, porMedio: {} };
-  const cambios: Array<{ id: string; capacidades: Capacidad[] }> = [];
+): { informe: InformeDeCapacidades; cambios: Array<{ id: string; capacidades: Capacidad[]; aceptaPagoElectronico: boolean }> } {
+  const informe: InformeDeCapacidades = {
+    enElArchivo: entradas.length,
+    noEncontrados: 0,
+    eliminados: 0,
+    actualizados: 0,
+    medios: { cargados: 0, yaTenian: 0 },
+    servicios: { cargados: 0, yaTenian: 0 },
+    porCapacidad: {},
+  };
+  const cambios: Array<{ id: string; capacidades: Capacidad[]; aceptaPagoElectronico: boolean }> = [];
   const vistos = new Set<string>();
   for (const e of entradas) {
-    const medios = capacidadesValidas(e.medios).filter(esMedio);
     const c = conductores.get(e.codigo);
     if (!c) {
       informe.noEncontrados += 1;
@@ -76,13 +91,28 @@ export function decidirMedios(
       informe.eliminados += 1;
       continue;
     }
-    if (c.capacidades.some(esMedio) || medios.length === 0) {
-      informe.yaTenian += 1;
-      continue;
+    const medios = capacidadesValidas(e.medios ?? []).filter(esMedio);
+    const servicios = capacidadesValidas(e.servicios ?? []).filter(esServicio);
+    const nuevas: string[] = [];
+    if (medios.length) {
+      if (c.capacidades.some(esMedio)) informe.medios.yaTenian += 1;
+      else {
+        nuevas.push(...medios);
+        informe.medios.cargados += 1;
+      }
     }
-    cambios.push({ id: c.id, capacidades: capacidadesValidas([...c.capacidades, ...medios]) });
-    informe.cargados += 1;
-    for (const m of medios) informe.porMedio[m] = (informe.porMedio[m] ?? 0) + 1;
+    if (servicios.length) {
+      if (c.capacidades.some(esServicio)) informe.servicios.yaTenian += 1;
+      else {
+        nuevas.push(...servicios);
+        informe.servicios.cargados += 1;
+      }
+    }
+    if (!nuevas.length) continue;
+    const capacidades = capacidadesValidas([...c.capacidades, ...nuevas]);
+    cambios.push({ id: c.id, capacidades, aceptaPagoElectronico: capacidades.some(esMedio) });
+    informe.actualizados += 1;
+    for (const n of nuevas) informe.porCapacidad[n] = (informe.porCapacidad[n] ?? 0) + 1;
   }
   return { informe, cambios };
 }
@@ -95,7 +125,7 @@ async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(CliModule, { logger: ['error'] });
   try {
     const db = app.get<Database>(DB);
-    let resultado: ReturnType<typeof decidirMedios> | undefined;
+    let resultado: ReturnType<typeof decidirCapacidades> | undefined;
     try {
       await db.transaction(async (tx) => {
         const codigos = entradas.map((e) => e.codigo);
@@ -115,22 +145,22 @@ async function main(): Promise<void> {
         // El código viejo lleva al conductor que hoy tiene otro.
         for (const r of retirados) if (!conductores.has(r.code)) poner(r.code, porId.get(r.driverId));
 
-        resultado = decidirMedios(entradas, conductores);
+        resultado = decidirCapacidades(entradas, conductores);
         for (const c of resultado.cambios) {
           await tx
             .update(drivers)
-            .set({ capacidades: c.capacidades, aceptaPagoElectronico: true, updatedAt: new Date() })
+            .set({ capacidades: c.capacidades, aceptaPagoElectronico: c.aceptaPagoElectronico, updatedAt: new Date() })
             .where(eq(drivers.id, c.id));
         }
         if (!aplicar) throw new Simulacion();
         await app.get(AuditService).record(
           {
-            actorName: 'Carga de medios de pago (Autocab)',
+            actorName: 'Carga de medios de pago y servicios (Autocab)',
             role: 'sistema',
-            action: 'Cargó los medios de pago de los conductores',
+            action: 'Cargó los medios de pago y servicios de los conductores',
             entity: 'drivers',
             entityId: 'medios-de-pago-autocab.json',
-            after: { cargados: resultado.informe.cargados, porMedio: resultado.informe.porMedio },
+            after: { actualizados: resultado.informe.actualizados, porCapacidad: resultado.informe.porCapacidad },
           },
           tx as unknown as Database,
         );
@@ -140,13 +170,20 @@ async function main(): Promise<void> {
     }
     const i = resultado!.informe;
     console.log(aplicar ? '\nCARGA APLICADA' : '\nSIMULACIÓN (no se guardó nada; para guardar, agregue --aplicar)');
+    const n = (k: string) => i.porCapacidad[k] ?? 0;
     console.table({
       'En el archivo de Autocab': i.enElArchivo,
-      'Encontrados y se les cargan medios': i.cargados,
-      '  · Nequi': i.porMedio.nequi ?? 0,
-      '  · Daviplata': i.porMedio.daviplata ?? 0,
-      '  · Llave': i.porMedio.llave ?? 0,
-      'Ya tenían algún medio (no se tocan)': i.yaTenian,
+      'Conductores que se actualizan': i.actualizados,
+      'Medios de pago cargados a': i.medios.cargados,
+      '  · Nequi': n('nequi'),
+      '  · Daviplata': n('daviplata'),
+      '  · Llave': n('llave'),
+      'Ya tenían algún medio (no se tocan)': i.medios.yaTenian,
+      'Servicios cargados a': i.servicios.cargados,
+      '  · Mascotas': n('mascotas'),
+      '  · Licorera': n('licorera'),
+      '  · Cables': n('cables'),
+      'Ya tenían algún servicio (no se tocan)': i.servicios.yaTenian,
       'Eliminados (no se tocan)': i.eliminados,
       'Código que no existe en el sistema': i.noEncontrados,
     });
