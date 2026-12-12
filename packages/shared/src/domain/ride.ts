@@ -1,6 +1,7 @@
 import { MEDIOS_DE_PAGO_ACEPTADOS, SERVICIOS, type MedioDePago, type Servicio } from './capacidades';
 import { z } from 'zod';
 import { pointSchema, type WaveConfig } from './geo';
+import type { EtapaDeBusqueda } from './turnos';
 
 /**
  * Estados de la carrera (§5.3 de la arquitectura).
@@ -285,6 +286,14 @@ export const createRideSchema = z.object({
    * de nadie. Lo pone n8n; sin el campo, el nombre sigue siendo opcional.
    */
   nombreObligatorio: z.boolean().optional(),
+  /**
+   * Antes de crear una carrera cuya dirección no se pudo ubicar, preguntarle
+   * al cliente (11/12/2026, estrategia aprobada el 10/12): las dos primeras
+   * veces la API responde `PICKUP_NOT_LOCATED` para que el asistente pida la
+   * ubicación o el barrio; a la tercera la crea con la dirección escrita.
+   * Lo pone n8n; sin el campo (el panel, que tiene el mapa) se crea de una.
+   */
+  preguntarSiNoSeUbica: z.boolean().optional(),
   pickup: rideAddressSchema,
   dropoff: rideAddressSchema.optional(),
   vehicleType: z.enum(VEHICLE_TYPES).default('sedan'),
@@ -526,6 +535,19 @@ export interface WaveLogEntry {
    * «nadie disponible» con un conductor en turno, y parece un fallo.
    */
   sinGps?: number;
+  /**
+   * Solo con el despacho por turnos (etapa 2, 11/12/2026): en qué parte de
+   * la búsqueda fue. Ahí `wave` es el número de la parte: 1 al lado, 2 el
+   * turno, 3 la cercanía y 4 los más cercanos que haya.
+   */
+  etapa?: EtapaDeBusqueda;
+  /** En la cercanía, hasta qué distancia se avisó, en metros. */
+  radioM?: number;
+  /** En un turno, la cola y el puesto de quien se llamó. */
+  cola?: string;
+  puesto?: number;
+  /** A cuántos de los que ya la tenían se les recordó. */
+  recordados?: number;
 }
 
 export interface RideOffer {
@@ -606,6 +628,8 @@ export interface Ride {
    * de partida del pueblo, no el del cliente).
    */
   pickupSource?: 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar';
+  /** Qué tanto se le cree a ese punto; ausente en las carreras anteriores al 11/12/2026. */
+  pickupNivel?: NivelDeRecogida;
   driverId?: string;
   line: string;
   chatwootConversationId?: number;
@@ -641,3 +665,20 @@ export interface Ride {
 export function formatRideCode(year: number, sequence: number): string {
   return `R-${year}-${String(sequence).padStart(6, '0')}`;
 }
+
+/**
+ * Qué tanto se le cree al punto de recogida (11/12/2026, estándar de
+ * direcciones §4):
+ *
+ *  - `exacta`: el cliente compartió su ubicación (o la oficina marcó el punto).
+ *  - `verificada`: dos fuentes coinciden, es un lugar del catálogo o es donde
+ *    ya se ha recogido esa dirección.
+ *  - `confiable`: una sola fuente precisa.
+ *  - `aproximada`: el punto se dedujo; sirve para asignar el taxi y el
+ *    conductor llega con la dirección escrita.
+ *  - `en_duda`: no se pudo ubicar; el punto es el de partida del pueblo.
+ *
+ * «Verificada» quiere decir que la dirección está bien ubicada, no que el
+ * cliente esté ahí.
+ */
+export type NivelDeRecogida = 'exacta' | 'verificada' | 'confiable' | 'aproximada' | 'en_duda';

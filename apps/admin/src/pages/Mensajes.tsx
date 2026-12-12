@@ -66,7 +66,7 @@ export function Mensajes() {
   const conductor = drivers.find((d) => d.id === elegido) ?? null;
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[19rem_minmax(0,1fr)] gap-4 p-5">
+    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto p-3 md:grid-cols-[19rem_minmax(0,1fr)] md:overflow-visible md:p-5">
       <aside className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
         <div className="space-y-2 border-b border-line p-3">
           <Button className="w-full" icon={<Megaphone className="size-4" />} onClick={() => setATodos(true)}>

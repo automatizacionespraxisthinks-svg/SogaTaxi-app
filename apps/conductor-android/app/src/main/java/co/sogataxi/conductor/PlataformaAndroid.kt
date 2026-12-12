@@ -170,6 +170,7 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
         val pantallaCompleta = Build.VERSION.SDK_INT < 34 ||
             app.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
         val bateria = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName)
+        val flotante = BotonFlotante.permitido(app)
         val paquete = Uri.parse("package:${app.packageName}")
         val ajustesDeLaApp = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, paquete)
         val gps = LocationManagerCompat.isLocationEnabled(app.getSystemService(LocationManager::class.java))
@@ -222,18 +223,25 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
                     abrirAjuste(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, paquete))
                 }
             },
+            /*
+             * Sin límite de batería (etapa 3, 11/12/2026). Google Play no deja
+             * pedirlo con un diálogo propio, así que ya no se pide: se lleva
+             * al conductor a la lista de batería del teléfono, y de ahí a los
+             * ajustes de la app si esa lista no existe.
+             */
             Requisito(
                 "Sin límite de batería", bateria,
-                detalle = "Para que Android no cierre la app durante el turno.",
+                detalle = "Busca SOGATAXI en la lista y elige «No optimizar» o «Sin restricciones».",
+                accion = "Abrir",
             ) {
-                @SuppressLint("BatteryLife")
-                // Hay teléfonos que no abren la petición directa: ahí se va a
-                // la lista general de batería, donde se puede buscar la app
-                // (02/12/2026). Antes solo salía «búscalo en Ajustes».
-                abrirAjuste(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, paquete),
-                    respaldo = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                )
+                abrirAjuste(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), respaldo = ajustesDeLaApp)
+            },
+            // El botón flotante (etapa 3): el logo con tu puesto encima de Maps o WhatsApp.
+            Requisito(
+                "Botón flotante", flotante,
+                detalle = "Para ver tu puesto y volver a SOGATAXI desde cualquier aplicación.",
+            ) {
+                abrirAjuste(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, paquete), respaldo = ajustesDeLaApp)
             },
         )
     }
@@ -349,6 +357,8 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
 
     override fun sonarAlarma() = Alarma.sonar(app)
     override fun callarAlarma() = Alarma.callar()
+    override fun decir(frase: String) = Voz.decir(app, frase)
+    override fun callarVoz() = Voz.callar()
 
     /* ------------------------------------------------------------ avisos */
 
@@ -402,6 +412,23 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
         }
     }
 
+    /**
+     * La versión nueva se instala desde Play Store (11/12/2026): se abre la
+     * ficha de la app en la tienda y, si el teléfono no la tiene, en el
+     * navegador. La de pruebas no está en la tienda: usa el enlace de la oficina.
+     */
+    override fun actualizar(enlace: String) {
+        if (BuildConfig.DEBUG) return abrirEnlace(enlace)
+        val ficha = "details?id=${app.packageName}"
+        runCatching {
+            app.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("market://$ficha"))
+                    .setPackage("com.android.vending")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.onFailure { abrirEnlace("https://play.google.com/store/apps/$ficha") }
+    }
+
     /** Llamar al cliente: abre el marcador con el número, sin pedir permiso de llamadas. */
     override fun llamar(telefono: String) {
         runCatching {
@@ -411,6 +438,18 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
 
     override fun mensajeBreve(texto: String) {
         Toast.makeText(app, texto, Toast.LENGTH_LONG).show()
+    }
+
+    override fun vibrar() {
+        runCatching {
+            val vibrador = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                app.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                app.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            }
+            vibrador?.vibrate(android.os.VibrationEffect.createOneShot(150, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        }
     }
 
     override fun registrar(texto: String) {

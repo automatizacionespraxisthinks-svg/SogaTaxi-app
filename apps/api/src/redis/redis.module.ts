@@ -53,6 +53,14 @@ export const redisKeys = {
    * (ver `DispatchService.escalate`).
    */
   escalada: (rideId: string) => `dispatch:${rideId}:escalando`,
+  /**
+   * En qué cola está cada conductor enturnado: un hash `conductor → cola|fuera`
+   * (etapa 2). Es solo memoria de lo que dice la tabla `turnos`, para no
+   * consultarla con cada ubicación que llega.
+   */
+  turnos: 'turnos:de',
+  /** El conductor ya tiene una oferta: de qué carrera (una sola oferta por taxi). */
+  ofertaDe: (driverId: string) => `turnos:oferta:${driverId}`,
   /** Ya se avisó a la oficina de que esta reserva sigue sin taxi (03/12/2026). */
   reservaAvisada: (rideId: string) => `reserva:${rideId}:avisada`,
   /**
@@ -66,6 +74,10 @@ export const redisKeys = {
   // q3 (30/11/2026): la lectura nueva de direcciones; lo guardado con q2
   // puede traer puntos de otra cuadra (ver `diferenciaConLaPedida`).
   geocode: (consulta: string) => `geo:q3:${consulta}`,
+  /** Cuántas veces se le ha preguntado a un cliente por una recogida que no se pudo ubicar. */
+  preguntasDeUbicacion: (telefono: string) => `ride:preguntas-ubicacion:${telefono}`,
+  /** La respuesta del asistente en la que ya se le está preguntando (unos segundos). */
+  rondaDePreguntas: (telefono: string) => `ride:preguntas-ubicacion:${telefono}:ronda`,
   /** El uso de Google de un día en Paipa (YYYY-MM-DD): un hash de contadores. */
   geocodeUso: (dia: string) => `geo:uso:${dia}`,
 } as const;

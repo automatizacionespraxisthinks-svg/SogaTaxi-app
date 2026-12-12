@@ -55,6 +55,14 @@ object Prefs {
         set(value) = plataforma.guardar("cola", value, yaMismo = true)
 
     /**
+     * El aviso de la campana que no ha podido salir (`Campana`): su marca,
+     * cuándo se oprimió y de quién es. Al disco de una vez, como la cola.
+     */
+    var campana: String?
+        get() = plataforma.leer("campana")
+        set(value) = plataforma.guardar("campana", value, yaMismo = true)
+
+    /**
      * El mismo papel que `install` en la PWA: volver a entrar desde este
      * teléfono no crea otro dispositivo en la API.
      */

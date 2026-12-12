@@ -177,7 +177,7 @@ export function Operadoras() {
         <div aria-busy={actualizando} className={cn('space-y-4 transition-opacity duration-150', actualizando && 'opacity-60')}>
           <OficinaYWhatsApp tablero={t} />
 
-          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
             <Lista
               filas={t.operadoras}
               elegida={elegida?.id}

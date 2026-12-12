@@ -4,6 +4,7 @@ import { OPEN_RIDE_STATUSES } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
 import {
   customers,
+  direccionesConProblemas,
   drivers,
   idempotencyKeys,
   outboxEvents,
@@ -282,6 +283,12 @@ export class TitularesService {
           })
           .where(inArray(rides.id, ids));
         await tx.delete(ridePhotos).where(inArray(ridePhotos.rideId, ids));
+        // Del registro de direcciones con problemas se va lo que solo esa
+        // persona escribiría («donde la señora Rosa»); una nomenclatura es de
+        // la ciudad, no de ella, y lo que escribió ya quedó suprimido arriba.
+        await tx
+          .delete(direccionesConProblemas)
+          .where(and(inArray(direccionesConProblemas.ultimaCarreraId, ids), eq(direccionesConProblemas.conNomenclatura, false)));
         await tx
           .update(rideAddressEdits)
           .set({ previousValue: null, newValue: '[suprimido]' })

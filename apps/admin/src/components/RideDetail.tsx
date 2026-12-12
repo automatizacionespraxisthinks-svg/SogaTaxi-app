@@ -298,6 +298,13 @@ function QuienCancelo({ ride }: { ride: Ride }) {
  * ubicar se veía con su punto como cualquier otra, y la oficina no sabía que
  * ese punto era el de partida del pueblo y no el del cliente.
  */
+/** Cómo se dice el nivel del punto junto a «Ubicada por la dirección escrita» (11/12/2026). */
+const PUNTO_SEGUN_EL_NIVEL: Record<string, string> = {
+  verificada: ' (punto verificado)',
+  confiable: ' (punto confiable)',
+  aproximada: ' (punto aproximado)',
+};
+
 function OrigenDelPunto({ ride }: { ride: Ride }) {
   if (!ride.pickupSource || ride.pickupSource === 'compartida') return null;
   if (ride.pickupSource === 'sin_ubicar') {
@@ -314,7 +321,7 @@ function OrigenDelPunto({ ride }: { ride: Ride }) {
       <MapPin className="size-3.5 shrink-0" />
       {ride.pickupSource === 'catalogo'
         ? 'Ubicada por un lugar del catálogo que nombró el cliente.'
-        : 'Ubicada por la dirección escrita: el cliente no compartió ubicación.'}
+        : `Ubicada por la dirección escrita${PUNTO_SEGUN_EL_NIVEL[ride.pickupNivel ?? ''] ?? ''}: el cliente no compartió ubicación.`}
     </p>
   );
 }

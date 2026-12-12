@@ -1,9 +1,10 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNotNull, lte } from 'drizzle-orm';
 import { haversineKm, leerDireccion, normalizarDireccion, normalizarParaBuscar, type Point } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
-import { rideStatusHistory, rides } from '../../db/schema';
+import { driverPositions, rideStatusHistory, rides } from '../../db/schema';
 import { cercaDelMunicipio } from '../../db/limite-municipal';
+import { municipioVecinoDe, puebloNombrado } from '../../db/municipios-vecinos';
 
 /**
  * Direcciones aprendidas de los conductores (05/12/2026).
@@ -27,6 +28,10 @@ import { cercaDelMunicipio } from '../../db/limite-municipal';
  *  - esas recogidas tienen que ser de al menos DOS conductores distintos
  *    (07/12/2026): una sola persona probando la aplicación desde su casa
  *    marcaba «Llegué» dos veces en el mismo sitio y enseñaba un punto falso;
+ *  - el taxi tenía que estar detenido al marcar «Llegué» (11/12/2026): en
+ *    producción, una de cada tres marcas no era confiable, casi siempre por
+ *    marcar andando, antes de llegar. Las carreras anteriores, donde no se
+ *    sabe, siguen contando;
  *  - una dirección con nomenclatura («calle 13 # 10-25») es la misma para
  *    cualquier cliente; una sin ella («mi casa», «donde la señora Rosa») solo
  *    vale para el mismo cliente.
@@ -41,6 +46,25 @@ const DIAS_DE_MEMORIA = 365;
 const REFRESCO_MS = 10 * 60_000;
 const MAXIMO_DE_FILAS = 40_000;
 
+/**
+ * Las posiciones guardadas en estos segundos antes de «Llegué» dicen si
+ * estaba detenido. Doce: quieto se guarda una cada 10 s, así que siempre hay
+ * al menos una; y a 20 km/h en doce segundos se recorren más de 60 m.
+ */
+const VENTANA_DETENIDO_MS = 12_000;
+/** Todas a menos de esto de la marca: el taxi no se movió. */
+const DETENIDO_M = 30;
+
+/**
+ * Si el taxi estaba detenido al marcar «Llegué», por sus últimas posiciones
+ * guardadas (durante una carrera se guarda una cada 10 s o cada 20 m). Null
+ * si no hay con qué saberlo. Pura.
+ */
+export function estabaDetenido(marca: Point | undefined, posiciones: Point[]): boolean | null {
+  if (!marca || posiciones.length === 0) return null;
+  return posiciones.every((p) => haversineKm(p, marca) * 1000 <= DETENIDO_M);
+}
+
 export interface Recogida {
   /** `claveDeDireccion` del texto, calculada una vez al leer. */
   clave: string;
@@ -50,11 +74,30 @@ export interface Recogida {
   conductorId?: string | null;
 }
 
+/**
+ * Una recogida enseña solo si quedó en el municipio de la dirección: en
+ * Sogamoso (o pegada a su borde) si el texto no nombra pueblo; en Nobsa o
+ * Firavitoba si los nombra. Una carrera pedida por ubicación en Nobsa con
+ * «calle 5 # 3-20» escrito no le enseña nada a esa dirección de Sogamoso.
+ */
+export function enSuMunicipio(texto: string, punto: Point): boolean {
+  const enPueblo = puebloNombrado(texto);
+  if (enPueblo) return municipioVecinoDe(punto) === enPueblo.municipio;
+  return cercaDelMunicipio(punto, 0.5);
+}
+
 /** La forma de comparar dos direcciones: el núcleo si tiene nomenclatura; si no, el texto limpio. */
 export function claveDeDireccion(texto: string): { clave: string; conNomenclatura: boolean } {
-  const leida = leerDireccion(texto);
-  if (leida) return { clave: leida.nucleo, conNomenclatura: true };
-  return { clave: normalizarParaBuscar(normalizarDireccion(texto)), conNomenclatura: false };
+  /*
+   * «Calle 5 # 3-20 Nobsa» no es la «calle 5 # 3-20» de Sogamoso (pieza 6,
+   * 11/12/2026): la clave lleva el pueblo, para que lo guardado, lo aprendido
+   * y la lista de la oficina no mezclen las dos.
+   */
+  const enPueblo = puebloNombrado(texto);
+  const sufijo = enPueblo ? ` (${enPueblo.pueblo.toLowerCase()})` : '';
+  const leida = leerDireccion(enPueblo ? enPueblo.sinElPueblo : texto);
+  if (leida) return { clave: `${leida.nucleo}${sufijo}`, conNomenclatura: true };
+  return { clave: `${normalizarParaBuscar(normalizarDireccion(enPueblo ? enPueblo.sinElPueblo : texto))}${sufijo}`, conNomenclatura: false };
 }
 
 /**
@@ -121,6 +164,31 @@ export class DireccionesAprendidasService {
     }
   }
 
+  /**
+   * Si el conductor estaba detenido al marcar «Llegué» a esa hora. Null si no
+   * se sabe; un fallo aquí no impide marcar la llegada.
+   */
+  async llegoDetenido(driverId: string, marca: Point | undefined, cuando: Date): Promise<boolean | null> {
+    if (!marca) return null;
+    try {
+      const posiciones = await this.db
+        .select({ lat: driverPositions.lat, lng: driverPositions.lng })
+        .from(driverPositions)
+        .where(
+          and(
+            eq(driverPositions.driverId, driverId),
+            gte(driverPositions.recordedAt, new Date(cuando.getTime() - VENTANA_DETENIDO_MS)),
+            lte(driverPositions.recordedAt, new Date(cuando.getTime() + 2_000)),
+          ),
+        )
+        .limit(20);
+      return estabaDetenido(marca, posiciones);
+    } catch (error) {
+      this.logger.warn({ err: error }, 'No se pudo saber si el taxi estaba detenido al llegar');
+      return null;
+    }
+  }
+
   /** Lee de nuevo las recogidas cada diez minutos; mientras, usa las que tiene. */
   private async refrescar(): Promise<void> {
     if (Date.now() - this.leidasEn < REFRESCO_MS) return;
@@ -135,6 +203,7 @@ export class DireccionesAprendidasService {
         texto: rides.pickupText,
         customerId: rides.customerId,
         conductorId: rides.driverId,
+        llegoDetenido: rides.llegoDetenido,
         estado: rideStatusHistory.toStatus,
         lat: rideStatusHistory.lat,
         lng: rideStatusHistory.lng,
@@ -155,6 +224,8 @@ export class DireccionesAprendidasService {
 
     const porCarrera = new Map<string, { texto: string; customerId: string; conductorId: string | null; llegue: Point | null; aBordo: Point | null }>();
     for (const f of filas) {
+      // Marcó «Llegué» andando: esa carrera no enseña nada.
+      if (f.llegoDetenido === false) continue;
       const c = porCarrera.get(f.rideId) ?? { texto: f.texto, customerId: f.customerId, conductorId: f.conductorId, llegue: null, aBordo: null };
       const p = { lat: f.lat!, lng: f.lng! };
       if (f.estado === 'DRIVER_ARRIVED') c.llegue = p;
@@ -164,7 +235,7 @@ export class DireccionesAprendidasService {
     const recogidas: Recogida[] = [];
     for (const c of porCarrera.values()) {
       const punto = puntoDeLaRecogida(c.llegue, c.aBordo);
-      if (punto && cercaDelMunicipio(punto, 0.5)) recogidas.push({ clave: claveDeDireccion(c.texto).clave, customerId: c.customerId, punto, conductorId: c.conductorId });
+      if (punto && enSuMunicipio(c.texto, punto)) recogidas.push({ clave: claveDeDireccion(c.texto).clave, customerId: c.customerId, punto, conductorId: c.conductorId });
     }
     this.recogidas = recogidas;
     this.leidasEn = Date.now();

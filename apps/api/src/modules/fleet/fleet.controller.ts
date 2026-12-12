@@ -179,6 +179,12 @@ export class FleetController {
    * Postgres en cada llamada: Redis guarda la última, el socket la reparte
    * al panel al instante y el muestreo decide cuándo persistir (§6).
    */
+  /** Los taxis conectados, para el mapa del conductor (12/12/2026). Se pide cada 10 s con el mapa abierto. */
+  @Get('mapa')
+  async mapa(@Req() request: FastifyRequest) {
+    return this.fleet.mapaDeTaxis(requireDriver(request).id);
+  }
+
   @Post('position')
   async position(
     @Req() request: FastifyRequest,

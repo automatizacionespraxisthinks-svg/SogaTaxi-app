@@ -1,8 +1,9 @@
 import { AvisosDeDocumentos, type AvisoDeDocumentos, type ExcepcionDeDocumentos } from '../components/AvisosDeDocumentos';
 import { motion } from 'motion/react';
-import { BellOff, BellRing, Coffee, LogOut, MapPinOff, Play, Radar, X } from 'lucide-react';
-import { formatDuration } from '@tax/shared';
-import { useEffect, useState } from 'react';
+import { BellOff, BellRing, Coffee, LogOut, Map as MapIcon, MapPin, MapPinOff, Play, Radar, X } from 'lucide-react';
+import { formatDuration, type TurnoDelConductor } from '@tax/shared';
+import { BloqueDeTurno, CorregirDireccion, OtrosBarrios, cambiarTurno, useTurnosAlDia } from '../components/Turnos';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Button, Field, Input, StatusPill, cn, transition } from '@tax/ui';
 import { ActionBar, DataRow, Screen } from '../components/Chrome';
 import type { SessionState } from '../state/session';
@@ -13,6 +14,9 @@ import { Instalar } from '../components/Instalar';
 import { CambiosDelCelular } from '../components/CambiosDelCelular';
 import { PlacasPermitidas } from '../components/PlacasPermitidas';
 import { PrepararTelefono, usePermisoDeUbicacion } from '../components/PrepararTelefono';
+
+// El mapa trae MapLibre (1 MB): se carga solo al abrirlo.
+const TaxisEnElMapa = lazy(() => import('../components/TaxisEnElMapa').then((m) => ({ default: m.TaxisEnElMapa })));
 
 /**
  * Tres estados de espera en una sola pantalla: fuera de turno, disponible y en
@@ -34,6 +38,8 @@ export function Turno({
   conductor,
   placaDelTurno,
   suspendidoHasta = null,
+  turnos = null,
+  onTurnos,
   onSwitchVehicle,
   onChangeDriver,
 }: {
@@ -51,6 +57,9 @@ export function Turno({
    * al cumplirse, vuelve a recibir carreras solo.
    */
   suspendidoHasta?: number | null;
+  /** Los turnos por barrio (etapa 3). Nulo o apagados: la pantalla de siempre. */
+  turnos?: TurnoDelConductor | null;
+  onTurnos?: (turnos: TurnoDelConductor) => void;
   /** Devuelven el error para mostrarlo, o `null` si salió bien. */
   onSwitchVehicle: (plate: string) => Promise<string | null>;
   onChangeDriver: () => Promise<string | null>;
@@ -131,6 +140,28 @@ export function Turno({
   const sinSenal = available && ubicacion === 'sin_senal';
   const avisoALaVista = avisoCerrado !== ubicacion;
 
+  /*
+   * Los turnos por barrio (etapa 3, 11/12/2026). Con la empresa trabajando
+   * por turnos, el bloque central dice dónde está y su puesto, y abajo salen
+   * «Enturnarme», «Ver otros barrios» y «Salir de la cola».
+   */
+  const porTurnos = turnos?.activos === true && available && !sinPermiso ? turnos : null;
+  const [encima, setEncima] = useState<'barrios' | 'corregir' | 'mapa' | null>(null);
+  const [cambiandoTurno, setCambiandoTurno] = useState(false);
+  const [errorDeTurno, setErrorDeTurno] = useState<string>();
+  const alLlegarTurnos = useCallback((t: TurnoDelConductor) => onTurnos?.(t), [onTurnos]);
+  useTurnosAlDia(porTurnos !== null, alLlegarTurnos);
+  const cambiarDeCola = (accion: 'entrar' | 'salir') => {
+    setCambiandoTurno(true);
+    setErrorDeTurno(undefined);
+    void cambiarTurno(accion)
+      .then((resultado) => {
+        if (typeof resultado === 'string') setErrorDeTurno(resultado);
+        else onTurnos?.(resultado);
+      })
+      .finally(() => setCambiandoTurno(false));
+  };
+
   return (
     <>
       <Screen>
@@ -140,7 +171,8 @@ export function Turno({
           {/* Mientras está disponible, el halo late: la app está escuchando.
               Es blanco al 20 %, que con el desvanecido del latido queda en
               torno al 10 % sobre el amarillo. */}
-          <div className="relative flex size-28 items-center justify-center">
+          {porTurnos ? <BloqueDeTurno turnos={porTurnos} /> : null}
+          <div className={cn('relative flex size-28 items-center justify-center', porTurnos && 'hidden')}>
             {available && !sinPermiso ? (
               <>
                 <span
@@ -158,7 +190,7 @@ export function Turno({
             </div>
           </div>
 
-          <div>
+          <div className={cn(porTurnos && 'hidden')}>
             <motion.h1
               key={sinPermiso ? 'sin-ubicacion' : session.phase}
               initial={{ opacity: 0, y: 6 }}
@@ -187,7 +219,7 @@ export function Turno({
                 : available
                 ? 'Te avisamos con sonido y vibración cuando llegue una oferta.'
                 : suspendido
-                  ? `A las ${horaDeVuelta} vuelves a recibir carreras solo, sin tocar nada.`
+                  ? `A las ${horaDeVuelta} vuelves a recibir carreras solo, sin tocar nada.${turnos?.activos ? ' Para enturnarte, quedarás de último.' : ''}`
                   : paused
                   ? 'No recibirás ofertas hasta que vuelvas a estar disponible.'
                   : 'Abre el turno para empezar a recibir carreras.'}
@@ -294,6 +326,31 @@ export function Turno({
           <p className="text-center text-base font-semibold text-danger">Primero permite la ubicación (arriba).</p>
         ) : null}
 
+        {porTurnos && errorDeTurno ? (
+          <p className="text-center text-base font-semibold text-danger">{errorDeTurno}</p>
+        ) : null}
+        {porTurnos && !porTurnos.turno && porTurnos.aqui ? (
+          <Button variant="primary" size="touch" disabled={cambiandoTurno} onClick={() => cambiarDeCola('entrar')}>
+            Enturnarme en {porTurnos.aqui.nombre}
+          </Button>
+        ) : null}
+        {porTurnos ? (
+          <Button variant="outline" size="touch" onClick={() => setEncima('barrios')}>
+            Ver otros barrios
+          </Button>
+        ) : null}
+        {/* Taxis conectados en el mapa (12/12/2026): con turno abierto. */}
+        {onShift ? (
+          <Button variant="outline" size="touch" icon={<MapIcon className="size-5" />} onClick={() => setEncima('mapa')}>
+            Ver taxis en el mapa
+          </Button>
+        ) : null}
+        {porTurnos?.turno ? (
+          <Button variant="outline" size="touch" disabled={cambiandoTurno} onClick={() => cambiarDeCola('salir')}>
+            Salir de la cola
+          </Button>
+        ) : null}
+
         {available ? (
           <Button
             variant="outline"
@@ -302,6 +359,12 @@ export function Turno({
             onClick={onPause}
           >
             Tomar una pausa
+          </Button>
+        ) : null}
+
+        {onShift && turnos ? (
+          <Button variant="outline" size="touch" icon={<MapPin className="size-5" />} onClick={() => setEncima('corregir')}>
+            Corregir una dirección
           </Button>
         ) : null}
 
@@ -331,6 +394,13 @@ export function Turno({
           </Button>
         ) : null}
       </ActionBar>
+      {encima === 'barrios' && turnos ? <OtrosBarrios turnos={turnos} onVolver={() => setEncima(null)} /> : null}
+      {encima === 'corregir' ? <CorregirDireccion onVolver={() => setEncima(null)} /> : null}
+      {encima === 'mapa' ? (
+        <Suspense fallback={null}>
+          <TaxisEnElMapa onVolver={() => setEncima(null)} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

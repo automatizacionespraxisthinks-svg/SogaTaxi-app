@@ -3,7 +3,7 @@ import { ChevronRight, MapPinOff, TriangleAlert } from 'lucide-react';
 import type { Point } from '@tax/shared';
 import { enlaceDeMapaValido } from '@tax/shared';
 import { TONE_CLASS, cn } from '@tax/ui';
-import type { OrigenDelPunto } from '../state/session';
+import type { NivelDelPunto, OrigenDelPunto } from '../state/session';
 
 /** Lo mismo que le pone el geocodificador de la API a cada dirección. */
 const CONTEXTO = 'Sogamoso, Boyacá, Colombia';
@@ -154,11 +154,17 @@ function CaraDeWaze() {
  * La ubicación que compartió el cliente es exacta y no lleva aviso. Una
  * dirección que resolvió el geocodificador puede quedarse en la calle sin el
  * número; una que no resolvió no tiene punto en el mapa.
+ *
+ * Desde el 11/12/2026 el aviso de «Punto aproximado» sale solo cuando el punto
+ * de verdad lo es (`nivel`): una dirección que el sistema ubicó en su puerta
+ * ya no lo lleva. Sin `nivel` —una carrera vieja, o la API sin actualizar—
+ * vale la regla de antes: toda dirección escrita es aproximada.
  */
-export function AvisoDeUbicacion({ origen }: { origen?: OrigenDelPunto }) {
-  if (origen !== 'geocodificada' && origen !== 'sin_ubicar') return null;
-
+export function AvisoDeUbicacion({ origen, nivel }: { origen?: OrigenDelPunto; nivel?: NivelDelPunto }) {
   const sinUbicar = origen === 'sin_ubicar';
+  const aproximado = nivel ? nivel === 'aproximada' : origen === 'geocodificada';
+  if (!sinUbicar && !aproximado) return null;
+
   const Icono = sinUbicar ? MapPinOff : TriangleAlert;
 
   return (

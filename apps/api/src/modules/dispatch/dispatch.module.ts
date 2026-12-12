@@ -3,6 +3,7 @@ import { BullModule, InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { DISPATCH_QUEUE, DispatchService, EXPIRE_UNASSIGNED_JOB } from './dispatch.service';
 import { DispatchProcessor } from './dispatch.processor';
+import { BARRIDO_DE_TURNOS_JOB, DespachoPorTurnosService } from './despacho-por-turnos.service';
 import { FleetModule } from '../fleet/fleet.module';
 import { PricingModule } from '../pricing/pricing.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
@@ -25,7 +26,7 @@ import { RidesModule } from '../rides/rides.module';
     PushModule,
     forwardRef(() => RidesModule),
   ],
-  providers: [DispatchService, DispatchProcessor],
+  providers: [DespachoPorTurnosService, DispatchService, DispatchProcessor],
   exports: [DispatchService],
 })
 export class DispatchModule implements OnApplicationBootstrap {
@@ -45,5 +46,11 @@ export class DispatchModule implements OnApplicationBootstrap {
       { name: EXPIRE_UNASSIGNED_JOB, data: {}, opts: { removeOnComplete: true, removeOnFail: 20 } },
     );
     this.logger.log('Barrido de carreras sin asignar programado (cada minuto)');
+    // Las colas de turnos (etapa 2): quién salió de su barrio o perdió la señal. Con los turnos apagados no hace nada.
+    await this.queue.upsertJobScheduler(
+      'colas-de-turnos',
+      { every: 15_000 },
+      { name: BARRIDO_DE_TURNOS_JOB, data: {}, opts: { removeOnComplete: true, removeOnFail: 5 } },
+    );
   }
 }

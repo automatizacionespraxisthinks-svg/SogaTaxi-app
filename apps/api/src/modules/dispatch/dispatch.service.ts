@@ -35,7 +35,11 @@ import { REDIS, redisKeys } from '../../redis/redis.module';
 import type { Redis } from 'ioredis';
 import { OLEADA_A_TODOS, RIDE_STATUS_LABEL, TODOS_EN_EL_RANGO, finDeSuspension, sigueSuspendido, type Oleada, type WaveLogEntry } from '@tax/shared';
 
-export const DISPATCH_QUEUE = 'dispatch';
+import { AVISO_REENVIO_JOB, CIERRE_SIN_CONDUCTOR, DISPATCH_QUEUE, GRACIA_DE_ACEPTACION_MS } from './dispatch.constants';
+import { DespachoPorTurnosService } from './despacho-por-turnos.service';
+import { TurnosService } from '../fleet/turnos.service';
+
+export { AVISO_REENVIO_JOB, CIERRE_SIN_CONDUCTOR, DISPATCH_QUEUE };
 export const WAVE_TIMEOUT_JOB = 'wave-timeout';
 /** Relanzar sola una carrera que agotó las oleadas (19/11/2026). */
 export const AUTO_RELAUNCH_JOB = 'auto-relaunch';
@@ -48,16 +52,12 @@ export interface AutoRelaunchJob {
   intento: number;
 }
 
-/** Por qué la cerró el sistema; viaja a n8n en `ride.cancelled.cierre`. */
-/** Reenviar los avisos que el teléfono no confirmó (21/11/2026). */
-export const AVISO_REENVIO_JOB = 'aviso-reenvio';
 export interface AvisoReenvioJob {
   rideId: string;
   wave: Oleada;
   intento: number;
 }
 
-export const CIERRE_SIN_CONDUCTOR = 'sin_conductor';
 export const CIERRE_POR_INACTIVIDAD = 'caducada';
 
 export interface WaveTimeoutJob {
@@ -183,7 +183,15 @@ export class DispatchService {
     @Inject(forwardRef(() => RidesService))
     private readonly ridesService: RidesService,
     @Inject(REDIS) private readonly redis: Redis,
-  ) {}
+    private readonly porTurnos: DespachoPorTurnosService,
+    private readonly turnos: TurnosService,
+  ) {
+    // El despacho por turnos (etapa 2) usa el mismo aviso al teléfono y el mismo registro de rondas.
+    this.porTurnos.conectar({
+      avisar: (driverId, offerId, datos, reenvio) => this.avisar(driverId, offerId, datos, reenvio),
+      registrar: (rideId, entrada) => this.registrarOleada(rideId, entrada),
+    });
+  }
 
   /* ----------------------------------------------------------- oleadas */
 
@@ -195,6 +203,20 @@ export class DispatchService {
    * esperar 45 segundos a nadie es tiempo regalado.
    */
   async startWave(rideId: string, wave: Oleada, repetida = false): Promise<void> {
+    /*
+     * Toda búsqueda nueva entra por aquí con la ronda 1 (etapa 2,
+     * 11/12/2026). Con el despacho por turnos encendido la lleva ese motor;
+     * con el regreso de emergencia, este, el de siempre. Las rondas 2 a 4
+     * son siempre de este: el otro no las usa.
+     */
+    if (wave === 1 && !repetida) {
+      if (this.porTurnos.encendido()) return this.porTurnos.iniciar(rideId);
+      // Si venía buscándose por turnos y se volvió al de rondas, ya no es de aquel.
+      await this.db
+        .update(rides)
+        .set({ despachoTurnos: null })
+        .where(and(eq(rides.id, rideId), sql`${rides.despachoTurnos} is not null`));
+    }
     const ride = await this.ridesService.byId(rideId);
 
     // Una carrera sin asignar solo vuelve al despacho por `redispatch`, que
@@ -1059,6 +1081,8 @@ export class DispatchService {
   async expireWave(rideId: string, wave: Oleada, intento?: number): Promise<void> {
     const ride = await this.ridesService.byId(rideId);
     if (ride.status !== 'NOTIFIED') return;
+    // La busca el despacho por turnos, que tiene sus propios plazos.
+    if (ride.despachoTurnos) return;
 
     // Un temporizador de un intento anterior no toca el actual.
     if (intento !== undefined && intento !== ride.intentoDespacho) {
@@ -1172,6 +1196,7 @@ export class DispatchService {
       select r.id, r.wave
         from rides r
        where r.status = 'NOTIFIED'
+         and r.despacho_turnos is null
          and r.updated_at < ${limite}
          and not exists (
            select 1 from ride_offers o
@@ -1183,6 +1208,15 @@ export class DispatchService {
        limit 50
     `);
     let rescatadas = 0;
+    // Las del despacho por turnos, quietas hace un minuto: siguen desde donde iban.
+    for (const id of await this.porTurnos.quietas(60_000).catch(() => [] as string[])) {
+      try {
+        await this.porTurnos.reanudar(id);
+        rescatadas += 1;
+      } catch (error) {
+        this.logger.warn({ err: error, rideId: id }, 'No se pudo retomar una búsqueda por turnos que se quedó quieta');
+      }
+    }
     for (const { id, wave } of colgadas.rows) {
       try {
         await this.escalate(id, (wave ?? 1) as Oleada);
@@ -1207,7 +1241,8 @@ export class DispatchService {
     const colgadas = await this.db
       .select({ id: rides.id })
       .from(rides)
-      .where(and(eq(rides.status, 'PENDING'), lt(rides.updatedAt, limite)))
+      // Las del despacho por turnos tienen su propia red (`quietas`): relanzarlas aquí les reiniciaría la vuelta.
+      .where(and(eq(rides.status, 'PENDING'), lt(rides.updatedAt, limite), isNull(rides.despachoTurnos)))
       .limit(50);
     let rescatadas = 0;
     for (const { id } of colgadas) {
@@ -1454,7 +1489,8 @@ export class DispatchService {
           sql`${rideDriverCancellations.createdAt} >= date_trunc('day', now() at time zone 'America/Bogota') at time zone 'America/Bogota'`,
         ),
       );
-    const sancion = sancionPorCancelar(motivo.clave, previas?.n ?? 0);
+    // Con una emergencia abierta no se sanciona a nadie por soltar la carrera (etapa 4).
+    const sancion = (await this.fleet.enEmergencia(conductor.id)) ? null : sancionPorCancelar(motivo.clave, previas?.n ?? 0);
     let suspendidoHasta: Date | null = null;
 
     await this.ridesService.transition(rideId, 'NOTIFIED', SYSTEM, {
@@ -1535,6 +1571,9 @@ export class DispatchService {
       }`,
     });
 
+    // Turnos (etapa 2): la soltó él, así que si la había tomado desde la cola, vuelve de último.
+    await this.turnos.alCaerseLaCarrera(conductor.id, rideId, false);
+
     await this.startWave(rideId, 1);
     return {
       ...(await this.ridesService.byId(rideId)),
@@ -1577,6 +1616,10 @@ export class DispatchService {
     otrasDelConductor: string[],
   ) {
     await this.outbox.notify(eventIds);
+
+    // Turnos (etapa 2): quien toma una carrera sale de su cola con el puesto guardado, y los demás quedan libres para otra oferta.
+    await this.turnos.alTomarCarrera(driverId, rideId);
+    void this.porTurnos.alAsignar(rideId);
 
     /*
      * Las ofertas que el que aceptó tenía pendientes en OTRAS carreras
@@ -1664,7 +1707,8 @@ export class DispatchService {
            select 1 from ride_offers o
             where o.ride_id = ${rideId}
               and o.driver_id = ${driverId}
-              and o.expires_at > now()
+              -- Con la gracia de la red: quien oprimió a tiempo no la pierde por la señal.
+              and o.expires_at > now() - make_interval(secs => ${GRACIA_DE_ACEPTACION_MS / 1000})
               and o.revoked_at is null
               and o.response = 'pending'
          )
@@ -1701,6 +1745,20 @@ export class DispatchService {
       }
       if (ride.status !== 'NOTIFIED') {
         throw new AppError('RIDE_ALREADY_TAKEN', 'Otro conductor aceptó la carrera primero');
+      }
+      /*
+       * Se le acabó el tiempo (12/12/2026). Va antes que la pausa: al que no
+       * aceptó su turno a tiempo el despacho lo pone en pausa en el mismo
+       * instante, y decirle «estás en pausa» le escondía la causa.
+       */
+      const [suya] = await tx
+        .select({ response: rideOffers.response, expiresAt: rideOffers.expiresAt })
+        .from(rideOffers)
+        .where(and(eq(rideOffers.rideId, rideId), eq(rideOffers.driverId, driverId)))
+        .orderBy(desc(rideOffers.sentAt))
+        .limit(1);
+      if (suya && (suya.response === 'expired' || (suya.response === 'pending' && suya.expiresAt.getTime() + GRACIA_DE_ACEPTACION_MS <= Date.now()))) {
+        throw new AppError('OFFER_NOT_VALID', ofi('Se acabó el tiempo para aceptar esta carrera.', 'Al conductor se le acabó el tiempo para aceptar.'));
       }
       const [turno] = await tx
         .select({ id: driverShifts.id })
@@ -1962,6 +2020,13 @@ export class DispatchService {
       );
 
     const ride = await this.ridesService.byId(rideId);
+    if (ride.despachoTurnos) {
+      // Con el despacho por turnos decide ese motor qué sigue (y qué le pasa a quien rechazó su turno).
+      await this.porTurnos
+        .alRechazar(rideId, driverId)
+        .catch((error: unknown) => this.logger.error({ err: error, rideId }, 'No se pudo seguir tras el rechazo'));
+      return;
+    }
     const [pending] = await this.db
       .select({ count: sql<number>`count(*)::int` })
       .from(rideOffers)
@@ -2001,11 +2066,15 @@ export class DispatchService {
         aceptaPagoElectronico: drivers.aceptaPagoElectronico,
         capacidades: drivers.capacidades,
         suspendidoHasta: drivers.suspendidoHasta,
+        enEmergencia: drivers.enEmergencia,
       })
       .from(drivers)
       .where(eq(drivers.id, driverId))
       .limit(1);
     if (!conductor) throw new AppError('NOT_FOUND', 'El conductor no existe');
+    if (conductor.enEmergencia) {
+      throw new AppError('DRIVER_BUSY', `${conductor.name} tiene una emergencia abierta: no recibe servicios hasta que se cierre.`);
+    }
     if (sigueSuspendido(conductor.suspendidoHasta)) {
       throw new AppError(
         'DRIVER_SUSPENDED',
@@ -2326,7 +2395,10 @@ export class DispatchService {
       );
 
     let noCumplen: typeof vivas = [];
-    if (vivas.length > 0) {
+    if (ride.despachoTurnos) {
+      // Con el despacho por turnos el orden depende del punto y de lo que exige la carrera: se empieza de nuevo.
+      noCumplen = vivas;
+    } else if (vivas.length > 0) {
       const exige = { medioPago: ride.medioPago, servicio: ride.servicio };
       if (pickup) {
         // Los mismos filtros con que se eligieron, ahora con el punto nuevo.
@@ -2376,7 +2448,9 @@ export class DispatchService {
     }
 
     // Sin nadie con la oferta viva, se empieza otra vez desde la ronda 1.
-    revision.relanzar = ride.status === 'NOTIFIED' && vivas.length - revision.retiradas.length === 0;
+    revision.relanzar = ride.despachoTurnos
+      ? true
+      : ride.status === 'NOTIFIED' && vivas.length - revision.retiradas.length === 0;
     // En la auditoría y no en el historial de estados: el estado no cambia, y
     // una fila «Notificada → Notificada» confundiría los tiempos de Reportes.
     if (revision.retiradas.length > 0 || revision.relanzar) {
@@ -2426,6 +2500,8 @@ export class DispatchService {
         // Sin sanción: solo vuelve a quedar libre (o se le cierra el turno si
         // la oficina lo había suspendido mientras tanto, como siempre).
         await this.releaseDriver(driverId);
+        // No fue culpa suya: si la había tomado desde la cola, recupera su puesto (etapa 2).
+        await this.turnos.alCaerseLaCarrera(driverId, rideId, true);
       } catch (error) {
         this.logger.warn({ err: error, driverId, rideId }, 'No se liberó al conductor soltado por el cambio');
       }
@@ -2451,7 +2527,12 @@ export class DispatchService {
       });
     }
 
-    if (revision.relanzar) {
+    if (revision.relanzar && this.porTurnos.encendido()) {
+      // El despacho por turnos toma su propio cerrojo.
+      await this.porTurnos
+        .iniciar(rideId)
+        .catch((error: unknown) => this.logger.error({ err: error, rideId }, 'No se pudo relanzar la carrera tras el cambio'));
+    } else if (revision.relanzar) {
       /*
        * Con el cerrojo de la escalada (03/12/2026): si justo vencía una ronda
        * de esta carrera, la escalada y este relanzamiento corrían a la vez y
@@ -2496,6 +2577,19 @@ export class DispatchService {
     return pos ? { lng: Number(pos[0]), lat: Number(pos[1]) } : null;
   }
 
+  /**
+   * La carrera se cayó antes de recoger al cliente (etapa 2): si el conductor
+   * la había tomado estando enturnado, recupera su puesto o vuelve de último.
+   */
+  puestoTrasCaerse(driverId: string, rideId: string, recupera: boolean): Promise<void> {
+    return this.turnos.alCaerseLaCarrera(driverId, rideId, recupera);
+  }
+
+  /** Recogió al cliente: el puesto que se le guardaba en la cola ya no hace falta (etapa 2). */
+  puestoTrasRecoger(driverId: string, rideId: string): Promise<void> {
+    return this.turnos.alSeguirLaCarrera(driverId, rideId);
+  }
+
   async revokeOffers(rideId: string): Promise<void> {
     const retiradas = await this.db
       .update(rideOffers)
@@ -2505,6 +2599,8 @@ export class DispatchService {
 
     // También del teléfono (03/12/2026), como al aceptar.
     this.retirarDeLasPantallas(rideId, retiradas.map((o) => o.driverId));
+    // Y quedan libres para la oferta de otro cliente (turnos, etapa 2).
+    void this.porTurnos.alAsignar(rideId);
   }
 
   /**

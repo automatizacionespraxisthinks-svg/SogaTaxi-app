@@ -31,19 +31,19 @@ android {
             }
         }
     }
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "co.sogataxi.conductor"
         // Android 8.0: cubre prácticamente todos los celulares de la flota y
         // es el mínimo de los canales de notificación.
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // Sube en cada APK que se entrega: es el número que la app compara
         // con el de la API (APP_ANDROID_VERSION_CODE) para avisar que hay
         // una versión nueva.
-        versionCode = 20
-        versionName = "0.8.6"
+        versionCode = 21
+        versionName = "0.9.0"
     }
 
     buildTypes {

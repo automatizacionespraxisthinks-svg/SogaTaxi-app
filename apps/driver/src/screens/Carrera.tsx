@@ -96,7 +96,7 @@ export function Carrera({
               text={offer.pickupText}
               reference={offer.pickupReference}
             />
-            <AvisoDeUbicacion origen={offer.pickupSource} />
+            <AvisoDeUbicacion origen={offer.pickupSource} nivel={offer.pickupNivel} />
             <IrConMapas point={offer.pickupPoint} text={offer.pickupText} enlace={offer.pickupLink} />
           </div>
         ) : (

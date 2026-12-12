@@ -5,7 +5,9 @@ import {
   ambitoDelPunto,
   type Ambito,
   AJUSTES_DESPACHO_DE_FABRICA,
+  AJUSTES_TURNOS_DE_FABRICA,
   type AjustesDespacho,
+  type AjustesTurnos,
   ZONA_CERCANA_MAX_KM,
   centroYRadioDe,
   haversineKm,
@@ -81,6 +83,8 @@ export class ZonesService implements OnModuleInit {
           ) as AjustesDespacho['rondasRurales'],
           lejanos: { candidatos: fila.lejanosCandidatos, hastaKm: fila.lejanosKm, margenKm: fila.lejanosMargenKm },
           posicionMaximaMin: fila.posicionMaximaMin,
+          // Lo que falte (un ajuste nuevo que la fila guardada no trae) vale lo de fábrica.
+          turnos: { ...AJUSTES_TURNOS_DE_FABRICA, ...(fila.turnos ?? {}) },
         }
       : AJUSTES_DESPACHO_DE_FABRICA;
   }
@@ -199,6 +203,11 @@ export class ZonesService implements OnModuleInit {
    */
   ajustesDespacho(): AjustesDespacho {
     return this.ajustes;
+  }
+
+  /** Turnos y asignación (etapa 2): con qué motor se despacha y sus números. */
+  ajustesTurnos(): AjustesTurnos {
+    return this.ajustes.turnos ?? AJUSTES_TURNOS_DE_FABRICA;
   }
 
   /** Los parámetros de la ronda N: los del casco urbano o los de las veredas. */

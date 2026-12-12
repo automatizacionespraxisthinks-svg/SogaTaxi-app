@@ -1,6 +1,7 @@
 import { RONDAS_DE_DESPACHO, RONDAS_RURALES_DE_DESPACHO } from './ride';
 import { z } from 'zod';
 import { pointSchema } from './geo';
+import { AJUSTES_TURNOS_DE_FABRICA, ajustesTurnosSchema } from './turnos';
 
 /**
  * Zonas y lugares que se crean desde el panel.
@@ -272,6 +273,11 @@ export const ajustesDespachoSchema = z.object({
     margenKm: z.number().min(0.2, 'El margen mínimo es 0,2 km').max(20, 'El margen máximo es 20 km'),
   }),
   posicionMaximaMin: z.number().int().min(2, 'Mínimo 2 minutos').max(240, 'Máximo 240 minutos'),
+  /**
+   * Turnos y asignación (etapa 2, 11/12/2026). A quien no lo mande (un panel
+   * viejo) se le conserva lo guardado: ver `cambiarAjustesDespacho`.
+   */
+  turnos: ajustesTurnosSchema.optional(),
 });
 export type AjustesDespacho = z.infer<typeof ajustesDespachoSchema>;
 
@@ -282,6 +288,7 @@ export const AJUSTES_DESPACHO_DE_FABRICA: AjustesDespacho = {
   // 20 desde el 30/11/2026 (eran 30): pasado este tiempo, además, se le
   // cierra el turno.
   posicionMaximaMin: 20,
+  turnos: AJUSTES_TURNOS_DE_FABRICA,
 };
 
 export const cambiosZonaSchema = z

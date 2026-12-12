@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { and, desc, eq, getTableColumns, gt, gte, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
-import type { CreateRideInput, MedioDePago, Point, RideStatus, TransitionActor, WaveLogEntry } from '@tax/shared';
+import type { CreateRideInput, MedioDePago, NivelDeRecogida, Point, RideStatus, TransitionActor, WaveLogEntry } from '@tax/shared';
 import { RIDE_STATUS_LABEL } from '@tax/shared';
 import {
   MAX_CARRERAS_ACTIVAS,
@@ -38,7 +38,10 @@ import { AppError } from '../../common/problem';
 import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../integrations/outbox.service';
 import { TrayectosService } from '../pricing/trayectos.service';
-import { GeocodingService, MUNICIPIO, type MotivoGeocodificacion } from '../pricing/geocoding.service';
+import { GeocodingService, type MotivoGeocodificacion } from '../pricing/geocoding.service';
+import { DONDE_SE_RECOGE, puebloNombrado } from '../../db/municipios-vecinos';
+import { REDIS, redisKeys } from '../../redis/redis.module';
+import type { Redis } from 'ioredis';
 import { ZonesService } from '../pricing/zones.service';
 import { CatalogoService } from '../pricing/catalogo.service';
 import { DispatchService, type RevisionDeCambio } from '../dispatch/dispatch.service';
@@ -46,7 +49,10 @@ import { isUniqueViolation } from '../../common/pg-errors';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { FotosService } from './fotos.service';
 import { ubicarRecogida, type RecogidaUbicada } from './ubicar-recogida';
-import { DireccionesAprendidasService } from './direcciones-aprendidas';
+import { DireccionesAprendidasService, claveDeDireccion } from './direcciones-aprendidas';
+import { DireccionesConProblemasService } from './direcciones-con-problemas';
+import { DireccionesFijadasService } from './direcciones-fijadas';
+import { BarriosService } from '../pricing/barrios.service';
 
 /**
  * Con qué estados se puede cambiar el medio de pago (03/12/2026). Las
@@ -136,6 +142,10 @@ export class RidesService {
     @Inject(forwardRef(() => DispatchService))
     private readonly dispatch: DispatchService,
     private readonly aprendidas: DireccionesAprendidasService,
+    private readonly conProblemas: DireccionesConProblemasService,
+    private readonly fijadas: DireccionesFijadasService,
+    private readonly barrios: BarriosService,
+    @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
   /**
@@ -149,8 +159,8 @@ export class RidesService {
       throw new AppError(
         'OUT_OF_COVERAGE',
         municipio
-          ? `El punto de recogida queda en ${municipio}, fuera de ${MUNICIPIO}`
-          : `El punto de recogida está fuera de ${MUNICIPIO}`,
+          ? `El punto de recogida queda en ${municipio}, fuera del área de servicio (${DONDE_SE_RECOGE})`
+          : `El punto de recogida está fuera del área de servicio (${DONDE_SE_RECOGE})`,
       );
     }
   }
@@ -292,7 +302,11 @@ export class RidesService {
     // El medio exacto si vino; si no, lo que diga la marca de antes.
     const medioPago: MedioDePago = input.medioPago ?? (input.pagoElectronico ? 'electronico' : 'efectivo');
     let pickupSource: 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar' = 'compartida';
+    // Qué tanto se le cree al punto (11/12/2026): la ubicación del cliente es exacta.
+    let pickupNivel: NivelDeRecogida = 'exacta';
     let direccionResuelta: string | undefined;
+    // El punto es de ese cliente y de nadie más («mi casa»): ver `RecogidaUbicada.delCliente`.
+    let soloDelCliente = false;
     let pickupText = input.pickup.text;
 
     /*
@@ -311,7 +325,9 @@ export class RidesService {
       if (ubicada.hallazgo) {
         point = ubicada.hallazgo.point;
         pickupSource = ubicada.hallazgo.source;
+        pickupNivel = ubicada.hallazgo.nivel;
         direccionResuelta = ubicada.hallazgo.direccion;
+        soloDelCliente = ubicada.hallazgo.delCliente ?? false;
       }
     }
 
@@ -330,10 +346,15 @@ export class RidesService {
      * del pueblo y no el del cliente.
      */
     if (!point) {
-      this.exigirVeredaUbicada(input.pickup.text, input.pickup.reference);
+      this.exigirVeredaUbicada(input.pickup.text, input.pickup.reference, motivoDeGoogle);
+      // Al cliente de WhatsApp primero se le pregunta, hasta dos veces (11/12/2026).
+      if (input.preguntarSiNoSeUbica) await this.preguntarAntesDeCrear(input.customerPhone, input.pickup.text, input.pickup.reference, motivoDeGoogle);
       point = this.zones.puntoDeReferencia();
       pickupSource = 'sin_ubicar';
+      pickupNivel = 'en_duda';
     }
+    // Con la carrera en camino, la cuenta de preguntas de ese cliente vuelve a cero.
+    if (input.preguntarSiNoSeUbica) void this.reiniciarPreguntas(input.customerPhone);
 
     if (!point) {
       // Solo si no hay ni una zona configurada: eso es un sistema sin montar.
@@ -446,6 +467,7 @@ export class RidesService {
               pickupLat: point.lat,
               pickupLng: point.lng,
               pickupSource,
+              pickupNivel,
               // Solo con ubicación compartida: un enlace que no llevó al punto
               // no tiene por qué abrirse en el teléfono del conductor.
               pickupLink: pickupSource === 'compartida' ? pickupLink : null,
@@ -505,6 +527,7 @@ export class RidesService {
                 code,
                 pickup: { ...input.pickup, text: pickupText, point },
                 pickupSource,
+                pickupNivel,
                 pagoElectronico: medioPago !== 'efectivo',
                 medioPago,
                 servicio: input.servicio ?? null,
@@ -561,6 +584,7 @@ export class RidesService {
       {
         code: creadas.map((c) => c.code).join(', '),
         pickupSource,
+        pickupNivel,
         ...(cantidad > 1 ? { cantidad } : {}),
         ...(motivoDeGoogle ? { google: motivoDeGoogle } : {}),
         ...(direccionResuelta ? { ubicadaComo: direccionResuelta } : {}),
@@ -574,6 +598,21 @@ export class RidesService {
 
     // Fuera de la transacción: antes del commit el trabajador no vería la fila.
     await this.outbox.notify(pendingEvents);
+    // El registro de direcciones con problemas (11/12/2026): una vez por
+    // pedido, aunque sean varios taxis, y sin que la carrera lo espere.
+    void this.conProblemas.registrar({
+      texto: input.pickup.text,
+      barrio: this.barrioPara(input.pickup.text, input.pickup.reference, pickupSource === 'sin_ubicar' ? undefined : point),
+      nivel: pickupNivel,
+      punto: pickupSource === 'sin_ubicar' ? undefined : point,
+      ubicadaComo: pickupNivel === 'aproximada' ? direccionResuelta : undefined,
+      motivo: pickupSource === 'sin_ubicar' ? motivoDeGoogle : undefined,
+      rideId: creadas[0]?.id,
+      delCliente: soloDelCliente,
+    });
+    // El cliente compartió su ubicación y además escribió la dirección: si
+    // esa dirección está en la lista, su punto queda de sugerencia.
+    if (pickupSource === 'compartida') void this.conProblemas.sugerir(input.pickup.text, point, 'cliente');
     for (const ride of creadas) {
       this.realtime.rideChanged(ride);
 
@@ -821,6 +860,8 @@ export class RidesService {
 
     await this.outbox.notify(eventIds);
     this.realtime.rideChanged(updated);
+    // Turnos (etapa 2): con el cliente ya a bordo, el puesto que se le guardaba en la cola no hace falta.
+    if (to === 'IN_PROGRESS' && updated.driverId) void this.dispatch.puestoTrasRecoger(updated.driverId, rideId);
     return updated;
   }
 
@@ -857,6 +898,7 @@ export class RidesService {
               point: { lat: ride.pickupLat!, lng: ride.pickupLng! },
             },
             pickupSource: ride.pickupSource,
+            pickupNivel: ride.pickupNivel,
             pagoElectronico: ride.pagoElectronico,
             medioPago: ride.medioPago,
             servicio: ride.servicio,
@@ -1153,6 +1195,9 @@ export class RidesService {
   async ubicarParaLaOficina(texto: string): Promise<{ point: Point; direccion: string } | null> {
     if (!tieneNomenclatura(texto)) return null;
     // Lo aprendido de los conductores también, sin cliente: solo con nomenclatura.
+    // Lo guardado por la oficina primero, como al crear la carrera (11/12/2026).
+    const fijada = await this.fijadas.buscar(texto);
+    if (fijada) return { point: fijada.point, direccion: `${texto} (guardada por la oficina)` };
     const aprendida = await this.aprendidas.buscar(texto, null);
     if (aprendida) return { point: aprendida.point, direccion: `${texto} (donde se ha recogido ${aprendida.veces} veces)` };
     /*
@@ -1421,6 +1466,7 @@ export class RidesService {
         offerId: rideOffers.id,
         rideId: rideOffers.rideId,
         wave: rideOffers.wave,
+        deTurno: rideOffers.deTurno,
         distanceKm: rideOffers.distanceKm,
         etaMinutes: rideOffers.etaMinutes,
         expiresAt: rideOffers.expiresAt,
@@ -1536,13 +1582,13 @@ export class RidesService {
     const puntoNuevo = update.point ?? puntoDeEnlace(link) ?? undefined;
     const textoNuevo = update.text?.trim() || '';
 
-    type Ubicado = { point: Point; source: 'catalogo' | 'geocodificada' } | null;
+    type Ubicado = { point: Point; source: 'catalogo' | 'geocodificada'; nivel: NivelDeRecogida; direccion: string; delCliente?: boolean } | null;
     let ubicado: Ubicado | undefined;
     if (puntoNuevo) {
       await this.exigirMunicipio(puntoNuevo);
     } else if (textoNuevo && !mismoSitioEscrito(textoNuevo, leida.pickupText)) {
       const { hallazgo } = await this.ubicarTexto(textoNuevo, update.reference, { customerId: leida.customerId });
-      ubicado = hallazgo ? { point: hallazgo.point, source: hallazgo.source } : null;
+      ubicado = hallazgo ? { point: hallazgo.point, source: hallazgo.source, nivel: hallazgo.nivel, direccion: hallazgo.direccion, delCliente: hallazgo.delCliente } : null;
       if (!hallazgo) this.exigirVeredaUbicada(textoNuevo, update.reference);
     }
 
@@ -1562,7 +1608,7 @@ export class RidesService {
       let point = anterior;
       let pickupText = ride.pickupText;
       let pickupReference: string | null = ride.pickupReference;
-      let ubicacion: { pickupSource?: 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar'; pickupLink?: string | null } = {};
+      let ubicacion: { pickupSource?: 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar'; pickupNivel?: NivelDeRecogida; pickupLink?: string | null } = {};
       // Qué le avisa la app al conductor (30/11/2026): otro sitio, o una
       // indicación nueva del mismo sitio. Null si para él no cambió nada.
       let cambio: 'direccion' | 'indicacion' | null = null;
@@ -1570,7 +1616,7 @@ export class RidesService {
       if (puntoNuevo) {
         const mismoSitio = ride.pickupSource !== 'sin_ubicar' && haversineKm(puntoNuevo, anterior) <= 0.08;
         point = puntoNuevo;
-        ubicacion = { pickupSource: 'compartida', pickupLink: link };
+        ubicacion = { pickupSource: 'compartida', pickupNivel: 'exacta', pickupLink: link };
         if (textoNuevo) pickupText = textoNuevo;
         pickupReference = mismoSitio ? unirIndicaciones(ride.pickupReference, update.reference) : (update.reference?.trim() || null);
         cambio = !mismoSitio ? 'direccion' : pickupReference !== ride.pickupReference ? 'indicacion' : null;
@@ -1592,10 +1638,10 @@ export class RidesService {
         cambio = 'direccion';
         if (ubicado) {
           point = ubicado.point;
-          ubicacion = { pickupSource: ubicado.source, pickupLink: null };
+          ubicacion = { pickupSource: ubicado.source, pickupNivel: ubicado.nivel, pickupLink: null };
         } else {
           point = this.zones.puntoDeReferencia() ?? anterior;
-          ubicacion = { pickupSource: 'sin_ubicar', pickupLink: null };
+          ubicacion = { pickupSource: 'sin_ubicar', pickupNivel: 'en_duda', pickupLink: null };
         }
       }
       const trayecto = this.trayectos.medir(
@@ -1697,6 +1743,18 @@ export class RidesService {
 
     await this.outbox.notify(eventIds);
     this.realtime.rideChanged(updated);
+    // Una dirección corregida a mano también pasa por el registro (11/12/2026).
+    if (ubicado !== undefined) {
+      void this.conProblemas.registrar({
+        texto: textoNuevo,
+        barrio: this.barrioPara(textoNuevo, update.reference, ubicado?.point),
+        nivel: ubicado?.nivel ?? 'en_duda',
+        punto: ubicado?.point,
+        ubicadaComo: ubicado?.nivel === 'aproximada' ? ubicado.direccion : undefined,
+        rideId,
+        delCliente: ubicado?.delCliente,
+      });
+    }
     if (tras.revision) {
       await this.dispatch.aplicarTrasCambio(tras.revision);
       // La ronda nueva pudo cambiar la carrera otra vez.
@@ -1720,8 +1778,118 @@ export class RidesService {
    * sin ubicar sí sale desde la plaza, como siempre: allí el conductor la lee
    * y llega.
    */
-  private exigirVeredaUbicada(texto: string, referencia?: string | null) {
+  /** El barrio para el registro: el que dijo el cliente, o el del punto sugerido. */
+  private barrioPara(texto: string, referencia?: string | null, punto?: Point): string | undefined {
+    const dicho = this.barrios.nombrados([texto, referencia].filter(Boolean).join('. '))[0]?.nombre;
+    return dicho ?? (punto ? (this.barrios.barrioDe(punto) ?? undefined) : undefined);
+  }
+
+  /** Cuántas veces se le pregunta al cliente antes de crear la carrera sin punto. */
+  static readonly PREGUNTAS_ANTES_DE_CREAR = 2;
+  /** Pasado este rato sin que el cliente conteste, la cuenta empieza de nuevo. */
+  private static readonly PREGUNTAS_VENCEN_S = 30 * 60;
+  /** Las llamadas que llegan dentro de este rato son de la misma respuesta del asistente. */
+  private static readonly RONDA_DE_PREGUNTAS_S = 15;
+
+  /**
+   * Se creó una carrera de ese cliente: su cuenta de preguntas vuelve a
+   * cero. Menos si en esta misma respuesta se le está preguntando por otro
+   * punto del pedido: esa pregunta sigue contando.
+   */
+  private async reiniciarPreguntas(telefono: string): Promise<void> {
+    try {
+      if (await this.redis.exists(redisKeys.rondaDePreguntas(telefono))) return;
+      await this.redis.del(redisKeys.preguntasDeUbicacion(telefono));
+    } catch {
+      // Sin Redis no hay cuenta que reiniciar.
+    }
+  }
+
+  /**
+   * Una dirección que ninguna fuente pudo ubicar (11/12/2026, estrategia
+   * aprobada el 10/12, punto 3): antes de crear la carrera se le pregunta al
+   * cliente hasta dos veces —su ubicación o el barrio—. Con el barrio el
+   * sistema ya tiene un punto (`porElBarrio`); con la ubicación, el exacto.
+   * Si a la tercera sigue sin poderse ubicar, la carrera se crea con la
+   * dirección escrita y sale por cercanía desde el centro, como antes. Si el
+   * cliente no contesta, no hay tercera llamada y no se manda taxi.
+   *
+   * La cuenta la lleva la API, no el asistente, por teléfono y por media
+   * hora: un modelo de lenguaje no es de fiar contando sus propios intentos.
+   * Si Redis falla no se pregunta: la carrera no puede quedarse sin crear
+   * por un contador.
+   */
+  private async preguntarAntesDeCrear(telefono: string, texto: string, referencia?: string | null, motivo?: string): Promise<void> {
+    const clave = redisKeys.preguntasDeUbicacion(telefono);
+    const ronda = redisKeys.rondaDePreguntas(telefono);
+    let van: number;
+    let rondaNueva: boolean;
+    try {
+      /*
+       * Una ronda es una respuesta del asistente (revisión del 11/12/2026).
+       * Un pedido con dos puntos sin ubicar llama aquí dos veces seguidas, y
+       * al cliente le llega UN mensaje con las dos preguntas: cuenta como
+       * una. Sin esto, ese pedido gastaba las dos preguntas de una vez y a
+       * la respuesta siguiente ya se creaba sin punto.
+       */
+      rondaNueva = (await this.redis.set(ronda, 'abierta', 'EX', RidesService.RONDA_DE_PREGUNTAS_S, 'NX')) === 'OK';
+      if (rondaNueva) {
+        van = await this.redis.incr(clave);
+        await this.redis.expire(clave, RidesService.PREGUNTAS_VENCEN_S);
+        if (van > RidesService.PREGUNTAS_ANTES_DE_CREAR) {
+          // Ya se preguntó lo acordado: en esta ronda todo se crea, y la cuenta queda en cero para el pedido siguiente.
+          await this.redis.multi().del(clave).set(ronda, 'crear', 'EX', RidesService.RONDA_DE_PREGUNTAS_S).exec();
+        }
+      } else {
+        if ((await this.redis.get(ronda)) === 'crear') return;
+        van = Number(await this.redis.get(clave)) || 1;
+      }
+    } catch (error) {
+      this.logger.warn({ error }, 'No se pudo llevar la cuenta de preguntas de ubicación: la carrera se crea sin preguntar');
+      return;
+    }
+    if (van > RidesService.PREGUNTAS_ANTES_DE_CREAR) return;
+    // A la lista de la oficina entra con la primera pregunta: la carrera, si se crea después, la cuenta otra vez.
+    if (van === 1) void this.conProblemas.registrar({ texto, nivel: 'en_duda', motivo, barrio: this.barrioPara(texto, referencia) });
+    const enPueblo = puebloNombrado(texto);
+    const pedir = enPueblo
+      ? 'que comparta su ubicación por WhatsApp o diga un sitio conocido que tenga cerca'
+      : van === 1
+        ? 'que comparta su ubicación por WhatsApp o diga en qué barrio queda'
+        : 'que comparta su ubicación por WhatsApp o diga el barrio y un sitio conocido que tenga cerca';
+    throw new AppError(
+      'PICKUP_NOT_LOCATED',
+      `No se pudo ubicar «${texto}» (pregunta ${van} de ${RidesService.PREGUNTAS_ANTES_DE_CREAR}): pídale al cliente ${pedir}. ` +
+        (van < RidesService.PREGUNTAS_ANTES_DE_CREAR
+          ? 'No se ha creado ninguna carrera.'
+          : 'No se ha creado ninguna carrera; si contesta y sigue sin ubicarse, la próxima vez se crea con la dirección escrita.'),
+    );
+  }
+
+  /**
+   * El último recurso para ubicar (estrategia aprobada el 10/12, punto 1): el
+   * barrio que dijo el cliente. Si ninguna fuente conoce la dirección pero el
+   * barrio sí se reconoce, la carrera sale desde el centro de ese barrio y no
+   * desde la plaza: los taxis que se buscan son los de ese sector. Queda
+   * «aproximada»: el conductor llega con la dirección escrita.
+   */
+  private porElBarrio(texto: string, referencia?: string | null): RecogidaUbicada | null {
+    if (puebloNombrado(texto)) return null;
+    const dicho = this.barrios.nombrados([texto, referencia].filter(Boolean).join('. ')).find((b) => b.confiable);
+    const centro = dicho ? this.barrios.centroDe(dicho.nombre) : null;
+    if (!dicho || !centro) return null;
+    return {
+      point: centro,
+      source: 'geocodificada',
+      nivel: 'aproximada',
+      direccion: `${texto} (aproximada: centro del barrio ${dicho.nombre}; la dirección no se pudo ubicar)`,
+    };
+  }
+
+  private exigirVeredaUbicada(texto: string, referencia?: string | null, motivo?: string) {
     if (ambitoDelTexto([texto, referencia].filter(Boolean).join('. ')) !== 'rural') return;
+    // No queda carrera, pero sí la vereda en la lista de la oficina (11/12/2026).
+    void this.conProblemas.registrar({ texto, nivel: 'en_duda', motivo, barrio: this.barrioPara(texto, referencia) });
     throw new AppError(
       'MISSING_LOCATION',
       `No se encontró dónde queda «${texto}»: pídale al cliente que comparta su ubicación por WhatsApp, o márquela en el mapa`,
@@ -1739,17 +1907,41 @@ export class RidesService {
      * se recogió esa dirección, varias veces y en el mismo sitio. Ver
      * `DireccionesAprendidasService`.
      */
+    /*
+     * Antes que nada, lo que guardó la oficina (11/12/2026, estándar §3): la
+     * operadora marcó ese punto a mano y es la fuente de más confianza
+     * después de la ubicación del cliente.
+     */
+    const fijada = await this.fijadas.buscar(texto);
+    if (fijada) {
+      this.logger.log({ texto }, 'Dirección ubicada con lo guardado por la oficina');
+      return { hallazgo: { point: fijada.point, source: 'geocodificada', nivel: 'verificada', direccion: `${texto} (guardada por la oficina)` } };
+    }
     const aprendida = await this.aprendidas.buscar(texto, customerId);
     if (aprendida) {
       this.logger.log({ texto, veces: aprendida.veces }, 'Dirección ubicada con lo aprendido de los conductores');
-      return { hallazgo: { point: aprendida.point, source: 'geocodificada', direccion: `${texto} (donde se ha recogido ${aprendida.veces} veces)` } };
+      // Verificada: varias recogidas reales coinciden en ese sitio.
+      return {
+        hallazgo: {
+          point: aprendida.point,
+          source: 'geocodificada',
+          nivel: 'verificada',
+          direccion: `${texto} (donde se ha recogido ${aprendida.veces} veces)`,
+          // Sin nomenclatura, lo aprendido es de ese cliente y de nadie más.
+          delCliente: !claveDeDireccion(texto).conNomenclatura,
+        },
+      };
     }
     const pistas = await this.pistasParaUbicar(texto, referencia, { customerId });
-    return ubicarRecogida(texto, referencia, {
-      google: (t) => this.geocoding.resolverConMotivo(t, { pistas }),
+    const ubicada = await ubicarRecogida(texto, referencia, {
+      google: (t) => this.geocoding.resolverConMotivo(t, { pistas, contexto: referencia ?? undefined }),
       lugar: (t) => this.catalogo.buscar(t),
       contarUso: (id) => this.catalogo.contarUso(id),
     });
+    if (ubicada.hallazgo) return ubicada;
+    const porBarrio = this.porElBarrio(texto, referencia);
+    if (porBarrio) this.logger.log({ texto }, 'Dirección sin ubicar: sale desde el centro del barrio que dijo el cliente');
+    return porBarrio ? { ...ubicada, hallazgo: porBarrio } : ubicada;
   }
 
   /**
@@ -1947,7 +2139,19 @@ export class RidesService {
     await this.dispatch.revokeOffers(rideId);
     // El conductor de la fila ya bloqueada, no el de la lectura de antes
     // (02/12/2026): entre las dos pudo soltar la carrera y tomar otra.
-    if (updated.driverId) await this.dispatch.releaseDriver(updated.driverId);
+    if (updated.driverId) {
+      await this.dispatch.releaseDriver(updated.driverId);
+      /*
+       * Turnos (etapa 2): si la había tomado desde la cola y se cayó antes de
+       * recoger al cliente, recupera su puesto cuando no fue cosa suya (la
+       * canceló el cliente o la oficina, o el cliente no salió). Si la
+       * canceló él, vuelve de último.
+       */
+      if (antes.status === 'ASSIGNED' || antes.status === 'DRIVER_ARRIVED') {
+        const recupera = actor.kind !== 'driver' || opciones.code === 'cliente_no_aparece';
+        await this.dispatch.puestoTrasCaerse(updated.driverId, rideId, recupera);
+      }
+    }
 
     return updated;
   }

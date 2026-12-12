@@ -163,7 +163,7 @@ export function Operacion() {
         carreras a la derecha, agrupadas por estado. Antes el tablero iba
         debajo del mapa y había que bajar para verlo.
       */}
-      <div className={cn('grid gap-4', !mapaAmpliado && 'xl:grid-cols-[minmax(0,1fr)_23rem]')}>
+      <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', !mapaAmpliado && 'xl:grid-cols-[minmax(0,1fr)_23rem]')}>
         <div className="relative">
           <MapCanvas
             rides={live}

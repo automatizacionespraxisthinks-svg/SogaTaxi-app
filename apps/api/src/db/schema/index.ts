@@ -3,6 +3,8 @@ export * from './fleet';
 export * from './documentos';
 export * from './geo';
 export * from './rides';
+export * from './turnos';
+export * from './emergencias';
 export * from './integration';
 export * from './identity';
 export * from './audit';

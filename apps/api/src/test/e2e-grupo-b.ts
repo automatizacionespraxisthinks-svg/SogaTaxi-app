@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { eq, inArray } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
+import { io } from 'socket.io-client';
 import * as schema from '../db/schema';
 import { hashSecret, randomHex, randomToken } from '../common/crypto';
 import { base32Decode, totp } from '../common/totp';
@@ -228,8 +229,17 @@ async function main(): Promise<void> {
     assert(Boolean((cancela2.body as { sancion?: unknown }).sancion), 'vuelve a quedar sancionado', cancela2.body);
     assert((await estadoDe(CONDUCTOR.code)).status === 'PAUSED', 'en pausa');
     const idConductor = (await pool.query<{ id: string }>(`select id from drivers where code = $1`, [CONDUCTOR.code])).rows[0]!.id;
+    // El teléfono se entera al instante (12/12/2026): antes seguía diciendo
+    // «Suspendido» hasta que preguntaba solo, un minuto después.
+    const telefono = io(`${BASE}/rt`, { auth: { token }, transports: ['websocket'] });
+    let avisado = false;
+    telefono.on('turno:changed', () => { avisado = true; });
+    for (let i = 0; i < 50 && !telefono.connected; i += 1) await new Promise((r) => setTimeout(r, 100));
     const levantar = await call(`/v1/admin/drivers/${idConductor}/suspension`, { cookie: admin, method: 'DELETE' });
     assert(levantar.status === 204, `la oficina la levanta (HTTP ${levantar.status})`, levantar.body);
+    for (let i = 0; i < 30 && !avisado; i += 1) await new Promise((r) => setTimeout(r, 100));
+    telefono.close();
+    assert(avisado, 'y el teléfono del conductor recibe el aviso al instante');
     const levantado = await estadoDe(CONDUCTOR.code);
     assert(levantado.status === 'AVAILABLE', `queda disponible de inmediato, sin tocar nada (${levantado.status})`);
     assert(levantado.suspendido_hasta === null && levantado.motivo_suspension === null, 'y sin suspensión');

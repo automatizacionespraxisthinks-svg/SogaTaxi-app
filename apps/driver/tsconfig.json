@@ -12,5 +12,5 @@
       "@tax/ui/*": ["../../packages/ui/src/*"]
     }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "vite.config.ts", "vite.mapa.config.ts", "maplibre.vite.ts"]
 }

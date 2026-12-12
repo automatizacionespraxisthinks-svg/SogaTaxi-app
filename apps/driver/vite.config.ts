@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { colorDeMarca, colorDeTema } from '../../packages/ui/marca.vite';
+import { copiarWorkerDeMapLibre } from './maplibre.vite';
 
 const resolvePath = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
@@ -11,6 +12,8 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    // El mapa de taxis conectados (12/12/2026): MapLibre pide su worker aparte.
+    copiarWorkerDeMapLibre(),
     // La barra del celular en tinta: continúa la cabecera (HU-UI-01).
     colorDeTema('--ink'),
     VitePWA({
@@ -66,6 +69,8 @@ export default defineConfig({
     },
     dedupe: ['react', 'react-dom', 'motion'],
   },
+  // Como en el panel: pre-empaquetado, MapLibre no encuentra su worker en desarrollo.
+  optimizeDeps: { exclude: ['maplibre-gl'] },
   server: { port: 5174 },
   /*
    * Sin mapas de código (03/12/2026): con ellos, cualquiera que abriera la

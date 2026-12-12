@@ -20,7 +20,12 @@ import { loadEnv } from '../../config/env';
 import { ZonesService } from './zones.service';
 import { CallejeroService } from './callejero.service';
 import type { UbicadaPorElCallejero } from './callejero';
+import { DireccionesDaneService } from './direcciones-dane.service';
+import { BarriosService } from './barrios.service';
+import type { BarrioDicho } from './barrios';
+import { unirFuentes, type NivelDeUbicacion, type PuntoUnido } from './unir-fuentes';
 import { cercaDelMunicipio, dentroDelMunicipio } from '../../db/limite-municipal';
+import { centroDelPueblo, esMunicipioVecino, municipioVecinoDe, puebloNombrado, type MunicipioVecino, type Pueblo } from '../../db/municipios-vecinos';
 
 export interface DireccionResuelta {
   point: Point;
@@ -28,6 +33,13 @@ export interface DireccionResuelta {
   formatted: string;
   /** `true` cuando acertó el portal exacto; `false` si se quedó en la calle. */
   exacta: boolean;
+  /**
+   * Qué tanto se le cree al punto (11/12/2026), cuando lo ubicaron el DANE y
+   * el mapa de calles: ver `unirFuentes`. Lo de Google no lo trae.
+   */
+  nivel?: NivelDeUbicacion;
+  /** De dónde salió el punto, con el mismo criterio. */
+  fuente?: PuntoUnido['fuente'];
 }
 
 /**
@@ -41,6 +53,8 @@ export type MotivoGeocodificacion =
   | 'google'
   /** Ubicada con el callejero de OpenStreetMap, sin pagarle a Google (05/12/2026). */
   | 'callejero'
+  /** Ubicada con las direcciones del DANE, solas o junto al callejero (11/12/2026). */
+  | 'dane'
   | 'sin_resultado'
   | 'descartada'
   | 'rechazada'
@@ -219,6 +233,10 @@ export class GeocodingService implements OnModuleInit {
     private readonly zones: ZonesService,
     // Opcional: las pruebas del geocodificador lo prueban sin callejero.
     @Optional() private readonly callejero?: CallejeroService,
+    // Opcional por lo mismo; sin él las direcciones se ubican como antes del 11/12/2026.
+    @Optional() private readonly dane?: DireccionesDaneService,
+    // Opcional por lo mismo; sin él, lo que diga el cliente del barrio no se mira.
+    @Optional() private readonly barrios?: BarriosService,
   ) {
     this.actual = {
       estado: this.env.GOOGLE_GEOCODING_API_KEY ? 'sin_verificar' : 'sin_clave',
@@ -363,8 +381,27 @@ export class GeocodingService implements OnModuleInit {
    * sirve para dos sitios —las recogidas anteriores del cliente, el sitio o
    * el barrio que nombró—. Ver `Callejero.ubicar`.
    */
-  async resolverConMotivo(direccion: string, opciones: { esquinas?: boolean; pistas?: Point[] } = {}): Promise<Respuesta> {
-    const r = await this.resolverSinContar(direccion, opciones.esquinas !== false, opciones.pistas ?? []);
+  async resolverConMotivo(
+    direccion: string,
+    opciones: { esquinas?: boolean; pistas?: Point[]; contexto?: string } = {},
+  ): Promise<Respuesta> {
+    /*
+     * El barrio que dijo el cliente (11/12/2026, estándar §5), en la dirección
+     * o en `contexto` (la referencia). Sirve para escoger cuando la misma
+     * nomenclatura existe en dos sectores, y para no creerle a un punto que
+     * cae fuera de ese barrio.
+     */
+    // Los barrios son los de Sogamoso: en una dirección de Nobsa o Firavitoba no se buscan.
+    const dichos =
+      this.env.UBICACION_HIBRIDA && !puebloNombrado(direccion) ? (this.barrios?.nombrados([direccion, opciones.contexto].filter(Boolean).join('. ')) ?? []) : [];
+    const confiables = dichos.filter((d) => d.confiable);
+    const enElBarrio = confiables.length ? (p: Point) => confiables.some((d) => this.barrios!.dentroDe(p, d.nombre)) : undefined;
+    // El centro del barrio dicho es una pista más para el mapa de calles, cuando lo escrito sirve para dos sitios.
+    const delBarrio = confiables.map((d) => this.barrios!.centroDe(d.nombre)).filter((p): p is Point => p !== null);
+    const r = this.contraElBarrio(
+      await this.resolverSinContar(direccion, opciones.esquinas !== false, [...(opciones.pistas ?? []), ...delBarrio], enElBarrio),
+      dichos,
+    );
     this.contar(r.motivo);
 
     const datos = { direccion, motivo: r.motivo, ...(r.detalle ? { detalle: r.detalle } : {}) };
@@ -386,13 +423,27 @@ export class GeocodingService implements OnModuleInit {
         break;
       case 'callejero':
         this.logger.log(
-          { ...datos, formatted: r.resuelta?.formatted, exacta: r.resuelta?.exacta },
+          { ...datos, formatted: r.resuelta?.formatted, exacta: r.resuelta?.exacta, ...(r.resuelta?.nivel ? { nivel: r.resuelta.nivel } : {}) },
           'Dirección ubicada con el callejero (Google no se consultó)',
+        );
+        break;
+      case 'dane':
+        this.logger.log(
+          { ...datos, formatted: r.resuelta?.formatted, nivel: r.resuelta?.nivel, fuente: r.resuelta?.fuente },
+          'Dirección ubicada con las direcciones del DANE (Google no se consultó)',
         );
         break;
       case 'sin_resultado':
       case 'descartada':
-        this.logger.log(datos, r.motivo === 'descartada' ? 'Dirección sin ubicar: Google respondió, pero no con el sitio exacto' : 'Dirección sin ubicar: Google no la encontró');
+        this.logger.log(
+          datos,
+          r.motivo === 'descartada'
+            ? 'Dirección sin ubicar: Google respondió, pero no con el sitio exacto'
+            : r.detalle
+              ? // Con detalle es que se decidió aquí, sin salir a Google (11/12/2026).
+                'Dirección sin ubicar: no se le preguntó a Google (ver detalle)'
+              : 'Dirección sin ubicar: Google no la encontró',
+        );
         break;
       case 'rechazada':
       case 'sin_respuesta':
@@ -418,8 +469,10 @@ export class GeocodingService implements OnModuleInit {
    *  1. Dentro de una zona: es Sogamoso, sin preguntarle a nadie.
    *  1b. Dentro del límite del municipio (`limite-municipal.ts`): también,
    *     y tampoco se le paga a Google. Con zonas por barrio es lo normal.
+   *  1c. Dentro de Nobsa o de Firavitoba, por el límite oficial del DANE
+   *     (`municipios-vecinos.ts`): también se recoge allí (10/12/2026).
    *  2. Google, con geocodificación inversa: el municipio del punto. Si dice
-   *     Sogamoso, entra; si dice otro (Nobsa, Tibasosa, Duitama), no.
+   *     Sogamoso, Nobsa o Firavitoba, entra; si dice otro (Tibasosa, Duitama), no.
    *  3. Si Google no puede contestar (sin clave, caído, sin resultado), la
    *     cercanía al límite: entra si está a no más de `TOLERANCIA_DEL_LIMITE_KM`
    *     del borde, por si el trazo está corrido. Hasta el 02/12/2026 decidía
@@ -438,10 +491,17 @@ export class GeocodingService implements OnModuleInit {
      */
     if (zona?.kind === 'urbano') return { dentro: true, como: 'zona', municipio: MUNICIPIO };
     if (dentroDelMunicipio(point)) return { dentro: true, como: 'limite', municipio: MUNICIPIO };
+    /*
+     * Nobsa (con Nazareth) y Firavitoba (pieza 6, aprobado el 10/12/2026):
+     * también se recoge allí. Lo dice el límite oficial del DANE, sin
+     * preguntarle a Google. Los demás municipios se siguen rechazando.
+     */
+    const vecino = municipioVecinoDe(point);
+    if (vecino) return { dentro: true, como: 'limite', municipio: vecino };
 
     const { municipio, motivo } = await this.municipioDe(point);
     if (municipio) {
-      const dentro = esElMunicipio(municipio);
+      const dentro = esElMunicipio(municipio) || esMunicipioVecino(municipio) !== null;
       this.logger.log({ point, municipio, motivo, dentro }, 'Punto fuera de las zonas: municipio según Google');
       return { dentro, como: 'google', municipio };
     }
@@ -584,7 +644,35 @@ export class GeocodingService implements OnModuleInit {
 
   /* ----------------------------------------------------------- interno */
 
-  private async resolverSinContar(direccion: string, conEsquinas = true, pistas: Point[] = []): Promise<Respuesta> {
+  /**
+   * Un punto que cae fuera del barrio que dijo el cliente (a más de 40 m de
+   * su borde) no se da por bueno:
+   *
+   *  - si lo ubicaron el DANE o el mapa de calles, se conserva —sirve para
+   *    asignar el taxi— pero baja a «aproximada»: el conductor llega con la
+   *    dirección escrita y la dirección entra a la lista de la oficina;
+   *  - si lo dio Google (un sitio con nombre), se descarta: Google contesta
+   *    con otro sitio de nombre parecido en cualquier parte de la ciudad.
+   */
+  private contraElBarrio(r: Respuesta, dichos: BarrioDicho[]): Respuesta {
+    if (!r.resuelta || !this.barrios || dichos.length === 0) return r;
+    const c = this.barrios.comprobar(r.resuelta.point, dichos);
+    if (c.resultado !== 'fuera') return r;
+    const porQue = `queda a ${c.metros} m del barrio ${c.barrio}, que fue el que dijo el cliente`;
+    if (r.motivo === 'dane' || r.motivo === 'callejero') {
+      if (r.resuelta.nivel === 'aproximada' || !r.resuelta.exacta) return r;
+      const nucleo = r.resuelta.formatted;
+      return { ...r, resuelta: { ...r.resuelta, exacta: false, nivel: 'aproximada', formatted: `${nucleo} (aproximada: ${porQue})` } };
+    }
+    return { resuelta: null, motivo: 'descartada', detalle: `El punto ${porQue}` };
+  }
+
+  private async resolverSinContar(
+    direccion: string,
+    conEsquinas = true,
+    pistas: Point[] = [],
+    enElBarrio?: (p: Point) => boolean,
+  ): Promise<Respuesta> {
     /*
      * A Google solo va la dirección, en palabras completas (30/11/2026):
      * «Kra 11 N° 14-20, barrio Centro, apto 302» → «carrera 11 # 14-20».
@@ -592,6 +680,9 @@ export class GeocodingService implements OnModuleInit {
      * «coincidencia parcial». Si no trae nomenclatura completa (un sitio
      * con nombre, una vereda), va el texto con las abreviaturas resueltas.
      */
+    const enPueblo = puebloNombrado(direccion);
+    if (enPueblo) return this.enOtroMunicipio(enPueblo.sinElPueblo, enPueblo.pueblo, enPueblo.municipio);
+
     const leida = leerDireccion(direccion);
     const consulta = leida?.nucleo ?? normalizarDireccion(direccion);
     if (consulta.length < 4) return { resuelta: null, motivo: 'corta' };
@@ -606,6 +697,35 @@ export class GeocodingService implements OnModuleInit {
      * las esquinas, o cuando Google no está.
      */
     const delCallejero = this.callejero?.ubicar(direccion, pistas) ?? null;
+
+    /*
+     * Ubicación híbrida (11/12/2026, método aprobado el 10/12). Una dirección
+     * con nomenclatura se ubica con lo que saben el DANE y el mapa de calles,
+     * y lleva su nivel de confianza (`unirFuentes`). A Google ya no se le
+     * pregunta por ellas: en producción ignoró el «sur» de dos direcciones y
+     * mandó el punto a más de 1,3 km, y lo que ninguna de las dos fuentes
+     * conoce tampoco lo conocía él. Queda para los sitios con nombre.
+     *
+     * Lo que no nombra el tipo de vía («la 13 con 10») sigue abajo, igual que
+     * antes: solo el callejero sabe cuál de las dos lecturas existe.
+     */
+    if (leida && this.dane && this.env.UBICACION_HIBRIDA) {
+      let delDane = this.dane.ubicar(leida, enElBarrio);
+      let delMapa = delCallejero;
+      /*
+       * El barrio dicho desempata (11/12/2026): si una fuente pone la
+       * dirección dentro del barrio y la otra fuera, vale la de dentro. Sin
+       * esto ganaba siempre el DANE, aunque su punto quedara en otro sector.
+       */
+      if (enElBarrio && delDane && delMapa && enElBarrio(delDane.point) !== enElBarrio(delMapa.point)) {
+        if (enElBarrio(delDane.point)) delMapa = null;
+        else delDane = null;
+      }
+      const unida = unirFuentes(delDane, delMapa);
+      if (unida) return conLasFuentes(unida, leida.nucleo);
+      return { resuelta: null, motivo: 'sin_resultado', detalle: 'Ni el DANE ni el mapa de calles conocen esa dirección' };
+    }
+
     if (delCallejero?.exacta) return conElCallejero(delCallejero);
     /*
      * «La 13 con 10» sin el tipo de vía y sin una pista que diga cuál es
@@ -772,6 +892,31 @@ export class GeocodingService implements OnModuleInit {
   }
 
   /**
+   * Una dirección que nombra a Nobsa, Nazareth o Firavitoba (pieza 6,
+   * 11/12/2026). El DANE y el mapa de calles que tiene el sistema son solo de
+   * Sogamoso, y allá existe la misma «calle 5 # 3-20»: buscarla en ellos
+   * mandaría el taxi a Sogamoso. Se le pregunta solo a Google, diciéndole el
+   * municipio, y su respuesta vale únicamente si cae en ese municipio. Si no
+   * la conoce, la carrera queda «en duda» y se le pide la ubicación al
+   * cliente, como con cualquier dirección sin ubicar.
+   */
+  private async enOtroMunicipio(sinElPueblo: string, pueblo: Pueblo, municipio: MunicipioVecino): Promise<Respuesta> {
+    const leida = leerDireccion(sinElPueblo);
+    const consulta = leida?.nucleo ?? normalizarDireccion(sinElPueblo);
+    const detalle = `La dirección es de ${pueblo}`;
+    // Solo «Nobsa», sin calle ni sitio: no hay qué ubicar.
+    if (consulta.length < 4) return { resuelta: null, motivo: 'sin_resultado', detalle: `${detalle}, pero no dice en qué parte` };
+    if (!this.env.GOOGLE_GEOCODING_API_KEY) return { resuelta: null, motivo: 'sin_clave', detalle };
+
+    const clave = `${pueblo.toLowerCase()}: ${consulta}`;
+    const enCache = await this.leerDeCache(clave);
+    if (enCache !== undefined) return { resuelta: enCache, motivo: 'cache', ...(enCache ? {} : { detalle }) };
+    const r = await this.preguntarAGoogle(consulta, 'direcciones', { pueblo, municipio });
+    if (r.motivo === 'google' || r.motivo === 'sin_resultado' || r.motivo === 'descartada') await this.guardarEnCache(clave, r.resuelta);
+    return r.resuelta ? r : { ...r, detalle: r.detalle ? `${detalle}. ${r.detalle}` : detalle };
+  }
+
+  /**
    * Una consulta a Google. Toda consulta de dirección pasa por aquí, y aquí
    * se anota como pagada.
    *
@@ -785,13 +930,16 @@ export class GeocodingService implements OnModuleInit {
   private async preguntarAGoogle(
     consulta: string,
     para: 'direcciones' | 'pruebas',
-    opciones: { limiteMs?: number; soloCruce?: boolean } = {},
+    opciones: { limiteMs?: number; soloCruce?: boolean; pueblo?: Pueblo; municipio?: MunicipioVecino } = {},
   ): Promise<Respuesta> {
     const espera = Math.min(GeocodingService.TIEMPO_LIMITE_MS, opciones.limiteMs ?? GeocodingService.TIEMPO_LIMITE_MS);
-    const caja = this.zones.boundingBox();
+    // En otro municipio la búsqueda se sesga hacia su casco (unos 3 km a la redonda), no hacia Sogamoso.
+    const centro = opciones.pueblo ? centroDelPueblo(opciones.pueblo) : null;
+    const caja = centro ? { south: centro.lat - 0.027, west: centro.lng - 0.027, north: centro.lat + 0.027, east: centro.lng + 0.027 } : this.zones.boundingBox();
+    const donde = opciones.pueblo && opciones.pueblo !== opciones.municipio ? `${opciones.pueblo}, ${opciones.municipio}` : (opciones.municipio ?? MUNICIPIO);
 
     const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
-    url.searchParams.set('address', `${consulta}, ${MUNICIPIO}, Boyacá, Colombia`);
+    url.searchParams.set('address', `${consulta}, ${donde}, Boyacá, Colombia`);
     url.searchParams.set('components', 'country:CO');
     url.searchParams.set('language', 'es');
     url.searchParams.set('region', 'co');
@@ -853,7 +1001,7 @@ export class GeocodingService implements OnModuleInit {
     // Google suele poner delante el municipio entero.
     for (const candidato of cuerpo.results ?? []) {
       if (opciones.soloCruce && !esUnCruce(candidato)) continue;
-      const point = this.comprobar(consulta, candidato);
+      const point = this.comprobar(consulta, candidato, opciones.municipio);
       if (point) {
         return {
           resuelta: {
@@ -930,6 +1078,8 @@ export class GeocodingService implements OnModuleInit {
       sin_resultado: 'sinResultado',
       descartada: 'descartadas',
       callejero: 'delCallejero',
+      // Las fuentes propias se cuentan juntas: lo que importa es que no se le pagó a Google.
+      dane: 'delCallejero',
     };
     const elegido = campo[motivo];
     if (elegido) void this.anotar({ [elegido]: 1 });
@@ -954,7 +1104,7 @@ export class GeocodingService implements OnModuleInit {
    * Devolver `null` deja la carrera «sin ubicar» y el agente le pide la
    * ubicación al cliente, que además es más precisa.
    */
-  private comprobar(consulta: string, candidato: GoogleResultado): Point | null {
+  private comprobar(consulta: string, candidato: GoogleResultado, vecino?: MunicipioVecino): Point | null {
     if (!candidato.geometry?.location) return null;
     const point: Point = { lat: candidato.geometry.location.lat, lng: candidato.geometry.location.lng };
     const tipos = candidato.types ?? [];
@@ -993,6 +1143,19 @@ export class GeocodingService implements OnModuleInit {
      * que en `cobertura` (02/12/2026): el rectángulo de la cobertura, que
      * decidía antes, deja pasar las franjas de los municipios vecinos.
      */
+    /*
+     * Una dirección de Nobsa o de Firavitoba (11/12/2026): el punto tiene que
+     * caer en ese municipio según el límite oficial. Lo que diga Google del
+     * municipio no basta: en los bordes se equivoca.
+     */
+    if (vecino) {
+      if (municipioVecinoDe(point) !== vecino) {
+        this.logger.warn({ consulta, point, vecino }, 'El geocodificador salió del municipio que nombró el cliente');
+        return null;
+      }
+      return point;
+    }
+
     const municipio = municipioDeResultados([candidato]);
     if (municipio) {
       if (!esElMunicipio(municipio)) {
@@ -1033,6 +1196,19 @@ export class GeocodingService implements OnModuleInit {
       // Igual: no guardar en caché solo cuesta una consulta más.
     }
   }
+}
+
+/**
+ * Lo que ubicaron el DANE y el mapa de calles, como respuesta del
+ * geocodificador. `exacta` es lo que ya entendía el resto del sistema: la
+ * puerta, y no un punto deducido.
+ */
+function conLasFuentes(u: PuntoUnido, nucleo: string): Respuesta {
+  const formatted = u.nivel === 'aproximada' ? `${nucleo} (aproximada: ${u.como})` : nucleo;
+  return {
+    resuelta: { point: u.point, formatted, exacta: u.nivel !== 'aproximada', nivel: u.nivel, fuente: u.fuente },
+    motivo: u.fuente === 'callejero' ? 'callejero' : 'dane',
+  };
 }
 
 /** Lo que ubicó el callejero, como respuesta del geocodificador. */

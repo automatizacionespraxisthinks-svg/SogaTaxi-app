@@ -44,8 +44,26 @@ const SEGUNDOS = opcion('segundos', 120);
 const CARRERAS_POR_MINUTO = opcion('carreras-por-minuto', 20);
 const POSICION_CADA_S = opcion('posicion-cada', 2);
 const CALENTAMIENTO_S = 20;
-/** De cada 10 ofertas, cuántas se intentan aceptar. */
-const GANAS_DE_ACEPTAR = 0.6;
+/**
+ * `--turnos 1`: la misma carga con el despacho por turnos encendido (etapa 2).
+ * Los conductores se enturnan en el barrio donde estén, sus teléfonos
+ * confirman cada oferta, y se vigila que ningún taxi tenga dos ofertas a la
+ * vez ni dos carreras. Al terminar deja el motor como estaba.
+ */
+const CON_TURNOS = opcion('turnos', 0) === 1;
+/** De cada 10 ofertas, cuántas se intentan aceptar. `--ganas 0.25` simula conductores que aceptan poco. */
+const GANAS_DE_ACEPTAR = (() => {
+  const i = process.argv.indexOf('--ganas');
+  const v = i > 0 ? Number(process.argv[i + 1]) : NaN;
+  return Number.isFinite(v) && v > 0 && v <= 1 ? v : 0.6;
+})();
+/**
+ * `--dura 45`: cada carrera tomada se da por terminada a los tantos segundos
+ * (más o menos un tercio) y el taxi vuelve a quedar libre. Sin esto, quien
+ * toma una carrera no vuelve a recibir en toda la prueba, y con pocos taxis
+ * la flota se acaba sola. La simulación interna (12/12/2026) lo usa.
+ */
+const DURA_S = opcion('dura', 0);
 
 /* ------------------------------------------------------------- medidas */
 
@@ -251,6 +269,12 @@ async function main(): Promise<void> {
   const memoria: number[] = [];
   let perdidasPorOtro = 0;
   let aceptadas = 0;
+  let motorDeAntes: string | null = null;
+  let enturnados = 0;
+  let masOfertasALaVez = 0;
+  let conDosCarreras = 0;
+  let ofertasDeTurno = 0;
+  let enLaCalle: { sin_taxi: number; buscando: number; metros: number | null; avisos: number | null; a_mas_de_1km: number } | null = null;
 
   console.log(`\nPrueba de carga contra ${BASE}`);
   console.log(`${CONDUCTORES} conductores · posición cada ${POSICION_CADA_S} s · ${CARRERAS_POR_MINUTO} carreras por minuto durante ${SEGUNDOS} s\n`);
@@ -292,6 +316,10 @@ async function main(): Promise<void> {
       socket.on('ride:offer', (oferta: { rideId?: string }) => {
         const rideId = oferta?.rideId;
         if (!rideId || !corriendo) return;
+        // Lo primero que hace el teléfono: confirmar que le llegó.
+        const { offerId, firma, turno } = oferta as { offerId?: string; firma?: string; turno?: unknown };
+        if (turno) ofertasDeTurno += 1;
+        if (CON_TURNOS && offerId && firma) void pedir(null, '/v1/driver/push/recibido', { cuerpo: { offerId, firma } });
         const carrera = carreras.get(rideId);
         if (carrera) {
           carrera.ofertas += 1;
@@ -311,6 +339,15 @@ async function main(): Promise<void> {
               c.carrera = rideId;
               const ganada = carreras.get(rideId);
               if (ganada) ganada.asignadaEn ??= performance.now();
+              if (DURA_S > 0) {
+                // El servicio termina y el taxi queda libre otra vez.
+                setTimeout(() => {
+                  if (!corriendo) return;
+                  void pedir(null, `/v1/rides/${rideId}/cancel`, { clave: true, cuerpo: { reason: 'Fin del servicio en la simulación' } }).then(() => {
+                    c.carrera = undefined;
+                  });
+                }, DURA_S * 1000 * (0.67 + Math.random() * 0.66));
+              }
             } else if (r.estado === 409) {
               perdidasPorOtro += 1;
             }
@@ -327,6 +364,17 @@ async function main(): Promise<void> {
       });
     });
     console.log(`   ${conectados} sockets conectados`);
+
+    if (CON_TURNOS) {
+      const ajustes = await pedir(null, '/v1/admin/dispatch', { sesion: sesionVigia });
+      // Si una corrida anterior se cortó con el motor prendido, el de antes es el que ella guardó.
+      const guardado = await redis.get('tax:carga:motor-de-antes');
+      motorDeAntes = guardado ?? (ajustes.cuerpo.turnos as { motor?: string } | undefined)?.motor ?? 'actual';
+      await redis.set('tax:carga:motor-de-antes', motorDeAntes, 'EX', 7 * 24 * 3600);
+      const prender = await pedir(null, '/v1/admin/dispatch/motor', { sesion: sesionVigia, metodo: 'PATCH', cuerpo: { motor: 'turnos' } });
+      if (prender.estado !== 200) throw new Error(`No se pudo prender el despacho por turnos (${prender.estado})`);
+      console.log('   Despacho por turnos encendido para esta prueba');
+    }
 
     console.log(`3. Solo posiciones, ${CALENTAMIENTO_S} s (la flota esperando)…`);
     for (const c of dentro) {
@@ -351,6 +399,30 @@ async function main(): Promise<void> {
         if (rss) memoria.push(rss);
       });
     }, 5_000);
+    let vigiaDeOfertas: NodeJS.Timeout | undefined;
+    if (CON_TURNOS) {
+      // Con la primera ubicación ya mandada, cada uno se enturna donde esté.
+      await esperar(Math.min(CALENTAMIENTO_S, POSICION_CADA_S + 2) * 1000);
+      await porTandas(dentro, 20, async (c) => {
+        const r = await pedir(null, '/v1/driver/turno/entrar', { token: c.token, cuerpo: {} });
+        if (r.estado >= 200 && r.estado < 300) enturnados += 1;
+      });
+      const colas = await db.query<{ n: number }>(`select count(distinct cola_id)::int n from turnos`);
+      console.log(`   ${enturnados} conductores enturnados en ${colas.rows[0]?.n ?? 0} colas`);
+      vigiaDeOfertas = setInterval(() => {
+        void db
+          .query<{ n: number }>(
+            `select coalesce(max(n), 0)::int n from (
+               select count(*) n from ride_offers
+                where response = 'pending' and revoked_at is null and expires_at > now()
+                group by driver_id) x`,
+          )
+          .then((r) => {
+            masOfertasALaVez = Math.max(masOfertasALaVez, r.rows[0]?.n ?? 0);
+          })
+          .catch(() => undefined);
+      }, 1_000);
+    }
     await esperar(CALENTAMIENTO_S * 1000);
 
     console.log(`4. Hora pico: ${CARRERAS_POR_MINUTO} carreras por minuto durante ${SEGUNDOS} s…`);
@@ -381,8 +453,35 @@ async function main(): Promise<void> {
     console.log('5. Se deja de pedir; las últimas terminan de asignarse (30 s)…');
     await esperar(30_000);
     clearInterval(vigia);
+    if (vigiaDeOfertas) clearInterval(vigiaDeOfertas);
+    // Antes de limpiar: ¿algún taxi quedó con dos carreras vivas?
+    const dobles = await db.query<{ n: number }>(
+      `select count(*)::int n from (
+         select driver_id from rides
+          where id = any($1) and driver_id is not null and status in ('ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS')
+          group by driver_id having count(*) > 1) x`,
+      [[...carreras.keys()]],
+    );
+    conDosCarreras = dobles.rows[0]?.n ?? 0;
+    // Lo que le importa al cliente, antes de que la limpieza cancele todo.
+    const ids = [...carreras.keys()];
+    const calle = await db.query<{ sin_taxi: number; buscando: number; metros: number | null; avisos: number | null; a_mas_de_1km: number }>(
+      `select
+         (select count(*)::int from rides r where r.id = any($1) and r.status in ('UNASSIGNED', 'CANCELLED') and not exists (select 1 from ride_offers o where o.ride_id = r.id and o.response = 'accepted')) as sin_taxi,
+         (select count(*)::int from rides r where r.id = any($1) and r.status in ('PENDING', 'NOTIFIED')) as buscando,
+         (select round(percentile_cont(0.5) within group (order by distance_km * 1000)) from ride_offers where ride_id = any($1) and response = 'accepted') as metros,
+         (select percentile_cont(0.5) within group (order by n) from (select count(*) n from ride_offers where ride_id = any($1) group by ride_id) x) as avisos,
+         (select count(*)::int from ride_offers where ride_id = any($1) and response = 'accepted' and distance_km > 1) as a_mas_de_1km`,
+      [ids],
+    );
+    enLaCalle = calle.rows[0] ?? null;
   } finally {
     corriendo = false;
+    if (motorDeAntes) {
+      const vuelta = await pedir(null, '/v1/admin/dispatch/motor', { sesion: sesionVigia, metodo: 'PATCH', cuerpo: { motor: motorDeAntes } });
+      if (vuelta.estado === 200) await redis.del('tax:carga:motor-de-antes').catch(() => undefined);
+      else console.error('   No se pudo devolver el motor del despacho: la próxima corrida lo intenta de nuevo.');
+    }
     await db.query('delete from sessions where user_id = $1', [vigilante]).catch(() => undefined);
     await db.query('delete from users where id = $1', [vigilante]).catch(() => undefined);
     for (const c of flota) if (c.reloj) clearInterval(c.reloj);
@@ -425,6 +524,12 @@ async function main(): Promise<void> {
   console.log(`Carreras creadas: ${lista.length} · con oferta entregada: ${conOferta.length} · aceptadas: ${asignadas.length}`);
   console.log(`De crear a la primera oferta en un teléfono: p50 ${hastaOferta.percentil(50)} ms · p95 ${hastaOferta.percentil(95)} ms · máx ${hastaOferta.percentil(100)} ms`);
   console.log(`De crear a asignada (incluye 1 a 4 s del conductor): p50 ${hastaAsignada.percentil(50)} ms · p95 ${hastaAsignada.percentil(95)} ms`);
+  if (enLaCalle) {
+    console.log(
+      `Para el cliente: sin taxi ${enLaCalle.sin_taxi} · todavía buscando al cortar ${enLaCalle.buscando} · taxi que la tomó a ${enLaCalle.metros ?? '—'} m (mediana) · a más de 1 km: ${enLaCalle.a_mas_de_1km} · avisos por carrera ${enLaCalle.avisos ?? '—'} (mediana)`,
+    );
+  }
+  console.log(`Supuestos: aceptan ${Math.round(GANAS_DE_ACEPTAR * 100)} de cada 100 ofertas · ${DURA_S > 0 ? `cada servicio dura unos ${DURA_S} s` : 'quien toma una carrera no vuelve a quedar libre'} · despacho ${CON_TURNOS ? 'por turnos' : 'de rondas'}`);
   console.log(`Aceptaciones ganadas: ${aceptadas} · perdidas porque otro la tomó antes: ${perdidasPorOtro}`);
   console.log(`Estado final en la base (tras cancelar): ${finales.rows.map((r) => `${r.status} ${r.n}`).join(' · ') || '—'}`);
   if (memoria.length > 0) console.log(`Memoria de la API: de ${Math.min(...memoria)} a ${Math.max(...memoria)} MB`);
@@ -435,6 +540,20 @@ async function main(): Promise<void> {
   console.log(`Posiciones: ${posiciones} (${porSegundo} por segundo) · fallidas: ${fallosPosicion}`);
 
   const problemas: string[] = [];
+  if (CON_TURNOS) {
+    const sancionados = await db.query<{ n: number }>(
+      `select count(*)::int n from drivers where es_prueba and code ~ '^9[0-9]{3}$' and motivo_suspension like 'Automática: no aceptó su turno%' and suspendido_hasta > now()`,
+    );
+    console.log(
+      `Turnos: ${enturnados} enturnados al empezar · ofertas de turno recibidas: ${ofertasDeTurno} · en pausa por no aceptar su turno: ${sancionados.rows[0]?.n ?? 0}`,
+    );
+    console.log(`Máximo de ofertas vivas a la vez en un mismo taxi: ${masOfertasALaVez} · taxis con dos carreras: ${conDosCarreras}`);
+    if (masOfertasALaVez > 1) problemas.push(`un taxi llegó a tener ${masOfertasALaVez} ofertas a la vez`);
+    if (conDosCarreras > 0) problemas.push(`${conDosCarreras} taxis quedaron con dos carreras`);
+    if (ofertasDeTurno === 0) problemas.push('ninguna oferta salió por turno');
+    await db.query(`update drivers set suspendido_hasta = null, motivo_suspension = null where es_prueba and code ~ '^9[0-9]{3}$'`).catch(() => undefined);
+    await db.query(`delete from turnos where driver_id in (select id from drivers where es_prueba and code ~ '^9[0-9]{3}$')`).catch(() => undefined);
+  }
   if (posiciones > 0 && fallosPosicion / posiciones > 0.01) problemas.push('más del 1 % de las posiciones falló');
   if (medidas.posicionConCarreras.percentil(95) > 500) problemas.push('el p95 de posición en hora pico pasa de 500 ms');
   if (medidas.crearCarrera.fallos > 0) problemas.push(`${medidas.crearCarrera.fallos} carreras no se pudieron crear`);

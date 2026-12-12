@@ -31,6 +31,7 @@ import { WAHA_STATUS_LABEL, WAHA_STATUS_TONE, formatTime, type Permiso, type Sta
 import { Banner, Button, LiveDot, StatusPill, cn, spring, transition, useToast } from '@tax/ui';
 import { actions, useLive, type AlertaRecibida } from '../live/store';
 import { api } from '../api/client';
+import { Emergencias } from '../components/Emergencias';
 import { usePuede, useSesion } from '../api/queries';
 import { useAlLlegarMensaje, useConversaciones } from '../api/mensajes';
 import { useAgenda } from '../api/documentos';
@@ -88,6 +89,20 @@ const TITLES: Record<string, string> = {
   '/sistema': 'Sistema',
 };
 
+/** Menos de 768 px de ancho: celular, o tableta de pie. */
+function usePantallaEstrecha(): boolean {
+  const consulta = '(max-width: 767px)';
+  const [estrecha, setEstrecha] = useState(() => typeof window !== 'undefined' && window.matchMedia(consulta).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(consulta);
+    const alCambiar = () => setEstrecha(mq.matches);
+    alCambiar();
+    mq.addEventListener('change', alCambiar);
+    return () => mq.removeEventListener('change', alCambiar);
+  }, []);
+  return estrecha;
+}
+
 export function AppShell({ children, userName }: { children: ReactNode; userName: string }) {
   const [collapsed, setCollapsed] = useState(false);
   const location = useLocation();
@@ -97,11 +112,18 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
    * operadora lo abre a mano estando ahí, se respeta.
    */
   const enNueva = location.pathname === '/nueva';
+  /*
+   * En celular o tableta de pie pasa lo mismo en todas las páginas
+   * (11/12/2026): el menú abierto se comía la pantalla. Arranca en íconos y,
+   * si se abre, se vuelve a recoger al cambiar de página.
+   */
+  const estrecha = usePantallaEstrecha();
+  const recogerSolo = enNueva || estrecha;
   const [abiertoEnNueva, setAbiertoEnNueva] = useState(false);
   useEffect(() => {
-    if (!enNueva) setAbiertoEnNueva(false);
-  }, [enNueva]);
-  const recogido = enNueva ? !abiertoEnNueva : collapsed;
+    if (!enNueva || estrecha) setAbiertoEnNueva(false);
+  }, [enNueva, estrecha, location.pathname]);
+  const recogido = recogerSolo ? !abiertoEnNueva : collapsed;
   const connected = useLive((s) => s.connected);
   const unassigned = useLive((s) => s.rides.filter((r) => r.status === 'UNASSIGNED').length);
   const pending = useLive((s) => s.rides.filter((r) => r.status === 'PENDING' || r.status === 'NOTIFIED').length);
@@ -131,13 +153,15 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
     <div className="flex h-dvh overflow-hidden bg-canvas">
       <Sidebar
         collapsed={recogido}
-        onToggle={() => (enNueva ? setAbiertoEnNueva((a) => !a) : setCollapsed((c) => !c))}
+        onToggle={() => (recogerSolo ? setAbiertoEnNueva((a) => !a) : setCollapsed((c) => !c))}
         pending={pending}
         sinTaxi={unassigned}
         userName={userName}
       />
 
       <div className="relative flex min-w-0 flex-1 flex-col">
+        {/* La emergencia va encima de todo, en cualquier página (pantalla 8). */}
+        <Emergencias />
         <TopBar title={title} />
 
         <AnimatePresence>
@@ -676,7 +700,7 @@ function TopBar({ title }: { title: string }) {
   }, []);
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-transparent bg-brand px-5">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-transparent bg-brand px-3 sm:gap-4 sm:px-5">
       <div className="flex min-w-0 items-baseline gap-3">
         <h1 className="truncate text-title font-semibold text-on-brand">{title}</h1>
         <span className="hidden text-caption text-on-brand-muted sm:inline">
@@ -694,8 +718,9 @@ function TopBar({ title }: { title: string }) {
               className="flex items-center gap-1.5 rounded-md bg-on-brand px-3 py-1.5 text-base font-semibold text-brand shadow-sm transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-on-brand"
             >
               <Plus className="size-4" />
-              Nueva carrera
-              <kbd className="ml-1 rounded border border-current px-1 text-micro font-medium opacity-70">F2</kbd>
+              <span className="hidden sm:inline">Nueva carrera</span>
+              <span className="sm:hidden">Nueva</span>
+              <kbd className="ml-1 hidden rounded border border-current px-1 text-micro font-medium opacity-70 sm:inline">F2</kbd>
             </button>
           </>
         ) : null}

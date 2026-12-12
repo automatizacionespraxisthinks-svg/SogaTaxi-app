@@ -33,6 +33,8 @@ export const ERROR_CODES = {
   ZONE_OVERLAP: 'La zona se monta sobre otra',
   NAME_TAKEN: 'Ya existe otro con ese nombre',
   KEYWORD_TAKEN: 'Esa palabra clave ya es de otro lugar',
+  /* Direcciones guardadas por la oficina: el panel avisa y deja confirmar. */
+  FAR_FROM_SOURCES: 'El punto queda lejos de donde las fuentes ubican esa dirección',
 
   /*
    * Segundo factor (§8.1). Son tres situaciones distintas y el panel tiene
@@ -71,6 +73,7 @@ export const ERROR_CODES = {
   OFFER_NOT_VALID: 'La oferta venció o fue revocada',
   DRIVER_BUSY: 'El conductor ya tiene una carrera activa',
   DRIVER_OFF_SHIFT: 'El conductor no tiene un turno abierto',
+  CANNOT_QUEUE: 'No se puede enturnar ahora',
   /* La PWA ramifica por este: muestra hasta cuándo, no «PIN incorrecto». */
   DRIVER_SUSPENDED: 'El conductor está suspendido',
   /* Licencia, SOAT o técnico-mecánica vencidos, con el bloqueo activado. */
@@ -81,6 +84,8 @@ export const ERROR_CODES = {
   RIDE_TOO_SHORT: 'Todavía no ha pasado el tiempo mínimo para finalizar',
   /* El nombre de WhatsApp no sirve y el agente no preguntó el nombre (21/11/2026). */
   MISSING_CUSTOMER_NAME: 'Falta el nombre del cliente',
+  /* La dirección no se pudo ubicar y todavía hay que preguntarle al cliente (11/12/2026). */
+  PICKUP_NOT_LOCATED: 'No se pudo ubicar la recogida: hay que preguntarle al cliente',
 
   INTERNAL: 'Error interno',
 } as const;
@@ -90,6 +95,7 @@ export type ErrorCode = keyof typeof ERROR_CODES;
 const STATUS_BY_CODE: Record<ErrorCode, HttpStatus> = {
   MISSING_LOCATION: HttpStatus.UNPROCESSABLE_ENTITY,
   MISSING_CUSTOMER_NAME: HttpStatus.UNPROCESSABLE_ENTITY,
+  PICKUP_NOT_LOCATED: HttpStatus.UNPROCESSABLE_ENTITY,
   OUT_OF_COVERAGE: HttpStatus.UNPROCESSABLE_ENTITY,
   RIDE_ALREADY_ACTIVE: HttpStatus.CONFLICT,
   MAX_ACTIVE_RIDES: HttpStatus.CONFLICT,
@@ -105,6 +111,7 @@ const STATUS_BY_CODE: Record<ErrorCode, HttpStatus> = {
   ZONE_OVERLAP: HttpStatus.CONFLICT,
   NAME_TAKEN: HttpStatus.CONFLICT,
   KEYWORD_TAKEN: HttpStatus.CONFLICT,
+  FAR_FROM_SOURCES: HttpStatus.CONFLICT,
 
   TOTP_REQUIRED: HttpStatus.UNAUTHORIZED,
   TOTP_INVALID: HttpStatus.UNAUTHORIZED,
@@ -125,6 +132,7 @@ const STATUS_BY_CODE: Record<ErrorCode, HttpStatus> = {
   OFFER_NOT_VALID: HttpStatus.GONE,
   DRIVER_BUSY: HttpStatus.CONFLICT,
   DRIVER_OFF_SHIFT: HttpStatus.CONFLICT,
+  CANNOT_QUEUE: HttpStatus.CONFLICT,
   DRIVER_SUSPENDED: HttpStatus.FORBIDDEN,
   DOCUMENTS_EXPIRED: HttpStatus.FORBIDDEN,
   DRIVER_NO_ELECTRONIC_PAYMENT: HttpStatus.CONFLICT,

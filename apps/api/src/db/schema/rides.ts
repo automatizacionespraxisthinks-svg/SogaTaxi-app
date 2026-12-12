@@ -1,5 +1,5 @@
 import { relations, sql } from 'drizzle-orm';
-import type { MedioDePago, Servicio, WaveLogEntry } from '@tax/shared';
+import type { EtapaDeBusqueda, MedioDePago, NivelDeRecogida, Servicio, WaveLogEntry } from '@tax/shared';
 import {
   boolean,
   doublePrecision,
@@ -18,6 +18,37 @@ import { bytea } from './bytea';
 import { zones } from './geo';
 import { users } from './identity';
 import { offerResponse, rideStatus, transitionActor, vehicleType } from './enums';
+
+/**
+ * Por dónde va la búsqueda de taxi de una carrera con el despacho por turnos
+ * (etapa 2, 11/12/2026). Se guarda en la carrera para que un reinicio del
+ * servidor la retome donde iba.
+ */
+export interface EstadoDeBusqueda {
+  etapa: EtapaDeBusqueda;
+  /** Contador de pasos del intento: es lo que identifica cada temporizador. */
+  paso: number;
+  /** La cola del punto de recogida; null si no cae en ninguna o el punto no se sabe. */
+  colaId: string | null;
+  /** Ya se avisó a los libres que estaban al lado. */
+  alLadoHecho: boolean;
+  /** El enturnado al que se llamó en el paso en curso: solo él tiene la oferta. */
+  llamado: string | null;
+  /** Turnos llamados que cuentan para el tope. */
+  turnosLlamados: number;
+  /** Llamados a los que la oferta no les llegó: no cuentan. */
+  turnosSinSenal: number;
+  /** En la cercanía, hasta qué distancia se ha avisado, en metros. */
+  radioM: number | null;
+  /** A cuántos se les ha ofrecido en esta vuelta. */
+  avisados: number;
+  /** Ya se avisó a los más cercanos que existan. */
+  lejanosHecho: boolean;
+  /** Cuándo empezó esta vuelta. */
+  vueltaDesde: string;
+  /** Cuándo terminó la primera vuelta: desde ahí cuentan los minutos antes de cancelar. */
+  primeraVueltaEn: string | null;
+}
 
 /**
  * Secuencia del código legible R-2026-004812.
@@ -118,6 +149,18 @@ export const rides = pgTable(
      */
     pickupSource: text('pickup_source').$type<'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar'>(),
     /**
+     * Qué tanto se le cree a ese punto (11/12/2026): ver `NivelDeRecogida`.
+     * Nulo en las carreras anteriores; ahí vale lo que diga `pickupSource`.
+     */
+    pickupNivel: text('pickup_nivel').$type<NivelDeRecogida>(),
+    /**
+     * Si el taxi estaba detenido al marcar «Llegué» (11/12/2026): sus últimas
+     * posiciones guardadas quedan junto al punto de la marca. Un «Llegué»
+     * marcado andando no enseña dónde es la recogida. Nulo si no se supo
+     * (carreras anteriores, o sin posiciones en esos segundos).
+     */
+    llegoDetenido: boolean('llego_detenido'),
+    /**
      * El enlace de ubicación que mandó el cliente, tal cual. El botón «Ir con
      * Maps» de la PWA abre este mismo enlace. Solo se guarda si es de un
      * servicio de mapas; nulo si el cliente no compartió ubicación.
@@ -197,6 +240,12 @@ export const rides = pgTable(
     notes: text('notes'),
     /** Oleada de despacho en curso (§5.2). */
     wave: integer('wave'),
+    /**
+     * Con el despacho por turnos (etapa 2, 11/12/2026): la cola del punto de
+     * recogida y por dónde va la búsqueda. Nulo con el despacho de rondas.
+     */
+    colaId: text('cola_id'),
+    despachoTurnos: jsonb('despacho_turnos').$type<EstadoDeBusqueda>(),
     /**
      * Cada oleada que se lanzo, con su radio, su vencimiento y cuantos
      * conductores encontro. Las que no hallaron a nadie no dejan ofertas, y
@@ -353,6 +402,14 @@ export const rideOffers = pgTable(
     aviso: text('aviso'),
     avisoEnviadoAt: timestamp('aviso_enviado_at', { withTimezone: true }),
     recibidaAt: timestamp('recibida_at', { withTimezone: true }),
+    /**
+     * Con el despacho por turnos (etapa 2, 11/12/2026):
+     *  - deTurno: la cola en la que estaba enturnado cuando se le llamó por
+     *    su turno. Solo esa oferta obliga: si no la acepta, sale de la cola.
+     *  - recordatorios: cuántas veces se le ha recordado (máximo 3).
+     */
+    deTurno: text('de_turno'),
+    recordatorios: integer('recordatorios').notNull().default(0),
   },
   (table) => [
     index('ride_offers_ride_idx').on(table.rideId, table.wave),
@@ -443,6 +500,97 @@ export const ridePhotos = pgTable('ride_photos', {
   source: text('source').$type<'enlace' | 'archivo'>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Direcciones con problemas (11/12/2026, estándar de direcciones §6).
+ *
+ * Toda dirección escrita que quede «aproximada» o «en duda» se anota sola
+ * aquí, una fila por dirección, con las veces que se ha pedido. Es la lista
+ * que la oficina revisa cuando tenga tiempo: no detiene ninguna carrera.
+ * Las direcciones precisas no se anotan.
+ */
+export const direccionesConProblemas = pgTable(
+  'direcciones_con_problemas',
+  {
+    id: uuid('id').primaryKey(),
+    /** `claveDeDireccion`: con ella dos maneras de escribir lo mismo son una fila. */
+    clave: text('clave').notNull(),
+    /** La dirección en forma estándar: el núcleo, o el texto limpio si no tiene nomenclatura. */
+    direccion: text('direccion').notNull(),
+    conNomenclatura: boolean('con_nomenclatura').notNull(),
+    /** El barrio, cuando se conozca (lo llenará la comprobación contra el barrio). */
+    barrio: text('barrio'),
+    /**
+     * Por qué está en la lista. `recogida_lejos`: el sistema la ubica con
+     * precisión, pero los conductores recogen a más de 150 m de ese punto
+     * (estándar §11); solo se muestra cuando son dos conductores distintos.
+     */
+    nivel: text('nivel').$type<'aproximada' | 'en_duda' | 'recogida_lejos'>().notNull(),
+    /** El punto sugerido, si hay alguno. */
+    lat: doublePrecision('lat'),
+    lng: doublePrecision('lng'),
+    /**
+     * De quién es ese punto: de las fuentes (DANE, mapa), de un cliente que
+     * compartió su ubicación con esa misma dirección escrita, o de un
+     * conductor que recogió ahí con el taxi detenido. Es una sugerencia:
+     * nada de esto se usa para ubicar hasta que la oficina lo guarde.
+     */
+    sugeridoPor: text('sugerido_por').$type<'fuentes' | 'cliente' | 'conductor'>(),
+    /** Los conductores que recogieron lejos del punto, sin repetir. */
+    conductoresLejos: jsonb('conductores_lejos').$type<string[]>().notNull().default([]),
+    /**
+     * Un conductor avisó desde la aplicación que estaba mal ubicada (etapa 3,
+     * pantalla 4). Con eso basta para que la oficina la vea: no espera al
+     * segundo conductor.
+     */
+    conductorAviso: boolean('conductor_aviso').notNull().default(false),
+    /** Cómo se dedujo ese punto («esquina por la vía que cruza»…). */
+    ubicadaComo: text('ubicada_como'),
+    /** Por qué no se ubicó, tal como lo dice el geocodificador. */
+    motivo: text('motivo'),
+    veces: integer('veces').notNull().default(1),
+    /** La última carrera que la pidió: de ella sale lo que escribió el cliente. */
+    ultimaCarreraId: uuid('ultima_carrera_id').references(() => rides.id, { onDelete: 'set null' }),
+    primeraVez: timestamp('primera_vez', { withTimezone: true }).notNull().defaultNow(),
+    ultimaVez: timestamp('ultima_vez', { withTimezone: true }).notNull().defaultNow(),
+    /** Cuándo salió de la lista: el sistema ya la ubica con precisión. Nulo mientras siga por revisar. */
+    resueltaEn: timestamp('resuelta_en', { withTimezone: true }),
+    /** Cuándo la descartó la oficina («mi casa» no es una dirección). No vuelve a la lista aunque se pida otra vez. */
+    descartadaEn: timestamp('descartada_en', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('direcciones_con_problemas_clave_key').on(table.clave),
+    index('direcciones_con_problemas_lista_idx').on(table.resueltaEn, table.veces),
+  ],
+);
+
+/**
+ * Direcciones guardadas por la oficina (11/12/2026, estándar §8).
+ *
+ * La operadora marca en el mapa dónde queda una dirección y desde ahí toda
+ * carrera que la pida sale a ese punto. Es la fuente de más confianza después
+ * de la ubicación que comparte el cliente, y no se borra al actualizar el
+ * DANE ni el mapa de calles. Quién y cuándo queda aquí; el historial de
+ * correcciones, en la bitácora.
+ */
+export const direccionesFijadas = pgTable(
+  'direcciones_fijadas',
+  {
+    id: uuid('id').primaryKey(),
+    /** `claveDeDireccion`, la misma del registro de direcciones con problemas. */
+    clave: text('clave').notNull(),
+    direccion: text('direccion').notNull(),
+    conNomenclatura: boolean('con_nomenclatura').notNull(),
+    lat: doublePrecision('lat').notNull(),
+    lng: doublePrecision('lng').notNull(),
+    nota: text('nota'),
+    guardadaPorId: uuid('guardada_por_id'),
+    guardadaPorNombre: text('guardada_por_nombre').notNull(),
+    creadaEn: timestamp('creada_en', { withTimezone: true }).notNull().defaultNow(),
+    actualizadaEn: timestamp('actualizada_en', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('direcciones_fijadas_clave_key').on(table.clave)],
+);
 
 export const ridesRelations = relations(rides, ({ one, many }) => ({
   customer: one(customers, { fields: [rides.customerId], references: [customers.id] }),

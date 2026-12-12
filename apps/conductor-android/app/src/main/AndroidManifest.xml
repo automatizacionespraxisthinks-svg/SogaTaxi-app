@@ -9,8 +9,9 @@
          app en pantalla, pero si Android revive el servicio con la app cerrada
          —o en Xiaomi y OPPO, que cortan más— la ubicación se pierde. Con
          «todo el tiempo» el servicio conserva el GPS en esos casos. Igual el
-         GPS solo se lee con el turno abierto (ver TurnoService). La app no va
-         a Play Store, así que no aplica su revisión de este permiso. -->
+         GPS solo se lee con el turno abierto (ver TurnoService). La app va a
+         Play Store (10/12/2026): antes de pedir el permiso muestra el aviso
+         de para qué es (`AvisoDeUbicacion`) y la política de privacidad. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
@@ -26,10 +27,23 @@
     <!-- Retomar el turno al prender el celular (ArranqueReceiver). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Fuera de la optimización de batería: sin esto Xiaomi, Samsung y
-         compañía matan el servicio. Google Play lo restringe; en distribución
-         privada se puede pedir. -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- El botón flotante (etapa 3, 11/12/2026): el logo con el puesto del
+         conductor encima de Maps o WhatsApp mientras el turno está abierto.
+         El conductor lo permite en «Mostrar sobre otras aplicaciones»; sin
+         ese permiso no se muestra y lo demás funciona igual. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- REQUEST_IGNORE_BATTERY_OPTIMIZATIONS ya no se pide (11/12/2026):
+         Google Play lo restringe. La app lleva al conductor a la lista de
+         batería del teléfono para que él mismo la saque de la optimización. -->
+
+    <!-- La voz de la oferta usa el motor de voz del teléfono; desde Android 11
+         hay que declarar que se le va a hablar. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <!-- Sin respaldo ni copia a otro teléfono (03/12/2026). Desde Android 12,
          allowBackup="false" ya no frena la copia directa de un celular a

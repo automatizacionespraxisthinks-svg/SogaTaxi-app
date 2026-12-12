@@ -51,7 +51,11 @@ data class Carrera(
     val fotoEn: String? = null,
     /** El último cambio de la dirección; no se guarda en el teléfono, lo dice la API. */
     val cambio: CambioDireccion? = null,
-    /** El punto salió de la dirección escrita, no de la ubicación del cliente (03/12/2026). */
+    /**
+     * El punto es aproximado (03/12/2026). Desde el 11/12/2026 lo dice la API
+     * con `pickupNivel`, y una dirección escrita bien ubicada ya no lo es; si
+     * la API no lo manda, vale la regla de antes: toda dirección escrita.
+     */
     val aproximado: Boolean = false,
 ) {
     val tienePunto: Boolean get() = lat != null && lng != null
@@ -98,7 +102,7 @@ data class Carrera(
                 telefono = j.texto("customerPhone"),
                 abordoDesde = instanteMs(j.texto("startedAt")) ?: j.largo("startedAtMs"),
                 fotoEn = j.texto("pickupPhotoAt"),
-                aproximado = j.texto("pickupSource") == "geocodificada",
+                aproximado = j.texto("pickupNivel")?.let { it == "aproximada" } ?: (j.texto("pickupSource") == "geocodificada"),
                 cambio = j.objeto("cambioDeDireccion")?.let { c ->
                     val id = c.texto("id") ?: return@let null
                     CambioDireccion(id, c.texto("tipo").orEmpty(), c.texto("antes"), c.texto("nuevo").orEmpty())

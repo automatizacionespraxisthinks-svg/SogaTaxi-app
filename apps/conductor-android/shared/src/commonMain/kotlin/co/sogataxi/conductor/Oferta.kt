@@ -36,6 +36,19 @@ data class OfertaDeCarrera(
     val ronda: Int = 1,
     /** Solo llegan al recuperar una oferta viva: el aviso de la oferta no las trae. */
     val notas: String? = null,
+    /**
+     * Del despacho por turnos (etapa 3): la pantalla cambia de textos. Una
+     * oficina sin turnos no lo manda y la oferta se ve como siempre.
+     */
+    val porTurnos: Boolean = false,
+    /** El barrio del cliente: lo que dice la voz. */
+    val barrio: String? = null,
+    /** El punto es aproximado: que se guíe por la dirección escrita. */
+    val aproximado: Boolean = false,
+    /** Le llega por su turno en la cola: si no la acepta, sale de la cola. */
+    val turno: TurnoDeLaOferta? = null,
+    /** Está enturnado y le llega por cercanía: conserva su puesto. */
+    val conservaPuesto: Boolean = false,
 ) {
     companion object {
         fun deJson(json: JsonObject) = OfertaDeCarrera(
@@ -54,7 +67,7 @@ data class OfertaDeCarrera(
             firma = json.texto("firma"),
             urgente = json.booleano("urgente"),
             ronda = (json.entero("wave") ?: 1).coerceIn(1, 4),
-        )
+        ).conLoDeTurnos(json)
 
         /** Una oferta inventada para probar la alerta sin la oficina. */
         fun deMentira() = OfertaDeCarrera(
@@ -68,8 +81,27 @@ data class OfertaDeCarrera(
             etaMin = 4,
             venceEn = ahoraMs() + 30_000,
             prueba = true,
+            porTurnos = true,
+            barrio = "Centro",
         )
     }
+}
+
+/** Lo que pierde si no acepta su turno: el puesto y, si la empresa lo fijó, unos minutos en pausa. */
+data class TurnoDeLaOferta(val cola: String, val puesto: Int, val sancionMin: Int)
+
+/** Lo que el despacho por turnos añade a la oferta, venga del socket o de `/me`. */
+fun OfertaDeCarrera.conLoDeTurnos(json: JsonObject): OfertaDeCarrera {
+    if (!json.booleano("porTurnos")) return this
+    return copy(
+        porTurnos = true,
+        barrio = json.texto("barrio"),
+        aproximado = json.booleano("aproximado"),
+        turno = json.objeto("turno")?.let { t ->
+            TurnoDeLaOferta(t.texto("cola").orEmpty(), t.entero("puesto") ?: 1, t.entero("sancionMin") ?: 0)
+        },
+        conservaPuesto = json.booleano("conservaPuesto"),
+    )
 }
 
 /**
@@ -185,6 +217,7 @@ object Ofertas {
             Diagnostico.evento("Oferta ${oferta.codigo}: ${oferta.recogida}")
             plataforma.sonarAlarma()
             plataforma.presentarOferta(oferta)
+            anunciar(oferta)
         }
 
         vencimiento?.cancel()
@@ -204,11 +237,40 @@ object Ofertas {
         return true
     }
 
+    private var anuncio: Job? = null
+
+    /**
+     * La voz y el segundo aviso (etapa 3, pantalla 3): al llegar dice el
+     * barrio y la distancia, para decidir sin mirar; a los 5 segundos el
+     * sonido se repite y lo dice otra vez. Solo en las ofertas del despacho
+     * por turnos: con la oficina de hoy suena como siempre.
+     */
+    private fun anunciar(oferta: OfertaDeCarrera) {
+        anuncio?.cancel()
+        if (!oferta.porTurnos && !oferta.prueba) return
+        val frase = fraseDeLaOferta(oferta)
+        anuncio = escena.launch {
+            // El sonido propio dura 3 s: la voz entra cuando termina.
+            delay(1_200)
+            plataforma.decir(frase)
+            delay(3_800)
+            if (actual.value?.rideId != oferta.rideId || aceptandoFlujo.value == oferta.rideId) return@launch
+            if (oferta.venceEn - ahoraMs() < 2_000) return@launch
+            plataforma.callarAlarma()
+            plataforma.sonarAlarma()
+            delay(1_200)
+            if (actual.value?.rideId == oferta.rideId) plataforma.decir(frase)
+        }
+    }
+
     /** Quita la oferta de la pantalla: la retiró la oficina, venció o ya se contestó. */
     fun retirar(rideId: String, motivo: String) {
         if (actual.value?.rideId != rideId) return
         actual.value = null
+        anuncio?.cancel()
+        anuncio = null
         plataforma.callarAlarma()
+        plataforma.callarVoz()
         plataforma.retirarOferta()
         Diagnostico.evento(motivo)
         // Al final: si quien llama es el propio vencimiento, cancelarlo antes
@@ -223,7 +285,9 @@ object Ofertas {
         // no manda otro «aceptar»: el segundo respondía «no se pudo» aunque
         // el primero sí hubiera entrado.
         if (aceptandoFlujo.value == rideId) return
+        anuncio?.cancel()
         plataforma.callarAlarma()
+        plataforma.callarVoz()
         if (oferta.prueba) {
             retirar(rideId, "Prueba aceptada (no se llamó a la API)")
             return alTerminar(null)

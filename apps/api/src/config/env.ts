@@ -86,6 +86,18 @@ const envSchema = z.object({
    */
   GOOGLE_GEOCODING_API_KEY: z.string().min(20).optional(),
 
+  /**
+   * Ubicación híbrida (11/12/2026, método aprobado el 10/12): una dirección
+   * con nomenclatura se ubica con las direcciones del DANE y el mapa de
+   * calles, y Google queda solo para los sitios con nombre. Viene encendida;
+   * en `false` las direcciones vuelven a ubicarse como antes (mapa de calles
+   * y Google), por si hay que regresar de emergencia.
+   */
+  UBICACION_HIBRIDA: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((valor) => valor === 'true'),
+
   /*
    * Carreras sin conductor (19/11/2026). Agotadas las oleadas, el sistema la
    * relanza solo tantas veces como diga RELANZAMIENTOS_AUTOMATICOS, esperando
@@ -174,6 +186,12 @@ const envSchema = z.object({
    * en segundo plano, se puede bajar.
    */
   POSITION_OLEADA1_MAX_AGE_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
+  /*
+   * Turnos (etapa 2, 11/12/2026): pasado este rato sin que llegue una
+   * ubicación, el enturnado cuenta como «sin señal»: no se le llama, no se le
+   * sanciona y conserva el puesto los minutos de espera.
+   */
+  TURNOS_SIN_SENAL_SEG: z.coerce.number().int().min(15).max(600).default(90),
 
   /*
    * Cada cuánto manda su posición la PWA, y cada cuánto se guarda en

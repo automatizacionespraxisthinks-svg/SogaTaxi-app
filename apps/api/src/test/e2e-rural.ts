@@ -169,6 +169,27 @@ async function main(): Promise<void> {
     const fuera = await pedir({ text: 'Plaza de los Libertadores', point: DUITAMA });
     assert(fuera.status >= 400 && fuera.body.code === 'OUT_OF_COVERAGE', `Duitama: ${String(fuera.body.code)} (HTTP ${fuera.status})`, fuera.body);
 
+    console.log('\n6b. En Nobsa, Nazareth y Firavitoba sí se recoge (pieza 6)');
+    for (const [pueblo, point] of [
+      ['Nobsa', { lat: 5.7697, lng: -72.9401 }],
+      ['Nazareth', { lat: 5.7682, lng: -72.8965 }],
+      ['Firavitoba', { lat: 5.6689, lng: -72.9936 }],
+    ] as const) {
+      const r = await pedir({ text: `Parque principal, ${pueblo}`, point });
+      assert(r.status === 201, `${pueblo}: la carrera se crea (HTTP ${r.status} ${String(r.body.code ?? '')})`, r.body);
+      if (r.status === 201) {
+        assert(r.body.pickupLat === point.lat && r.body.pickupLng === point.lng, `${pueblo}: con el punto del cliente`);
+        assert((await ambitoDe(r.body.id as string)).ambito === 'rural', `${pueblo}: se despacha con el rango de fuera del casco`);
+      }
+    }
+    // Escrita y sin punto: la «calle 5 # 3-20» de Nobsa no puede acabar en la de Sogamoso.
+    const deNobsa = await pedir({ text: 'Calle 5 # 3-20, Nobsa' });
+    const enSogamoso = deNobsa.status === 201 && typeof deNobsa.body.pickupLat === 'number' && (deNobsa.body.pickupLat as number) < 5.744 && deNobsa.body.pickupSource !== 'sin_ubicar';
+    assert(!enSogamoso, `una dirección escrita de Nobsa no se ubica en Sogamoso (HTTP ${deNobsa.status}, ${String(deNobsa.body.pickupSource ?? deNobsa.body.code)})`, deNobsa.body);
+    const tibasosa = await pedir({ text: 'Parque principal', point: { lat: 5.7472, lng: -72.9997 } });
+    assert(tibasosa.status >= 400 && tibasosa.body.code === 'OUT_OF_COVERAGE', `Tibasosa se sigue rechazando: ${String(tibasosa.body.code)} (HTTP ${tibasosa.status})`);
+    assert(/Nobsa, Nazareth y Firavitoba/.test(String(tibasosa.body.detail ?? tibasosa.body.message ?? JSON.stringify(tibasosa.body))), 'y el mensaje dice dónde sí se recoge', tibasosa.body);
+
     console.log('\n7. Ninguna carrera de la prueba quedó sin lado');
     const { rows: lados } = await pool.query<{ ambito: string; n: number }>(
       'select ambito, count(*)::int n from rides where id = any($1::uuid[]) group by 1',

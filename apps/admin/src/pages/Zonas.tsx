@@ -7,14 +7,17 @@ import { Button, Card, EmptyState, Input, StatusPill, Tabs } from '@tax/ui';
 import { usePlaces, usePuede } from '../api/queries';
 import { useLive } from '../live/store';
 import { FormularioLugar, FormularioZona } from '../components/FormulariosCatalogo';
-import { Despacho } from '../components/zonas/Despacho';
+import { DespachoConMotor } from '../components/zonas/Turnos';
+import { Colas, useColas } from '../components/zonas/Colas';
 import { ZonasDeEstadistica } from '../components/zonas/ZonasDeEstadistica';
+import { Direcciones, useDireccionesPorRevisar } from '../components/zonas/Direcciones';
 
-type Tab = 'despacho' | 'zonas' | 'lugares';
+type Tab = 'despacho' | 'colas' | 'zonas' | 'lugares' | 'direcciones';
 
 /**
- * Despacho y zonas (reorganizada el 29/11/2026), en tres pestañas:
+ * Despacho y zonas (reorganizada el 29/11/2026), por pestañas:
  *
+ *  - Colas (etapa 2, 11/12/2026): quién está enturnado en cada barrio.
  *  - Despacho, la principal: las tres rondas por cercanía que deciden a quién
  *    se le ofrece cada carrera. Es lo que se modifica.
  *  - Zonas de estadística: los barrios y las veredas. No deciden a quién se
@@ -27,9 +30,11 @@ type Tab = 'despacho' | 'zonas' | 'lugares';
  */
 export function Zonas() {
   const [params, setParams] = useSearchParams();
-  const tab: Tab = (['despacho', 'zonas', 'lugares'] as const).find((t) => t === params.get('ver')) ?? 'despacho';
+  const tab: Tab = (['despacho', 'colas', 'zonas', 'lugares', 'direcciones'] as const).find((t) => t === params.get('ver')) ?? 'despacho';
   const zoneCount = useLive((s) => s.zones.length);
   const places = usePlaces();
+  const porRevisar = useDireccionesPorRevisar();
+  const colas = useColas();
   const puede = usePuede();
   const zonasEditables = puede('zonas.gestionar');
   const lugaresEditables = puede('lugares.gestionar');
@@ -38,15 +43,17 @@ export function Zonas() {
   const [lugarAbierto, setLugarAbierto] = useState<Place | 'nuevo' | null>(null);
 
   return (
-    <div className="space-y-4 p-5">
+    <div className="space-y-4 p-3 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs
           value={tab}
           onChange={(t: Tab) => setParams(t === 'despacho' ? {} : { ver: t }, { replace: true })}
           options={[
             { value: 'despacho', label: 'Despacho' },
+            { value: 'colas', label: 'Colas', count: colas.data?.activos ? colas.data.enturnados : undefined },
             { value: 'zonas', label: 'Zonas de estadística', count: zoneCount },
             { value: 'lugares', label: 'Lugares', count: places.data?.length },
+            { value: 'direcciones', label: 'Direcciones', count: porRevisar.data?.length },
           ]}
         />
         {tab === 'lugares' && lugaresEditables ? (
@@ -56,7 +63,8 @@ export function Zonas() {
         ) : null}
       </div>
 
-      {tab === 'despacho' ? <Despacho editable={zonasEditables} /> : null}
+      {tab === 'despacho' ? <DespachoConMotor editable={zonasEditables} /> : null}
+      {tab === 'colas' ? <Colas /> : null}
       {tab === 'zonas' ? (
         <ZonasDeEstadistica editable={zonasEditables} verCifras={puede('reportes.ver')} onNueva={() => setZonaNueva(true)} />
       ) : null}
@@ -67,6 +75,8 @@ export function Zonas() {
           onNuevo={lugaresEditables ? () => setLugarAbierto('nuevo') : undefined}
         />
       ) : null}
+
+      {tab === 'direcciones' ? <Direcciones /> : null}
 
       <FormularioZona open={zonaNueva} onClose={() => setZonaNueva(false)} />
       <FormularioLugar

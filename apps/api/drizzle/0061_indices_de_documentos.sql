@@ -1,0 +1,2 @@
+CREATE INDEX "documents_driver_idx" ON "documents" USING btree ("driver_id") WHERE "documents"."driver_id" is not null;--> statement-breakpoint
+CREATE INDEX "documents_vehicle_idx" ON "documents" USING btree ("vehicle_id") WHERE "documents"."vehicle_id" is not null;

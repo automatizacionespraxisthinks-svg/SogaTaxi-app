@@ -186,7 +186,7 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
         )
         error?.let { Text(it, color = Marca.rojo) }
         if (hayQueActualizar) {
-            Text("Esta versión de la app ya no sirve. Toca «Actualizar» arriba, instala la nueva y vuelve a entrar.", color = Marca.rojo)
+            Text("Esta versión de la app ya no sirve. Toca «Actualizar» arriba, actualízala en Play Store y vuelve a entrar.", color = Marca.rojo)
         }
         // Fuera de turno llegan los papeles de todos sus carros; el servidor solo mira el elegido.
         val bloqueado = sesion.documentos.any { it.bloquea && (it.placa == null || it.placa.equals(placa, ignoreCase = true)) }
@@ -213,6 +213,9 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
             color = Marca.apagado, fontSize = 14.sp,
         )
         CambiarConductor()
+        TextButton(onClick = { plataforma.abrirEnlace(ENLACE_DE_PRIVACIDAD) }) {
+            Text("Política de privacidad", color = Marca.apagado)
+        }
     }
 }
 
@@ -283,21 +286,60 @@ private fun Cerrar(color: Color, alCerrar: () -> Unit) {
     )
 }
 
+/**
+ * Con el turno abierto y sin carrera (etapa 3, 11/12/2026): la pantalla
+ * principal o lo que se abrió desde el menú. Lo que antes llenaba la pantalla
+ * (cambiar de carro, cerrar turno) vive ahora en «☰ Menú».
+ */
 @Composable
 fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
+    val vista by Navegacion.flujo.collectAsState()
+    AlRetroceder(vista != Vista.PRINCIPAL && vista != Vista.CORREGIR) {
+        Navegacion.ir(if (vista == Vista.MENU || vista == Vista.BARRIOS || vista == Vista.MAPA) Vista.PRINCIPAL else Vista.MENU)
+    }
+    when (vista) {
+        Vista.PRINCIPAL -> PrincipalEnTurno(sesion)
+        Vista.MENU -> MenuDelConductor(alCerrarTurno = {
+            Navegacion.ir(Vista.PRINCIPAL)
+            alCerrar()
+        })
+        Vista.BARRIOS -> OtrosBarrios()
+        Vista.CORREGIR -> CorregirDireccion()
+        Vista.DOCUMENTOS -> MisDocumentos(sesion)
+        Vista.TELEFONO -> RevisarTelefono()
+        Vista.CARRO -> CambiarDeCarro(sesion)
+        Vista.MAPA -> PantallaMapaDeTaxis { Navegacion.ir(Vista.PRINCIPAL) }
+    }
+}
+
+@Composable
+private fun PrincipalEnTurno(sesion: EstadoSesion) {
     val escena = rememberCoroutineScope()
     val enPausa = sesion.fase == Fase.PAUSA
     // Sanción automática en curso (03/12/2026): la pausa no se puede quitar
     // y, al cumplirse, vuelve a recibir carreras solo.
     val suspendido = enPausa && sesion.suspendidoHasta != null
-    val horaDeVuelta = sesion.suspendidoHasta?.let { horaDelMensaje(it) }.orEmpty()
+    val horaDeVuelta = sesion.suspendidoHasta?.let { horaConMeridiano(it) }.orEmpty()
     var error by remember { mutableStateOf<String?>(null) }
     var enviando by remember { mutableStateOf(false) }
-    var cambiandoCarro by remember { mutableStateOf(false) }
-    var placaNueva by remember { mutableStateOf("") }
     var refresco by remember { mutableIntStateOf(0) }
     val pedirPermisos = rememberPedirPermisos { refresco++ }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresco++ }
+
+    /*
+     * Los turnos por barrio (etapa 3). Con la empresa trabajando por turnos
+     * la pantalla dice dónde está y su puesto; con una oficina sin turnos
+     * (`activos` en falso) se ve «Esperando carrera», como siempre. El puesto
+     * cambia cuando otros salen de la cola: se vuelve a preguntar cada 15 s
+     * mientras la pantalla esté a la vista.
+     */
+    val turnos by Turnos.flujo.collectAsState()
+    LaunchedEffect(turnos.activos, enPausa) {
+        while (turnos.activos && !enPausa) {
+            delay(15_000)
+            Turnos.cargar()
+        }
+    }
 
     /*
      * Los avisos de ubicación (02/12/2026). Antes la pantalla seguía diciendo
@@ -322,6 +364,7 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
     // Arreglado el problema, si vuelve se avisa otra vez.
     if (!sinPermiso && rojoCerrado) rojoCerrado = false
     if (!sinSenal && amarilloCerrado) amarilloCerrado = false
+    val porTurnos = turnos.activos && !enPausa && !sinPermiso
 
     fun hacer(accion: suspend () -> String?) {
         enviando = true
@@ -333,45 +376,51 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        // Con el turno abierto y esperando, el estado va sobre el amarillo de marca.
-        Column(
-            Modifier.fillMaxWidth()
-                .background(if (enPausa) Marca.pausaClaro else if (sinPermiso) Tono.CRITICO.fondo else Marca.amarillo)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.Top) {
+        if (porTurnos) {
+            BloqueDeTurno(turnos)
+        } else {
+            // Con el turno abierto y esperando, el estado va sobre el amarillo de marca.
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(if (enPausa) Marca.pausaClaro else if (sinPermiso) Tono.CRITICO.fondo else Marca.amarillo)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(
+                        when {
+                            suspendido -> "Suspendido hasta las $horaDeVuelta"
+                            enPausa -> "En pausa"
+                            sinPermiso && !rojoCerrado -> "No estás recibiendo carreras"
+                            sinPermiso -> "Sin ubicación"
+                            else -> "Esperando carrera"
+                        },
+                        fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
+                        color = if (sinPermiso) Marca.rojo else Marca.tinta,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (sinPermiso && !rojoCerrado) Cerrar(Marca.rojo) { rojoCerrado = true }
+                }
                 Text(
                     when {
-                        suspendido -> "Suspendido hasta las $horaDeVuelta"
-                        enPausa -> "En pausa"
-                        sinPermiso && !rojoCerrado -> "No estás recibiendo carreras"
-                        sinPermiso -> "Sin ubicación"
-                        else -> "Esperando carrera"
+                        suspendido && turnos.activos ->
+                            "A las $horaDeVuelta vuelves a recibir carreras solo, sin tocar nada. Para enturnarte, quedarás de último."
+                        suspendido -> "A las $horaDeVuelta vuelves a recibir carreras solo, sin tocar nada."
+                        enPausa -> "No recibirás ofertas hasta que vuelvas a estar disponible."
+                        sinPermiso -> "El teléfono no nos deja ver dónde estás, y sin eso no te podemos ofrecer carreras."
+                        else -> "Te avisamos con alarma aunque el teléfono esté bloqueado."
                     },
-                    fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
-                    color = if (sinPermiso) Marca.rojo else Marca.tinta,
-                    modifier = Modifier.weight(1f),
+                    fontSize = 17.sp, color = Marca.tinta.copy(alpha = 0.8f),
                 )
-                if (sinPermiso && !rojoCerrado) Cerrar(Marca.rojo) { rojoCerrado = true }
-            }
-            Text(
-                when {
-                    suspendido -> "A las $horaDeVuelta vuelves a recibir carreras solo, sin tocar nada."
-                    enPausa -> "No recibirás ofertas hasta que vuelvas a estar disponible."
-                    sinPermiso -> "El teléfono no nos deja ver dónde estás, y sin eso no te podemos ofrecer carreras."
-                    else -> "Te avisamos con alarma aunque el teléfono esté bloqueado."
-                },
-                fontSize = 17.sp, color = Marca.tinta.copy(alpha = 0.8f),
-            )
-            if (sinPermiso && !rojoCerrado) {
-                BotonGrande("Permitir ubicación") { pedirPermisos() }
-            } else if (sinPermiso) {
-                TextButton(onClick = { rojoCerrado = false }) {
-                    Text("Ver cómo activarla", color = Marca.tinta, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                if (sinPermiso && !rojoCerrado) {
+                    BotonGrande("Permitir ubicación") { pedirPermisos() }
+                } else if (sinPermiso) {
+                    TextButton(onClick = { rojoCerrado = false }) {
+                        Text("Ver cómo activarla", color = Marca.tinta, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
+                DuracionDelTurno(sesion.turnoDesde)
             }
-            DuracionDelTurno(sesion.turnoDesde)
         }
 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -394,41 +443,23 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
                 }
             }
             Chequeo(refresco, alPedirPermisos = pedirPermisos)
+            error?.let { Text(it, color = Marca.rojo, fontSize = 16.sp) }
 
-            Tarjeta {
-                Dato("Carreras de hoy", "${sesion.carrerasHoy}")
-                Dato("Vehículo", sesion.placa ?: "—")
-            }
-            error?.let { Text(it, color = Marca.rojo) }
-
-            if (suspendido) {
-                // Sin botón: el servidor lo vuelve a poner disponible solo.
-            } else if (enPausa) {
-                BotonGrande("Volver a estar disponible", habilitado = !enviando, verde = true) { hacer { Sesion.reanudar() } }
-            } else {
-                BotonSecundario("Tomar una pausa", habilitado = !enviando) { hacer { Sesion.pausar() } }
-            }
-
-            if (!cambiandoCarro) {
-                BotonSecundario("Cambiar de carro", habilitado = !enviando) { cambiandoCarro = true }
+            if (porTurnos) {
+                PieDeTurno(turnos, ocupado = enviando) { hacer(it) }
             } else {
                 Tarjeta {
-                    Text("¿A qué carro te cambias?", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Spacer(Modifier.height(8.dp))
-                    PlacasPermitidas(elegida = placaNueva, alElegir = { placaNueva = it })
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { cambiandoCarro = false }) { Text("Cancelar", color = Marca.apagado) }
-                        Button(
-                            onClick = {
-                                hacer {
-                                    Sesion.cambiarCarro(placaNueva).also { if (it == null) cambiandoCarro = false }
-                                }
-                            },
-                            enabled = placaNueva.length >= 5 && placaNueva != sesion.placa && !enviando,
-                            colors = ButtonDefaults.buttonColors(containerColor = Marca.amarillo, contentColor = Marca.tinta),
-                        ) { Text("Cambiar al $placaNueva", fontWeight = FontWeight.Bold) }
-                    }
+                    Dato("Carreras de hoy", "${sesion.carrerasHoy}")
+                    Dato("Vehículo", sesion.placa ?: "—")
+                }
+                // Taxis conectados (12/12/2026): también sin turnos por barrio.
+                BotonSecundario("Ver taxis en el mapa") { Navegacion.ir(Vista.MAPA) }
+                if (suspendido) {
+                    // Sin botón: el servidor lo vuelve a poner disponible solo.
+                } else if (enPausa) {
+                    BotonGrande("Volver a estar disponible", habilitado = !enviando, verde = true) { hacer { Sesion.reanudar() } }
+                } else {
+                    BotonSecundario("Tomar una pausa", habilitado = !enviando) { hacer { Sesion.pausar() } }
                 }
             }
 
@@ -441,16 +472,6 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                 ) { Text("Probar la alerta de oferta (en 10 s)", color = Marca.tinta) }
             }
-
-            TextButton(
-                onClick = {
-                    hacer {
-                        Sesion.cerrarTurno().also { if (it == null) alCerrar() }
-                    }
-                },
-                enabled = !enviando,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Cerrar turno", color = Marca.rojo, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }

@@ -7,6 +7,8 @@
   "scripts": {
     "build:tiles": "tsx src/build.ts",
     "build:callejero": "tsx src/callejero.ts",
+    "build:dane": "tsx src/dane.ts",
+    "build:barrios": "tsx src/barrios.ts",
     "typecheck": "tsc --noEmit",
     "verify": "tsx src/verify.ts"
   },

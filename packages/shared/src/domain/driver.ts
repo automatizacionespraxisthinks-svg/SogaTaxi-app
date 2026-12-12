@@ -134,3 +134,24 @@ export function valorDeCampoExtraValido(tipo: CampoExtra['tipo'], valor: string)
   if (tipo === 'fecha') return fechaIsoValida(v);
   return true;
 }
+
+/**
+ * El mapa de taxis conectados de la aplicación del conductor (12/12/2026).
+ * Cada taxi con turno abierto, libre u ocupado, sin decir quién es: `id`
+ * cambia cada día y solo sirve para que el carro se deslice de un sitio al
+ * siguiente. `rumbo` en grados desde el norte; nulo si aún no se ha movido.
+ */
+export type EstadoEnElMapa = 'libre' | 'en_camino' | 'en_el_lugar' | 'en_curso';
+
+export interface TaxiEnElMapa {
+  id: string;
+  lat: number;
+  lng: number;
+  rumbo: number | null;
+  estado: EstadoEnElMapa;
+}
+
+export interface MapaDeTaxis {
+  yo: { lat: number; lng: number; rumbo: number | null } | null;
+  taxis: TaxiEnElMapa[];
+}

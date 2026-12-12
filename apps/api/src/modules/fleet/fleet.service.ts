@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
@@ -7,8 +7,11 @@ import {
   VEHICULOS_QUE_ATIENDEN,
   type Capacidad,
   type MedioDePago,
+  type MapaDeTaxis,
   type Point,
+  type RideStatus,
   type Servicio,
+  type TaxiEnElMapa,
   type VehicleType,
 } from '@tax/shared';
 import {
@@ -48,6 +51,8 @@ import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { ZonesService } from '../pricing/zones.service';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { tocaGuardar } from './recorrido';
+import { MOVIMIENTO_PARA_RUMBO_M, POSICION_VIGENTE_MS, estadoEnElMapa, idDelDia, rumboEntre } from './mapa-de-taxis';
+import { TurnosService } from './turnos.service';
 
 /**
  * Sin suspensión en pie: nunca suspendido, o la suspensión ya se cumplió. Se
@@ -55,6 +60,9 @@ import { tocaGuardar } from './recorrido';
  * nadie tenga que quitarla.
  */
 export const noSuspendido = sql`(${drivers.suspendidoHasta} is null or ${drivers.suspendidoHasta} <= now())`;
+
+/** Sin emergencia abierta (etapa 4): mientras la oficina no la cierre, no recibe servicios. */
+export const sinEmergencia = sql`not ${drivers.enEmergencia}`;
 
 const HOY_EN_SOGAMOSO = sql`(now() at time zone 'America/Bogota')::date`;
 /** Cuánto se recuerda el turno abierto al recibir posiciones (ver `recordPosition`). */
@@ -210,6 +218,17 @@ export function soloParaOperacion(
   };
 }
 
+/** Un conductor que puede recibir carreras, con su última ubicación (ver `libresParaDespacho`). */
+export interface LibreParaDespacho {
+  driverId: string;
+  name: string;
+  code: string;
+  /** Null si nunca la mandó en este turno. */
+  point: Point | null;
+  /** Hace cuántos segundos la mandó. */
+  edadSeg: number | null;
+}
+
 export interface Candidate {
   driverId: string;
   name: string;
@@ -274,6 +293,8 @@ export class FleetService {
     @Inject(REDIS) private readonly redis: Redis,
     private readonly zonesService: ZonesService,
     private readonly realtime: RealtimeGateway,
+    // Las colas de turnos (etapa 2). Opcional: las pruebas que arman la flota a mano no las traen.
+    @Optional() private readonly turnos?: TurnosService,
   ) {}
 
   /* ------------------------------------------------------------- turnos */
@@ -847,6 +868,8 @@ export class FleetService {
     });
     if (!retiradas) return false;
     for (const { rideId } of retiradas) this.realtime.retirarOfertaDe(driverId, rideId);
+    // Quien cierra el turno de trabajo sale de la cola en la que estuviera (etapa 2).
+    await this.turnos?.sacar(driverId, 'cerro_turno', { avisar: false });
     this.realtime.driverChanged(driverId);
 
     // Fuera de turno no se guarda posición: se borra la que hubiera (§9.2).
@@ -971,6 +994,8 @@ export class FleetService {
       .returning({ rideId: rideOffers.rideId });
     // Y se le quita de la pantalla, como al cerrar turno.
     for (const { rideId } of retiradas) this.realtime.retirarOfertaDe(driverId, rideId);
+    // En pausa no se hace cola (etapa 2): al volver se enturna de nuevo.
+    await this.turnos?.sacar(driverId, 'pausa', { avisar: false });
     this.realtime.driverChanged(driverId);
   }
 
@@ -1019,6 +1044,9 @@ export class FleetService {
         this.logger.warn({ err: error, driverId: id }, 'No se anotó el fin de la pausa de la sanción'),
       );
       this.realtime.driverChanged(id);
+      // Al teléfono también (12/12/2026): si la oficina la levantó antes de
+      // tiempo, la aplicación seguía diciendo «Suspendido» hasta un minuto.
+      this.realtime.turnoCambio(id);
       this.logger.log({ code }, 'Sanción cumplida: vuelve a estar disponible');
     }
     return resultado.rows.length;
@@ -1178,7 +1206,7 @@ export class FleetService {
      * guardado, así que no se cuela un punto en un turno que ya no es el suyo;
      * el minuto es la red por si algo de eso fallara.
      */
-    const [turnoGuardado, turnoLeidoEn, sampledAt, sampledLat, sampledLng, anterior] = await this.redis.hmget(
+    const [turnoGuardado, turnoLeidoEn, sampledAt, sampledLat, sampledLng, anterior, latAntes, lngAntes] = await this.redis.hmget(
       metaKey,
       'shiftId',
       'shiftAt',
@@ -1186,7 +1214,14 @@ export class FleetService {
       'sampledLat',
       'sampledLng',
       'at',
+      'lat',
+      'lng',
     );
+    // Hacia dónde va, para el carro del mapa de los conductores (12/12/2026).
+    // Solo si se movió de verdad: parado, el GPS tiembla y lo haría girar.
+    const desde = latAntes && lngAntes ? { lat: Number(latAntes), lng: Number(lngAntes) } : null;
+    const rumbo =
+      desde && haversineKm(desde, point) * 1000 >= MOVIMIENTO_PARA_RUMBO_M ? rumboEntre(desde, point) : null;
     let shiftId = turnoGuardado && now - Number(turnoLeidoEn ?? 0) < TURNO_EN_CACHE_MS ? turnoGuardado : null;
     const turnoLeido = !shiftId;
     if (!shiftId) {
@@ -1206,6 +1241,7 @@ export class FleetService {
         rideId: options.rideId ?? '',
         lat: String(point.lat),
         lng: String(point.lng),
+        ...(rumbo != null ? { rumbo: String(rumbo) } : {}),
         ...(turnoLeido ? { shiftId, shiftAt: String(now) } : {}),
         // El último hueco sin señal (03/12/2026): ver `pisoDeEtapa`.
         ...(anterior && now - Number(anterior) > HUECO_SIN_SENAL_MS
@@ -1256,6 +1292,61 @@ export class FleetService {
         rideId: options.rideId,
       });
     }
+
+    // Si está enturnado, se mira si sigue en su cola (etapa 2). No frena la ubicación.
+    if (this.turnos && !options.rideId) {
+      await this.turnos
+        .alMoverse(driverId, point)
+        .catch((error: unknown) => this.logger.warn({ err: error, driverId }, 'No se revisó la cola con la ubicación'));
+    }
+  }
+
+  /** Tiene una emergencia abierta: no se le ofrece, no se le asigna y no se le sanciona. */
+  async enEmergencia(driverId: string): Promise<boolean> {
+    const [fila] = await this.db.select({ si: drivers.enEmergencia }).from(drivers).where(eq(drivers.id, driverId)).limit(1);
+    return fila?.si === true;
+  }
+
+  /**
+   * Todos los que pueden recibir una carrera ahora, con dónde están (etapa
+   * 2): disponibles, en turno, sin suspensión, con los documentos al día y
+   * con lo que la carrera exige. El despacho por turnos decide con esta
+   * lista a quién le toca; va en dos idas, una a la base y una a Redis, sin
+   * importar cuántos sean.
+   */
+  async libresParaDespacho(vehicleType: VehicleType, exige: ExigenciasDeCarrera = {}): Promise<LibreParaDespacho[]> {
+    const filas = await this.db
+      .select({ driverId: drivers.id, name: drivers.name, code: drivers.code })
+      .from(drivers)
+      .innerJoin(driverShifts, and(eq(driverShifts.driverId, drivers.id), isNull(driverShifts.endedAt)))
+      .innerJoin(vehicles, eq(vehicles.id, driverShifts.vehicleId))
+      .where(
+        and(
+          eq(drivers.status, 'AVAILABLE'),
+          eq(drivers.active, true),
+          noSuspendido,
+          sinEmergencia,
+          documentosAlDia,
+          ...cumpleLasExigencias(exige),
+          eq(vehicles.active, true),
+          inArray(vehicles.type, [...VEHICULOS_QUE_ATIENDEN[vehicleType]]),
+        ),
+      );
+    if (filas.length === 0) return [];
+    const lectura = this.redis.pipeline();
+    for (const f of filas) lectura.hmget(redisKeys.driverMeta(f.driverId), 'lat', 'lng', 'at');
+    const metas = (await lectura.exec()) ?? [];
+    const ahora = Date.now();
+    return filas.map((f, i) => {
+      const [lat, lng, at] = (metas[i]?.[1] as (string | null)[] | undefined) ?? [];
+      const punto = lat && lng ? { lat: Number(lat), lng: Number(lng) } : null;
+      const valido = punto !== null && Number.isFinite(punto.lat) && Number.isFinite(punto.lng);
+      return {
+        ...f,
+        point: valido ? punto : null,
+        edadSeg: at ? Math.max(0, Math.round((ahora - Number(at)) / 1000)) : null,
+      };
+    });
   }
 
   /**
@@ -1390,6 +1481,7 @@ export class FleetService {
           eq(drivers.status, 'AVAILABLE'),
           eq(drivers.active, true),
           noSuspendido,
+          sinEmergencia,
           documentosAlDia,
           ...cumpleLasExigencias(exige),
           eq(vehicles.active, true),
@@ -1464,6 +1556,61 @@ export class FleetService {
     // destapado pesan más que tres de pavimento.
     const porEta = (a: Candidate, b: Candidate) => a.etaMinutes - b.etaMinutes;
     return [...candidates.sort(porEta), ...conPosicionVieja.sort(porEta)].slice(0, limit);
+  }
+
+  /**
+   * Los taxis conectados, para el mapa de la aplicación del conductor
+   * (12/12/2026). Todos los que tienen turno abierto, libres u ocupados; los
+   * de pausa no. Sin nombre, código ni placa: solo dónde están, hacia dónde
+   * van y en qué andan. Los de prueba solo los ve otro de prueba.
+   */
+  async mapaDeTaxis(driverId: string): Promise<MapaDeTaxis> {
+    const [yo] = await this.db
+      .select({ esPrueba: drivers.esPrueba })
+      .from(drivers)
+      .where(eq(drivers.id, driverId))
+      .limit(1);
+    const filas = await this.db
+      .select({ id: drivers.id, status: drivers.status })
+      .from(drivers)
+      .innerJoin(driverShifts, and(eq(driverShifts.driverId, drivers.id), isNull(driverShifts.endedAt)))
+      .where(
+        and(
+          inArray(drivers.status, ['AVAILABLE', 'ON_RIDE']),
+          eq(drivers.active, true),
+          isNull(drivers.eliminadoAt),
+          eq(drivers.esPrueba, yo?.esPrueba === true),
+        ),
+      );
+    const ids = [...new Set([driverId, ...filas.map((f) => f.id)])];
+    const pipeline = this.redis.pipeline();
+    for (const id of ids) pipeline.hmget(redisKeys.driverMeta(id), 'at', 'lat', 'lng', 'rumbo');
+    const metas = (await pipeline.exec()) ?? [];
+    const donde = new Map<string, { lat: number; lng: number; rumbo: number | null }>();
+    const ahora = Date.now();
+    ids.forEach((id, i) => {
+      const [at, lat, lng, rumbo] = (metas[i]?.[1] as (string | null)[] | undefined) ?? [];
+      if (!at || !lat || !lng || ahora - Number(at) > POSICION_VIGENTE_MS) return;
+      donde.set(id, { lat: Number(lat), lng: Number(lng), rumbo: rumbo != null ? Number(rumbo) : null });
+    });
+
+    const enCarrera = filas.filter((f) => f.status === 'ON_RIDE' && f.id !== driverId).map((f) => f.id);
+    const carreras = enCarrera.length
+      ? await this.db
+          .select({ driverId: rides.driverId, status: rides.status })
+          .from(rides)
+          .where(and(inArray(rides.driverId, enCarrera), inArray(rides.status, ['ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS'])))
+      : [];
+    const carreraDe = new Map<string, RideStatus>(carreras.map((c) => [c.driverId!, c.status as RideStatus]));
+
+    const dia = new Date().toLocaleDateString('en-CA', { timeZone: ZONA_HORARIA_LOCAL });
+    const taxis: TaxiEnElMapa[] = [];
+    for (const f of filas) {
+      const p = donde.get(f.id);
+      if (f.id === driverId || !p) continue;
+      taxis.push({ id: idDelDia(f.id, dia), ...p, estado: estadoEnElMapa(f.status === 'ON_RIDE' ? carreraDe.get(f.id) ?? 'ASSIGNED' : null) });
+    }
+    return { yo: donde.get(driverId) ?? null, taxis };
   }
 
   /**

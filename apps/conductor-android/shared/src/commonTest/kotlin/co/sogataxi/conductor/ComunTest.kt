@@ -85,6 +85,23 @@ class ComunTest {
     }
 
     @Test
+    fun elAvisoDePuntoAproximadoSaleSoloCuandoLoEs() {
+        fun carrera(extra: String) = Carrera.deJson(objeto("""{"id":"r1","pickupText":"Cra 11 # 14-20","pickupLat":5.71,"pickupLng":-72.92$extra}"""))
+        // La API nueva dice el nivel: una dirección escrita bien ubicada ya no es aproximada.
+        assertFalse(carrera(""","pickupSource":"geocodificada","pickupNivel":"verificada"""").aproximado)
+        assertFalse(carrera(""","pickupSource":"geocodificada","pickupNivel":"confiable"""").aproximado)
+        assertTrue(carrera(""","pickupSource":"geocodificada","pickupNivel":"aproximada"""").aproximado)
+        // Sin nivel (API anterior, o carrera vieja) vale la regla de antes.
+        assertTrue(carrera(""","pickupSource":"geocodificada"""").aproximado)
+        assertFalse(carrera(""","pickupSource":"compartida"""").aproximado)
+        // Y lo guardado en el teléfono se vuelve a leer igual.
+        val guardada = carrera(""","pickupSource":"geocodificada","pickupNivel":"aproximada"""")
+        assertTrue(Carrera.deJson(guardada.aJson()).aproximado)
+        val bienUbicada = carrera(""","pickupSource":"geocodificada","pickupNivel":"verificada"""")
+        assertFalse(Carrera.deJson(bienUbicada.aJson()).aproximado)
+    }
+
+    @Test
     fun abreLoQueGuardoLaAppAndroidAnterior() {
         // Tal como lo escribía org.json: lo nulo no aparece.
         val guardado = objeto(
@@ -189,5 +206,72 @@ class ComunTest {
         assertEquals(1795615380000, instanteMs("2026-11-25T14:03:00.000Z"))
         assertNull(instanteMs("mañana"))
         assertNull(instanteMs(null))
+    }
+
+    /* ------------------------------------------------------------ turnos */
+
+    @Test
+    fun turnoDelConductorComoLoMandaLaApi() {
+        val t = EstadoDeTurnos.deJson(
+            objeto(
+                """{"activos":true,"aqui":{"id":"b1","nombre":"El Sol"},
+                "turno":{"colaId":"b1","cola":"El Sol","puesto":4,"de":6,"desde":"2026-12-11T15:00:00.000Z","conservaHasta":null},
+                "colas":[{"id":"b1","nombre":"El Sol","tipo":"barrio","enCola":6,"serviciosHoy":9},
+                         {"id":"b2","nombre":"Centro","tipo":"barrio","enCola":0,"serviciosHoy":2}],
+                "esperaFueraMin":3,"sancionMin":30}""",
+            ),
+        )
+        assertTrue(t.activos)
+        assertEquals("El Sol", t.aqui?.nombre)
+        assertEquals(6, t.aqui?.enCola)
+        assertEquals(4, t.turno?.puesto)
+        assertEquals(6, t.turno?.de)
+        assertNull(t.turno?.conservaHasta)
+        assertEquals(2, t.colas.size)
+        assertEquals(30, t.sancionMin)
+    }
+
+    @Test
+    fun sinTurnosLaAppQuedaComoSiempre() {
+        // La oficina de hoy no manda nada: apagado, sin barrio y sin cola.
+        val t = EstadoDeTurnos.deJson(objeto("{}"))
+        assertFalse(t.activos)
+        assertNull(t.aqui)
+        assertNull(t.turno)
+        assertTrue(t.colas.isEmpty())
+    }
+
+    @Test
+    fun ofertaDeTurnoYOfertaCercana() {
+        val base = """"rideId":"r1","code":"R-1","pickupText":"Calle 00 # 00-00","distanceKm":0.45,"etaMinutes":2,
+            "expiresAt":"2026-12-11T15:00:10.000Z","offerId":"o1","firma":"f","wave":2"""
+        val deTurno = OfertaDeCarrera.deJson(
+            objeto("""{$base,"porTurnos":true,"barrio":"El Sol","aproximado":true,"turno":{"cola":"El Sol","puesto":1,"sancionMin":30}}"""),
+        )
+        assertTrue(deTurno.porTurnos)
+        assertEquals("El Sol", deTurno.turno?.cola)
+        assertEquals(30, deTurno.turno?.sancionMin)
+        assertTrue(deTurno.aproximado)
+        assertEquals("Tu turno. Carrera en El Sol, a 450 metros", fraseDeLaOferta(deTurno))
+
+        val cercana = OfertaDeCarrera.deJson(objeto("""{$base,"porTurnos":true,"barrio":"La Florida","conservaPuesto":true}"""))
+        assertNull(cercana.turno)
+        assertTrue(cercana.conservaPuesto)
+        assertEquals("Carrera en La Florida, a 450 metros", fraseDeLaOferta(cercana))
+
+        // La oficina de hoy: sin nada de turnos, la oferta se pinta como siempre.
+        val deHoy = OfertaDeCarrera.deJson(objeto("{$base}"))
+        assertFalse(deHoy.porTurnos)
+        assertNull(deHoy.barrio)
+    }
+
+    @Test
+    fun distanciasParaLeerYParaDecir() {
+        assertEquals("450 metros", distanciaEnPalabras(0.45))
+        assertEquals("10 metros", distanciaEnPalabras(0.004))
+        assertEquals("120 m", distanciaEnPalabras(0.12, corta = true))
+        assertEquals("1,2 kilómetros", distanciaEnPalabras(1.2))
+        assertEquals("1 kilómetro", distanciaEnPalabras(1.0))
+        assertEquals("2,5 km", distanciaEnPalabras(2.5, corta = true))
     }
 }

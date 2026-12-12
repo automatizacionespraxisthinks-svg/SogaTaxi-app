@@ -99,6 +99,12 @@ export const drivers = pgTable(
     /** Por qué, para la oficina; el conductor solo ve hasta cuándo. */
     motivoSuspension: text('motivo_suspension'),
     /**
+     * Tiene una emergencia abierta (etapa 4, 11/12/2026): no recibe servicios
+     * hasta que la oficina la cierre. Va aquí, repetido de `emergencias`, para
+     * que las búsquedas de taxi libre lo salten sin otra consulta.
+     */
+    enEmergencia: boolean('en_emergencia').notNull().default(false),
+    /**
      * Cuándo lo eliminó la oficina (18/11/2026). La fila se queda porque sus
      * carreras, ofertas y turnos la siguen nombrando, pero sin sus datos
      * personales: cédula, teléfono, licencia y PIN se borran al eliminarlo.

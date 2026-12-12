@@ -35,6 +35,24 @@ function ayudas(opciones: {
 
 const DE_GOOGLE = (point: Point, exacta: boolean): DireccionResuelta => ({ point, formatted: 'Cl. 25 #18-40, Sogamoso', exacta });
 
+describe('el nivel del punto (11/12/2026)', () => {
+  it('lo que ubican el DANE y el mapa trae su propio nivel', async () => {
+    for (const nivel of ['verificada', 'confiable', 'aproximada'] as const) {
+      const a = ayudas({ google: { ...DE_GOOGLE(PLAZA, nivel !== 'aproximada'), nivel }, motivo: 'dane' });
+      expect((await ubicarRecogida('Calle 25 # 18-40', null, a)).hallazgo?.nivel, nivel).toBe(nivel);
+    }
+  });
+
+  it('lo de Google es confiable si dio el sitio exacto y aproximado si no', async () => {
+    expect((await ubicarRecogida('Calle 25 # 18-40', null, ayudas({ google: DE_GOOGLE(PLAZA, true) }))).hallazgo?.nivel).toBe('confiable');
+    expect((await ubicarRecogida('Calle 25 # 18-40', null, ayudas({ google: DE_GOOGLE(PLAZA, false) }))).hallazgo?.nivel).toBe('aproximada');
+  });
+
+  it('un lugar del catálogo, que marcó la oficina, es verificado', async () => {
+    expect((await ubicarRecogida('frente al hospital', null, ayudas({ lugar: HOSPITAL }))).hallazgo).toMatchObject({ source: 'catalogo', nivel: 'verificada' });
+  });
+});
+
 describe('ubicar una recogida escrita', () => {
   describe('con nomenclatura', () => {
     const TEXTO = 'Calle 25 # 18-40';
@@ -44,7 +62,7 @@ describe('ubicar una recogida escrita', () => {
 
       const r = await ubicarRecogida(TEXTO, 'frente al hospital', a);
 
-      expect(r.hallazgo).toEqual({ point: PLAZA, source: 'geocodificada', direccion: 'Cl. 25 #18-40, Sogamoso' });
+      expect(r.hallazgo).toEqual({ point: PLAZA, source: 'geocodificada', direccion: 'Cl. 25 #18-40, Sogamoso', nivel: 'confiable' });
       expect(r.motivoDeGoogle).toBe('google');
       expect(a.lugar).not.toHaveBeenCalled();
       expect(a.contarUso).not.toHaveBeenCalled();
@@ -55,7 +73,7 @@ describe('ubicar una recogida escrita', () => {
 
       const r = await ubicarRecogida(TEXTO, 'frente al hospital', a);
 
-      expect(r.hallazgo).toEqual({ point: A_UNA_CUADRA, source: 'catalogo', direccion: 'Hospital Regional' });
+      expect(r.hallazgo).toEqual({ point: A_UNA_CUADRA, source: 'catalogo', direccion: 'Hospital Regional', nivel: 'verificada' });
       // Al catálogo le llega también la referencia, y se pregunta una sola vez.
       expect(a.lugar).toHaveBeenCalledTimes(1);
       expect(a.lugar).toHaveBeenCalledWith('Calle 25 # 18-40. frente al hospital');
@@ -113,7 +131,7 @@ describe('ubicar una recogida escrita', () => {
 
       const r = await ubicarRecogida('frente al hospital', undefined, a);
 
-      expect(r).toEqual({ hallazgo: { point: LEJOS, source: 'catalogo', direccion: 'Hospital Regional' } });
+      expect(r).toEqual({ hallazgo: { point: LEJOS, source: 'catalogo', direccion: 'Hospital Regional', nivel: 'verificada' } });
       expect(a.google).not.toHaveBeenCalled();
       expect(a.contarUso).toHaveBeenCalledTimes(1);
     });

@@ -1,4 +1,4 @@
-import { haversineKm, tieneNomenclatura, type Point } from '@tax/shared';
+import { haversineKm, tieneNomenclatura, type NivelDeRecogida, type Point } from '@tax/shared';
 import type { DireccionResuelta, MotivoGeocodificacion } from '../pricing/geocoding.service';
 
 /**
@@ -40,6 +40,19 @@ export interface RecogidaUbicada {
   source: 'catalogo' | 'geocodificada';
   /** Lo que se entendió: el nombre del lugar o la dirección de Google. */
   direccion: string;
+  /**
+   * Qué tanto se le cree al punto (11/12/2026). Un lugar del catálogo lo
+   * marcó la oficina a mano: verificada. Una dirección trae el nivel que le
+   * dieron el DANE y el mapa de calles; lo de Google, confiable si dio el
+   * sitio exacto y aproximada si no.
+   */
+  nivel: NivelDeRecogida;
+  /**
+   * El punto vale solo para este cliente («mi casa», aprendida de sus
+   * recogidas): que él quede bien ubicado no dice nada de esas mismas
+   * palabras escritas por otra persona.
+   */
+  delCliente?: boolean;
 }
 
 export interface AyudasParaUbicar {
@@ -60,12 +73,13 @@ export async function ubicarRecogida(
   const elLugar = () => ayudas.lugar([texto, referencia].filter(Boolean).join('. '));
   const conElLugar = async (lugar: { id: string; name: string; point: Point }): Promise<RecogidaUbicada> => {
     await ayudas.contarUso(lugar.id);
-    return { point: lugar.point, source: 'catalogo', direccion: lugar.name };
+    return { point: lugar.point, source: 'catalogo', direccion: lugar.name, nivel: 'verificada' };
   };
   const conGoogle = (hallada: DireccionResuelta): RecogidaUbicada => ({
     point: hallada.point,
     source: 'geocodificada',
     direccion: hallada.formatted,
+    nivel: hallada.nivel ?? (hallada.exacta ? 'confiable' : 'aproximada'),
   });
 
   if (!tieneNomenclatura(texto)) {

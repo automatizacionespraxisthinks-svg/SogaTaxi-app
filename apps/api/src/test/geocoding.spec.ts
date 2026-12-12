@@ -517,9 +517,28 @@ describe('GeocodingService', () => {
         como: 'limite',
         municipio: 'Sogamoso',
       });
-      // Nobsa, 6 km al norte: fuera del límite, así que ahí sí decide Google.
-      await servicio.cobertura({ lat: 5.7706, lng: -72.9397 });
+      // Tibasosa, al occidente: fuera del límite, así que ahí sí decide Google.
+      await servicio.cobertura({ lat: 5.7472, lng: -72.9997 });
       expect(llamadas).toHaveBeenCalledTimes(1);
+    });
+
+    it('Nobsa, Nazareth y Firavitoba entran por su límite oficial, sin preguntarle a Google (pieza 6)', async () => {
+      const llamadas = respuestaDeGoogle(MUNICIPIO('Duitama'));
+      globalThis.fetch = llamadas;
+      const servicio = new GeocodingService(hacerRedis(), hacerZonas({ clasifica: false }));
+
+      expect(await servicio.cobertura({ lat: 5.7697, lng: -72.9401 })).toEqual({ dentro: true, como: 'limite', municipio: 'Nobsa' });
+      expect(await servicio.cobertura({ lat: 5.7682, lng: -72.8965 })).toEqual({ dentro: true, como: 'limite', municipio: 'Nobsa' });
+      expect(await servicio.cobertura({ lat: 5.6689, lng: -72.9936 })).toEqual({ dentro: true, como: 'limite', municipio: 'Firavitoba' });
+      expect(llamadas).not.toHaveBeenCalled();
+    });
+
+    it('los demás municipios se siguen rechazando, y un vecino atendido entra si lo dice Google', async () => {
+      const servicio = new GeocodingService(hacerRedis(), hacerZonas({ clasifica: false }));
+      globalThis.fetch = respuestaDeGoogle(MUNICIPIO('Tibasosa'));
+      expect(await servicio.cobertura({ lat: 5.7472, lng: -72.9997 })).toMatchObject({ dentro: false, municipio: 'Tibasosa' });
+      globalThis.fetch = respuestaDeGoogle(MUNICIPIO('Nobsa'));
+      expect(await servicio.cobertura(EN_EL_HUECO)).toMatchObject({ dentro: true, como: 'google', municipio: 'Nobsa' });
     });
 
     it('fuera de las zonas entra si Google dice Sogamoso', async () => {

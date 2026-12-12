@@ -34,6 +34,19 @@ export interface OfferPush {
   wave: number;
   /** Desde el segundo intento: la carrera ya dio una vuelta sin conductor. */
   urgente?: boolean;
+  /**
+   * Se le ofrece por su turno en la cola (etapa 2): si no la acepta, sale de
+   * la cola y queda en pausa `sancionMin` minutos (0: sin sanción).
+   */
+  turno?: { cola: string; puesto: number; sancionMin: number };
+  /** La oferta sale del despacho por turnos (etapa 3): la aplicación la pinta con sus textos. */
+  porTurnos?: boolean;
+  /** El barrio del cliente, para decirlo en voz alta (etapa 3). Nulo si no se sabe. */
+  barrio?: string | null;
+  /** El punto es aproximado: que se guíe por la dirección escrita. */
+  aproximado?: boolean;
+  /** Si está enturnado y la carrera le llega por cercanía: conserva su puesto. */
+  conservaPuesto?: boolean;
   /** Para confirmar que la oferta llegó (acuse de recibo, 21/11/2026). */
   offerId?: string;
   firma?: string;
@@ -323,6 +336,20 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   /**
+   * Turnos (etapa 2, 11/12/2026). Al conductor: su turno cambió (entró,
+   * salió, cambió de puesto), y si hay algo que decirle, el aviso. No lleva
+   * el puesto: la aplicación vuelve a pedir su turno. A la oficina: qué
+   * colas cambiaron, para que el panel las vuelva a pedir.
+   */
+  turnoCambio(driverId: string, aviso?: { titulo: string; texto: string }): void {
+    this.server?.to(`driver:${driverId}`).emit('turno:changed', aviso ? { aviso } : {});
+  }
+
+  colasCambiaron(colas: string[]): void {
+    this.server?.to('office').emit('colas:changed', { colas });
+  }
+
+  /**
    * Mensajes (02/12/2026). Al conductor le va el mensaje entero, a su sala y
    * a ninguna otra. A la oficina solo le va de quién es la conversación que
    * cambió: en esa sala hay gente sin el permiso de mensajes, y el texto se
@@ -334,6 +361,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   mensajesCambiaron(driverId: string, nuevoDelConductor = false): void {
     this.server?.to('office').emit('message:changed', { driverId, nuevo: nuevoDelConductor });
+  }
+
+  /**
+   * Emergencias (etapa 4). A la oficina solo le va que la lista cambió y si
+   * hay una nueva: los datos se piden por la API. Al conductor no se le
+   * avisa nada.
+   */
+  emergenciasCambiaron(nueva: boolean): void {
+    this.server?.to('office').emit('emergencia:changed', { nueva });
   }
 
   /** Posición de un conductor, para el mapa de la oficina. */

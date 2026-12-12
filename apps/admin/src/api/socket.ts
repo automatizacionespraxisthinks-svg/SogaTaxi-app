@@ -134,6 +134,9 @@ export function connectOfficeSocket(handlers: SocketHandlers): () => void {
   socket.on('message:changed', (detalle: { driverId: string; nuevo?: boolean }) =>
     window.dispatchEvent(new CustomEvent('tax:mensajes', { detail: detalle })),
   );
+  // Emergencias (etapa 4): solo avisa; la franja vuelve a pedir la lista.
+  socket.on('emergencia:changed', () => window.dispatchEvent(new CustomEvent('tax:emergencias')));
+  socket.on('connect', () => window.dispatchEvent(new CustomEvent('tax:emergencias')));
   socket.on('alert', handlers.onAlert);
 
   return () => {

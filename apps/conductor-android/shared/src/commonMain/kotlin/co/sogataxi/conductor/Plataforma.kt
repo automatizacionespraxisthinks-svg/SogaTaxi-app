@@ -90,6 +90,14 @@ interface Plataforma {
     fun sonarAlarma()
     fun callarAlarma()
 
+    /**
+     * Dice una frase en voz alta (etapa 3): el barrio y la distancia de la
+     * oferta. Por defecto no hace nada: si el teléfono no tiene voz en
+     * español, la oferta se ve y suena igual.
+     */
+    fun decir(frase: String) {}
+    fun callarVoz() {}
+
     /* ------------------------------------------------------------ avisos */
 
     fun avisar(id: Int, titulo: String, texto: String)
@@ -105,12 +113,25 @@ interface Plataforma {
     /* -------------------------------------------------------------- otros */
 
     fun abrirEnlace(enlace: String)
+
+    /**
+     * Lleva a instalar la versión nueva. En Android es la ficha de SOGATAXI
+     * en Play Store (11/12/2026): la app ya no descarga el archivo de un
+     * enlace. Por defecto, el enlace que dice la oficina.
+     */
+    fun actualizar(enlace: String) = abrirEnlace(enlace)
     fun llamar(telefono: String)
     fun mensajeBreve(texto: String)
+
+    /** Una vibración corta, sin sonido: la única señal de que la campana quedó oprimida. */
+    fun vibrar() {}
 
     /** Al registro del sistema, solo en depuración (los eventos llevan direcciones). */
     fun registrar(texto: String)
 }
+
+/** La política de privacidad, publicada junto a la aplicación del conductor. */
+const val ENLACE_DE_PRIVACIDAD = "https://conductor.sogataxi.praxisia.org/privacidad.html"
 
 /** Se asigna una vez, al arrancar la app, antes de tocar nada más. */
 lateinit var plataforma: Plataforma
@@ -145,6 +166,8 @@ object Avisos {
     const val MENSAJE = 6
     /** Un aviso de su carrera: cambió el pago o se la soltaron (03/12/2026). */
     const val CARRERA = 7
+    /** Algo cambió en su turno de la cola (etapa 3). */
+    const val TURNO = 8
 
     fun turnoInterrumpido() = plataforma.avisar(
         INTERRUMPIDO,
@@ -164,6 +187,7 @@ object Avisos {
     fun quitar() {
         plataforma.quitarAviso(INTERRUMPIDO)
         plataforma.quitarAviso(SIN_GPS)
+        plataforma.quitarAviso(TURNO)
         sinGpsQuitadoEn = ahoraMs()
     }
 }

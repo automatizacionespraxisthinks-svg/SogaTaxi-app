@@ -69,6 +69,14 @@ export const documentos = pgTable(
     uniqueIndex('documents_driver_key').on(table.tipoId, table.driverId).where(sql`${table.driverId} is not null`),
     uniqueIndex('documents_vehicle_key').on(table.tipoId, table.vehicleId).where(sql`${table.vehicleId} is not null`),
     index('documents_vence_idx').on(table.venceEl),
+    /*
+     * Por dueño (auditoría del 12/12/2026): el despacho mira los papeles de
+     * cada candidato y la lista de conductores los de todos. Los índices
+     * únicos empiezan por el tipo y no sirven para buscar por conductor o
+     * por carro: sin estos, cada búsqueda leía la tabla entera.
+     */
+    index('documents_driver_idx').on(table.driverId).where(sql`${table.driverId} is not null`),
+    index('documents_vehicle_idx').on(table.vehicleId).where(sql`${table.vehicleId} is not null`),
     check('documents_un_dueno_check', sql`(${table.driverId} is null) <> (${table.vehicleId} is null)`),
   ],
 );

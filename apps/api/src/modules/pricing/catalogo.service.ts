@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
-import type { AjustesDespacho, CambiosLugar, CambiosZona, NuevaZona, NuevoLugar, Point } from '@tax/shared';
+import type { AjustesDespacho, CambiosLugar, CambiosZona, MotorDeDespacho, NuevaZona, NuevoLugar, Point } from '@tax/shared';
 import {
   ZONA_POR_DEFECTO,
   buscarLugar,
@@ -14,6 +14,7 @@ import {
 import { DB, type Database } from '../../db/db.module';
 import { dispatchSettings, places, zones } from '../../db/schema';
 import { dentroDelMunicipio } from '../../db/limite-municipal';
+import { DONDE_SE_RECOGE, municipioVecinoDe } from '../../db/municipios-vecinos';
 import { AppError } from '../../common/problem';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { AuditService } from '../audit/audit.service';
@@ -188,6 +189,9 @@ export class CatalogoService {
       lejanosKm: ajustes.lejanos.hastaKm,
       lejanosMargenKm: ajustes.lejanos.margenKm,
       posicionMaximaMin: ajustes.posicionMaximaMin,
+      // El motor no se cambia por aquí: es el regreso de emergencia (`cambiarMotor`).
+      // Un panel viejo no manda los turnos: se conservan los guardados.
+      turnos: { ...(ajustes.turnos ?? this.zonas.ajustesTurnos()), motor: this.zonas.ajustesTurnos().motor },
       updatedAt: new Date(),
     };
 
@@ -205,13 +209,58 @@ export class CatalogoService {
           entity: 'dispatch_settings',
           entityId: 'despacho',
           before: antes,
-          after: { rondas, rondasRurales, lejanos: ajustes.lejanos, posicionMaximaMin: ajustes.posicionMaximaMin },
+          after: { rondas, rondasRurales, lejanos: ajustes.lejanos, posicionMaximaMin: ajustes.posicionMaximaMin, turnos: valores.turnos },
           ip: actor.ip,
         },
         tx as unknown as Database,
       );
     });
 
+    await this.zonas.reload();
+    return this.zonas.ajustesDespacho();
+  }
+
+  /**
+   * El regreso de emergencia (aprobado el 11/12/2026): con qué motor se
+   * despacha. `actual` es el de las rondas, el de hoy; `turnos`, el nuevo.
+   * Las carreras que ya están buscando terminan con el motor con que
+   * empezaron su vuelta; las nuevas salen con el que quede.
+   */
+  async cambiarMotor(motor: MotorDeDespacho, actor: ActorDelPanel) {
+    const antes = this.zonas.ajustesTurnos();
+    if (antes.motor === motor) return this.zonas.ajustesDespacho();
+    const actuales = this.zonas.ajustesDespacho();
+    const turnos = { ...antes, motor };
+    const valores = {
+      rondas: actuales.rondas,
+      rondasRurales: actuales.rondasRurales,
+      lejanosCandidatos: actuales.lejanos.candidatos,
+      lejanosKm: actuales.lejanos.hastaKm,
+      lejanosMargenKm: actuales.lejanos.margenKm,
+      posicionMaximaMin: actuales.posicionMaximaMin,
+      turnos,
+      updatedAt: new Date(),
+    };
+    await this.db.transaction(async (tx) => {
+      await tx
+        .insert(dispatchSettings)
+        .values({ id: 1, ...valores })
+        .onConflictDoUpdate({ target: dispatchSettings.id, set: { turnos, updatedAt: valores.updatedAt } });
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role,
+          action: motor === 'turnos' ? 'Encendió el despacho por turnos' : 'Volvió al despacho de rondas (regreso de emergencia)',
+          entity: 'dispatch_settings',
+          entityId: 'motor',
+          before: { motor: antes.motor },
+          after: { motor },
+          ip: actor.ip,
+        },
+        tx as unknown as Database,
+      );
+    });
     await this.zonas.reload();
     return this.zonas.ajustesDespacho();
   }
@@ -498,8 +547,8 @@ export class CatalogoService {
   private zonaDelPunto(point: Point): { id: string | null; kind: 'urbano' | 'rural' } {
     const zona = this.zonas.masCercana(point)?.zona;
     if (zona) return { id: zona.id, kind: zona.kind };
-    if (!dentroDelMunicipio(point)) {
-      throw new AppError('OUT_OF_COVERAGE', 'El punto queda fuera de Sogamoso: allí no se despacha.');
+    if (!dentroDelMunicipio(point) && !municipioVecinoDe(point)) {
+      throw new AppError('OUT_OF_COVERAGE', `El punto queda fuera del área de servicio (${DONDE_SE_RECOGE}): allí no se despacha.`);
     }
     // Lejos de todo barrio definido: lo más probable es que sea una vereda.
     return { id: null, kind: 'rural' };

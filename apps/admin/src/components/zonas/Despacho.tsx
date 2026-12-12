@@ -34,7 +34,7 @@ const TEXTO: Record<number, string> = {
 const pasoDeKm = (valor: number, sube: boolean) => ((sube ? valor < 1 : valor <= 1) ? 0.1 : 0.5);
 
 /** Un valor con − y +: se cambia de a pasos, sin escribir. */
-function Paso({
+export function Paso({
   valor,
   unidad,
   paso,
@@ -44,9 +44,12 @@ function Paso({
   deshabilitado,
   onCambiar,
   etiqueta,
+  texto,
 }: {
   valor: number;
   unidad: string;
+  /** Para decir un valor con palabras: «Sin sanción» en vez de «0 min». */
+  texto?: (valor: number) => string | null;
   /** Cuánto cambia cada clic; puede depender del valor y de si sube o baja. */
   paso: number | ((valor: number, sube: boolean) => number);
   minimo: number;
@@ -73,7 +76,7 @@ function Paso({
         <Minus className="size-4" />
       </button>
       <span className="tnum flex min-w-[5.5rem] items-center justify-center border-x border-line px-2 text-lg font-semibold text-ink" aria-label={etiqueta}>
-        {String(valor).replace('.', ',')} {unidad}
+        {texto?.(valor) ?? `${String(valor).replace('.', ',')} ${unidad}`}
       </span>
       <button type="button" disabled={deshabilitado || valor >= maximo} onClick={() => mover(true)} aria-label={`Más ${etiqueta}`} className="flex w-10 items-center justify-center text-ink-secondary hover:bg-surface-sunk disabled:opacity-30">
         <Plus className="size-4" />
@@ -228,7 +231,7 @@ export function Despacho({ editable }: { editable: boolean }) {
 
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="relative min-h-[26rem] border-b border-line lg:border-b-0 lg:border-r">
           <div className="absolute inset-0">
             <MapaDeCarrera punto={centro} zonas={anillos} drivers={drivers} abarcarKm={mayor} className="size-full rounded-none border-0" />

@@ -49,3 +49,27 @@ export function sonarAlarma(): void {
     oscilador.stop(t + 0.2);
   });
 }
+
+/**
+ * La emergencia (etapa 4, 11/12/2026): dos tonos graves y largos, distintos
+ * de la alarma de siempre. No respeta el silencio entre alarmas: la repite
+ * quien la llama, hasta que alguien la atiende.
+ */
+export function sonarEmergencia(): void {
+  if (!contexto) return;
+  const audio = contexto;
+  const inicio = audio.currentTime;
+  [520, 390].forEach((frecuencia, i) => {
+    const t = inicio + i * 0.42;
+    const oscilador = audio.createOscillator();
+    const volumen = audio.createGain();
+    oscilador.type = 'square';
+    oscilador.frequency.value = frecuencia;
+    volumen.gain.setValueAtTime(0.0001, t);
+    volumen.gain.exponentialRampToValueAtTime(0.22, t + 0.03);
+    volumen.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+    oscilador.connect(volumen).connect(audio.destination);
+    oscilador.start(t);
+    oscilador.stop(t + 0.4);
+  });
+}

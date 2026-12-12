@@ -89,8 +89,42 @@ actual fun rememberPedirPermisos(alTerminar: () -> Unit): () -> Unit {
             else -> alTerminar()
         }
     }
-    return { lanzador.launch(permisosDeTurno()) }
+    return {
+        /*
+         * El aviso previo (11/12/2026): Google Play exige decir, antes del
+         * diálogo de Android, que la ubicación se recoge también con la app
+         * cerrada y para qué. Se muestra hasta que el conductor lo acepta; si
+         * ya dio los permisos (venía de una versión anterior), no hace falta.
+         */
+        val yaDados = concedido(contexto, fina) &&
+            (Build.VERSION.SDK_INT < 29 || concedido(contexto, Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+        if (yaDados || actividad == null || plataforma.leer(AVISO_DE_UBICACION) != null) {
+            lanzador.launch(permisosDeTurno())
+        } else {
+            android.app.AlertDialog.Builder(actividad)
+                .setTitle("SOGATAXI usa tu ubicación")
+                .setMessage(
+                    "SOGATAXI recoge los datos de tu ubicación para ofrecerte las carreras que te quedan cerca, " +
+                        "llevar tu puesto en el turno de tu barrio y mostrar tu taxi a la oficina, " +
+                        "también cuando la aplicación está cerrada o no la estás usando.\n\n" +
+                        "Solo se registra mientras tienes el turno abierto. Al cerrarlo deja de enviarse.",
+                )
+                .setPositiveButton("Continuar") { _, _ ->
+                    plataforma.guardar(AVISO_DE_UBICACION, "1", false)
+                    lanzador.launch(permisosDeTurno())
+                }
+                .setNegativeButton("Ahora no") { _, _ -> alTerminar() }
+                .setNeutralButton("Política de privacidad") { _, _ ->
+                    plataforma.abrirEnlace(ENLACE_DE_PRIVACIDAD)
+                    alTerminar()
+                }
+                .show()
+        }
+    }
 }
+
+/** Marca de que el conductor ya leyó y aceptó el aviso de ubicación. */
+private const val AVISO_DE_UBICACION = "avisoDeUbicacionAceptado"
 
 actual fun decodificarImagen(bytes: ByteArray): ImageBitmap? =
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()

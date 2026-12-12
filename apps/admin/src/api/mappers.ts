@@ -61,6 +61,7 @@ export interface ApiRide {
   /** Ausente si la API todavía no se ha actualizado. */
   pickupLink?: string | null;
   pickupSource?: Ride['pickupSource'] | null;
+  pickupNivel?: Ride['pickupNivel'] | null;
   driverId: string | null;
   line: string | null;
   chatwootConversationId: number | null;
@@ -219,6 +220,7 @@ export function toRide(row: ApiRide): Ride {
     pickupPhotoAt: row.pickupPhotoAt ?? undefined,
     pickupLink: row.pickupLink ?? undefined,
     pickupSource: row.pickupSource ?? undefined,
+    pickupNivel: row.pickupNivel ?? undefined,
     driverId: row.driverId ?? undefined,
     line: row.line ?? '—',
     chatwootConversationId: row.chatwootConversationId ?? undefined,

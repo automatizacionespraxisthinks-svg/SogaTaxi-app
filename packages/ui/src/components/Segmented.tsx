@@ -37,7 +37,8 @@ export function Segmented<T extends string>({
     <div
       role="tablist"
       className={cn(
-        'inline-flex items-center gap-0.5 rounded-md border p-0.5',
+        // Si no cabe (celular), se desliza de lado en vez de empujar la página.
+        'inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border p-0.5 [scrollbar-width:none]',
         ink ? 'border-transparent bg-ink' : 'border-line bg-surface-sunk',
         className,
       )}
@@ -51,7 +52,7 @@ export function Segmented<T extends string>({
             aria-selected={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              'relative inline-flex items-center gap-1.5 rounded-sm font-medium',
+              'relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm font-medium',
               'transition-colors duration-150 ease-[var(--ease-standard)]',
               size === 'sm' ? 'h-6 px-2 text-caption' : 'h-7.5 px-3 text-base',
               ink
@@ -109,7 +110,11 @@ export function Tabs<T extends string>({
   const layoutId = useId();
 
   return (
-    <div role="tablist" className={cn('flex items-center gap-5 border-b border-line', className)}>
+    // En pantallas angostas las pestañas no se parten ni empujan la página: se deslizan de lado.
+    <div
+      role="tablist"
+      className={cn('flex max-w-full items-center gap-5 overflow-x-auto overflow-y-hidden border-b border-line [scrollbar-width:none]', className)}
+    >
       {options.map((option) => {
         const active = option.value === value;
         return (
@@ -119,7 +124,7 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              'relative -mb-px flex items-center gap-1.5 pb-2.5 text-base font-medium',
+              'relative flex shrink-0 items-center gap-1.5 whitespace-nowrap pb-2.5 text-base font-medium',
               'transition-colors duration-150 ease-[var(--ease-standard)]',
               active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary',
             )}
@@ -132,7 +137,7 @@ export function Tabs<T extends string>({
               <motion.span
                 layoutId={layoutId}
                 transition={spring.indicator}
-                className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-accent"
+                className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent"
               />
             ) : null}
           </button>

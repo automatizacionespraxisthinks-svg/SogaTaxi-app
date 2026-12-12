@@ -118,7 +118,16 @@ async function main() {
     console.log('\n0. ¿Cliente conocido? (n8n muestra el aviso solo a los nuevos)');
     {
       const antes = await conocido();
-      assert(antes.status === 200 && antes.body.conocido === false && Object.keys(antes.body).length === 1, `sin carreras: nuevo, y solo responde sí o no (HTTP ${antes.status})`, antes.body);
+      // Desde el 07/12/2026 responde también los taxis del cliente (`activas`,
+      // `cerradas`). Se exige que sean esos tres campos y ninguno más: por aquí
+      // no sale el nombre ni otro dato del cliente.
+      const campos = Object.keys(antes.body).sort().join(',');
+      const sinTaxis = (v: unknown) => Array.isArray(v) && v.length === 0;
+      assert(
+        antes.status === 200 && antes.body.conocido === false && campos === 'activas,cerradas,conocido' && sinTaxis(antes.body.activas) && sinTaxis(antes.body.cerradas),
+        `sin carreras: nuevo, sin taxis, y no responde nada más (HTTP ${antes.status})`,
+        antes.body,
+      );
       const sinClave = await call(`/v1/customers/conocido?telefono=${encodeURIComponent(telefono)}`);
       assert(sinClave.status === 401, `sin clave de API no responde (HTTP ${sinClave.status})`);
       const mal = await call('/v1/customers/conocido?telefono=310', { apiKey: true });

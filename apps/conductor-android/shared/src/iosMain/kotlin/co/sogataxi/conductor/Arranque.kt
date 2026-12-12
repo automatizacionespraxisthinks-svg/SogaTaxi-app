@@ -36,3 +36,9 @@ actual fun decodificarImagen(bytes: ByteArray): ImageBitmap? =
 /** El iPhone no tiene botón «atrás»: la pantalla trae su flecha de volver. */
 @Composable
 actual fun AlRetroceder(activo: Boolean, accion: () -> Unit) = Unit
+
+/** En iPhone el conductor usa la PWA, que trae su propio mapa de taxis. */
+@androidx.compose.runtime.Composable
+actual fun MapaWeb(datos: String?, centrar: Int, modifier: androidx.compose.ui.Modifier) {
+    androidx.compose.foundation.layout.Box(modifier)
+}

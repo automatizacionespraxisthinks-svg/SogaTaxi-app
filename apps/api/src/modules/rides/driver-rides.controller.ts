@@ -1,5 +1,5 @@
 import { puedeMarcarClienteNoAparece } from '@tax/shared';
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
@@ -17,7 +17,11 @@ import { DriverGuard } from '../identity/guards';
 import { RidesService, type Actor } from './rides.service';
 import { DispatchService } from '../dispatch/dispatch.service';
 import { FleetService } from '../fleet/fleet.service';
+import { TurnosService } from '../fleet/turnos.service';
+import { EmergenciasService } from '../fleet/emergencias.service';
 import { FotosService } from './fotos.service';
+import { DireccionesAprendidasService } from './direcciones-aprendidas';
+import { DireccionesConProblemasService } from './direcciones-con-problemas';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 
 /*
@@ -86,6 +90,10 @@ export class DriverRidesController {
     private readonly fleet: FleetService,
     private readonly fotos: FotosService,
     private readonly realtime: RealtimeGateway,
+    private readonly aprendidas: DireccionesAprendidasService,
+    private readonly conProblemas: DireccionesConProblemasService,
+    private readonly turnos: TurnosService,
+    private readonly emergencias: EmergenciasService,
   ) {}
 
   /**
@@ -183,7 +191,36 @@ export class DriverRidesController {
         },
       },
       ...session,
+      // La oferta que estaba esperando, con lo mismo que trae la del socket (etapa 3).
+      pendingOffer: session.pendingOffer
+        ? {
+            ...session.pendingOffer,
+            ...(session.pendingOffer.ride.despachoTurnos
+              ? await this.turnos
+                  .paraLaOferta(driver.id, session.pendingOffer.ride, session.pendingOffer.deTurno)
+                  .catch(() => ({}))
+              : {}),
+          }
+        : null,
+      // Su turno en la cola y las cantidades por barrio (etapa 3). Una aplicación anterior lo ignora.
+      turno: shift ? await this.turnos.paraElConductor(driver.id).catch(() => null) : null,
+      // La campana (etapa 4): solo dice si su aviso llegó y sigue abierto. No nombra la emergencia.
+      campana: await this.emergencias.tieneAbierta(driver.id).catch(() => false),
     };
+  }
+
+  /** Los servicios de hoy, para decir cuál estaba mal ubicado (etapa 3, pantalla 4). */
+  @Get('hoy')
+  serviciosDeHoy(@Req() request: FastifyRequest) {
+    return this.conProblemas.serviciosDeHoy(requireDriver(request).id);
+  }
+
+  /** «Esta dirección estaba mal ubicada»: la oficina verá dónde recogió al cliente. */
+  @Post(':rideId/direccion-mal')
+  @HttpCode(204)
+  async direccionMal(@Req() request: FastifyRequest, @Param('rideId', ParseUUIDPipe) rideId: string) {
+    const driver = requireDriver(request);
+    await this.conProblemas.avisoDelConductor(rideId, { id: driver.id, name: driver.name, code: driver.code });
   }
 
   @Post(':rideId/accept')
@@ -236,10 +273,12 @@ export class DriverRidesController {
       }
     }
 
+    const arrivedAt = horaMarcada(body.haceSeg, ride.assignedAt, await this.conSenalHasta(driver.id, body.haceSeg));
     return this.rides.transition(rideId, 'DRIVER_ARRIVED', actorFrom(request), {
       note,
       at: body.at,
-      patch: { arrivedAt: horaMarcada(body.haceSeg, ride.assignedAt, await this.conSenalHasta(driver.id, body.haceSeg)) },
+      // Detenido o andando (11/12/2026): un «Llegué» marcado andando no enseña dónde es la recogida.
+      patch: { arrivedAt, llegoDetenido: await this.aprendidas.llegoDetenido(driver.id, body.at, arrivedAt) },
       event: { type: 'ride.driver_arrived' },
     });
   }
@@ -254,7 +293,7 @@ export class DriverRidesController {
     const ride = await this.ownRide(rideId, driver.id);
     if (yaPaso(ride.status, 'IN_PROGRESS')) return ride;
 
-    return this.rides.transition(rideId, 'IN_PROGRESS', actorFrom(request), {
+    const aBordo = await this.rides.transition(rideId, 'IN_PROGRESS', actorFrom(request), {
       note: 'Pasajero a bordo',
       at: body.at,
       patch: {
@@ -266,6 +305,10 @@ export class DriverRidesController {
       },
       event: { type: 'ride.started' },
     });
+    // Dónde se recogió de verdad, contra lo que el sistema creía (11/12/2026).
+    // En segundo plano: el conductor no espera por esto.
+    void this.conProblemas.trasLaRecogida(rideId, body.at);
+    return aBordo;
   }
 
   @Post(':rideId/finish')

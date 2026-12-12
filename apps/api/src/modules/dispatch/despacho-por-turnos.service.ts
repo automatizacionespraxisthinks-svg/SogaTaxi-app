@@ -1,0 +1,983 @@
+import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
+import type { Redis } from 'ioredis';
+import { and, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { uuidv7 } from 'uuidv7';
+import {
+  ETAPA_DE_BUSQUEDA_LABEL,
+  RECORDATORIOS_MAXIMOS,
+  distanciasDeCercania,
+  estimateEtaMinutes,
+  haversineKm,
+  type AjustesTurnos,
+  type EtapaDeBusqueda,
+  type Oleada,
+  type Point,
+  type WaveLogEntry,
+} from '@tax/shared';
+import { DB, type Database } from '../../db/db.module';
+import { drivers, rideDriverCancellations, rideOffers, rides, type EstadoDeBusqueda } from '../../db/schema';
+import { AppError } from '../../common/problem';
+import { loadEnv } from '../../config/env';
+import { REDIS, redisKeys } from '../../redis/redis.module';
+import { RealtimeGateway, type OfferPush } from '../../realtime/realtime.gateway';
+import { FleetService, type LibreParaDespacho } from '../fleet/fleet.service';
+import { MOTIVO_DE_SANCION_POR_TURNO, TurnosService, type Enturnado } from '../fleet/turnos.service';
+import { ZonesService } from '../pricing/zones.service';
+import { PushService } from '../push/push.service';
+import { RidesService, type Actor } from '../rides/rides.service';
+import { AVISO_REENVIO_JOB, CIERRE_SIN_CONDUCTOR, DISPATCH_QUEUE, GRACIA_DE_ACEPTACION_MS } from './dispatch.constants';
+
+/** El temporizador de cada paso de la búsqueda. */
+export const PASO_DE_TURNOS_JOB = 'turnos-paso';
+/** La pasada de las colas: quién salió del barrio, quién perdió la señal. */
+export const BARRIDO_DE_TURNOS_JOB = 'turnos-barrido';
+
+export interface PasoDeTurnosJob {
+  rideId: string;
+  intento: number;
+  paso: number;
+}
+
+/** Lo que el despacho de siempre le presta a este: el aviso al teléfono y el registro de rondas. */
+export interface AyudasDelDespacho {
+  avisar(
+    driverId: string,
+    offerId: string,
+    datos: { rideId: string; code: string; zona?: string; venceEn: Date; urgente: boolean; esperandoMin: number },
+    reenvio?: boolean,
+  ): Promise<void>;
+  registrar(rideId: string, entrada: WaveLogEntry): Promise<void>;
+}
+
+type Carrera = typeof rides.$inferSelect;
+
+const SISTEMA: Actor = { kind: 'system', name: 'Despacho', role: 'sistema' };
+
+/** El número de «ronda» con que se guarda cada parte de la búsqueda. */
+const RONDA: Record<EtapaDeBusqueda, Oleada> = { al_lado: 1, turno: 2, cercania: 3, mas_cercanos: 4 };
+
+/**
+ * Lo que la oferta vale de más sobre su plazo: quien acepta en el último
+ * segundo no puede encontrarse con «la oferta venció» por lo que tardó la red.
+ *
+ * En los pasos que cierran sus ofertas al terminar (al lado, turno, los más
+ * cercanos y la última distancia de la cercanía), la oferta vence al plazo
+ * justo, el teléfono ve eso, la aceptación tiene este margen de gracia y el
+ * paso se cierra después de él (auditoría del 12/12/2026).
+ * Antes el teléfono veía plazo + margen y el paso se cerraba al plazo: quien
+ * aceptaba en esos últimos segundos perdía la carrera y, si era su turno,
+ * salía de la cola con sanción.
+ */
+const MARGEN_OFERTA_MS = GRACIA_DE_ACEPTACION_MS;
+const MARGEN_OFERTA_SEG = MARGEN_OFERTA_MS / 1000;
+/** Cuánto se les da a los más cercanos que existan: están lejos y la piensan más. */
+const ESPERA_MAS_CERCANOS_SEG = 30;
+/** Si una vuelta se acabó enseguida (no había a quién avisar), se espera esto antes de la otra. */
+const PAUSA_ENTRE_VUELTAS_SEG = 15;
+/** A quien no confirme que le llegó su turno se le vuelve a mandar a los pocos segundos. */
+const REENVIO_DEL_TURNO_SEG = 4;
+
+const RESERVAR = `local v = redis.call('get', KEYS[1]); if (not v) or v == ARGV[1] then redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2]); return 1 else return 0 end`;
+const SOLTAR_SI_ES_MIO = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`;
+
+interface Libre extends LibreParaDespacho {
+  point: Point;
+  edadSeg: number;
+  distanciaM: number;
+}
+
+interface Contexto {
+  pickup: Point;
+  tortuosidad: number;
+  /** Los que pueden recibir esta carrera y se sabe dónde están, del más cercano al más lejano. */
+  libres: Libre[];
+  porId: Map<string, Libre>;
+  /** No la reciben más: la rechazaron o la soltaron. */
+  fuera: Set<string>;
+  /** Ya tuvieron una oferta en esta vuelta, cualquiera. */
+  ofrecidos: Set<string>;
+  /** Los que ya tienen oferta de la cercanía en esta vuelta, en el estado que sea. */
+  conOfertaDeCercania: Set<string>;
+  /** Las ofertas de la cercanía que siguen esperando respuesta. */
+  vivas: { id: string; driverId: string; recordatorios: number; distanceKm: number; etaMinutes: number }[];
+  /** Todos los enturnados, cola por cola y en orden. */
+  enturnados: Enturnado[];
+  /** Conductor enturnado y presente en su barrio → su cola y su lugar en ella. */
+  turnoDe: Map<string, { colaId: string; lugar: number }>;
+}
+
+/**
+ * El despacho por turnos (etapa 2 del plan de arranque; reglas aprobadas el
+ * 10 y el 11/12/2026). Busca taxi en este orden:
+ *
+ *  1. Al lado: los libres pegados al cliente, y de esos primero el enturnado
+ *     del barrio. Con el punto aproximado, o en un paradero, se salta.
+ *  2. Turnos: los enturnados de la cola del cliente, en orden, uno a la vez.
+ *     Quien no acepta su turno sale de la cola y queda en pausa (la sanción).
+ *     A quien no le llegó la oferta, o no puede con esa carrera, se le salta
+ *     sin sanción.
+ *  3. Cercanía: a todos los libres, cada vez más lejos. Gana el primero que
+ *     acepte. En cada avance se les recuerda a quienes no han respondido. De
+ *     la cola de otro barrio solo se avisa al de mejor turno.
+ *  4. Si en todo eso no hubo a quién avisar, a los más cercanos que existan.
+ *
+ * Si nadie acepta se empieza otra vez, hasta que pasen los minutos de
+ * «seguir buscando» contados desde el fin de la primera vuelta. Ahí la
+ * carrera se cierra sola y se le avisa al cliente.
+ *
+ * Cada taxi tiene una sola oferta a la vez. Quién se queda con la carrera lo
+ * sigue decidiendo la base de datos en `DispatchService.accept`: este
+ * servicio solo decide a quién se le ofrece y cuándo.
+ *
+ * Por dónde va cada búsqueda se guarda en la carrera (`despachoTurnos`) y los
+ * plazos son trabajos de BullMQ: un reinicio del servidor no la pierde.
+ */
+@Injectable()
+export class DespachoPorTurnosService {
+  private readonly logger = new Logger(DespachoPorTurnosService.name);
+  private readonly env = loadEnv();
+  private ayudas: AyudasDelDespacho | null = null;
+
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    @InjectQueue(DISPATCH_QUEUE) private readonly queue: Queue,
+    private readonly fleet: FleetService,
+    private readonly zones: ZonesService,
+    private readonly turnos: TurnosService,
+    private readonly realtime: RealtimeGateway,
+    private readonly push: PushService,
+    @Inject(forwardRef(() => RidesService))
+    private readonly ridesService: RidesService,
+    @Inject(REDIS) private readonly redis: Redis,
+  ) {}
+
+  conectar(ayudas: AyudasDelDespacho): void {
+    this.ayudas = ayudas;
+  }
+
+  /** Si las búsquedas nuevas salen con este motor (el regreso de emergencia lo apaga). */
+  encendido(): boolean {
+    return this.zones.ajustesTurnos().motor === 'turnos';
+  }
+
+  /* ------------------------------------------------------------- entradas */
+
+  /** Empieza a buscarle taxi a una carrera: vuelta nueva desde el principio. */
+  async iniciar(rideId: string): Promise<void> {
+    const ride = await this.ridesService.byId(rideId);
+    if (ride.status !== 'PENDING' && ride.status !== 'NOTIFIED') {
+      this.logger.debug({ rideId, status: ride.status }, 'La carrera ya no busca taxi');
+      return;
+    }
+    if (ride.pickupLat == null || ride.pickupLng == null) {
+      throw new AppError('MISSING_LOCATION', 'La carrera no tiene punto de recogida');
+    }
+    await this.conCerrojo(rideId, async () => {
+      // Lo que quedara de una búsqueda anterior ya no vale.
+      await this.vencerOfertas(rideId, ride.intentoDespacho, null);
+      await this.abrirVuelta(rideId, null);
+      await this.seguir(rideId);
+    });
+  }
+
+  /** Se cumplió el plazo de un paso. */
+  async vencer(rideId: string, intento: number, paso: number): Promise<void> {
+    await this.conCerrojo(rideId, async () => {
+      const ride = await this.ridesService.byId(rideId);
+      const e = ride.despachoTurnos;
+      // Un temporizador viejo (de otra vuelta, o de un paso que se cerró antes por un rechazo) no hace nada.
+      if (!e || ride.intentoDespacho !== intento || e.paso !== paso) return;
+      await this.seguir(rideId);
+    });
+  }
+
+  /** Una búsqueda que se quedó quieta (se perdió su temporizador): sigue desde donde iba. */
+  async reanudar(rideId: string): Promise<void> {
+    await this.conCerrojo(rideId, () => this.seguir(rideId));
+  }
+
+  /** El conductor dijo que no. Su rechazo ya está guardado. */
+  async alRechazar(rideId: string, driverId: string): Promise<void> {
+    await this.soltarReserva(driverId, rideId);
+    await this.conCerrojo(rideId, async () => {
+      const ride = await this.ridesService.byId(rideId);
+      const e = ride.despachoTurnos;
+      if (!e || ride.status !== 'NOTIFIED') return;
+      // Era su turno: no se espera a que venza.
+      if (e.llamado === driverId) {
+        await this.seguir(rideId);
+        return;
+      }
+      const [vivas] = await this.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(rideOffers)
+        .where(and(eq(rideOffers.rideId, rideId), eq(rideOffers.intento, ride.intentoDespacho), eq(rideOffers.response, 'pending')));
+      // Era el último que la tenía: se sigue ya.
+      if ((vivas?.n ?? 0) === 0) await this.seguir(rideId);
+    });
+  }
+
+  /** La carrera ya tiene taxi: los demás quedan libres para otra oferta. */
+  async alAsignar(rideId: string): Promise<void> {
+    try {
+      const conOferta = await this.db
+        .selectDistinct({ driverId: rideOffers.driverId })
+        .from(rideOffers)
+        .where(eq(rideOffers.rideId, rideId));
+      await Promise.all(conOferta.map((o) => this.soltarReserva(o.driverId, rideId)));
+    } catch (error) {
+      this.logger.warn({ err: error, rideId }, 'No se soltaron las reservas de la carrera asignada');
+    }
+  }
+
+  /* ------------------------------------------------------------ la vuelta */
+
+  private colaDeLaCarrera(ride: Carrera): string | null {
+    // Sin ubicar, el punto es la plaza de referencia: no dice de qué barrio es el cliente.
+    if (ride.pickupSource === 'sin_ubicar' || ride.pickupNivel === 'en_duda') return null;
+    if (ride.pickupLat == null || ride.pickupLng == null) return null;
+    return this.turnos.colaDe({ lat: ride.pickupLat, lng: ride.pickupLng })?.id ?? null;
+  }
+
+  private async abrirVuelta(rideId: string, primeraVueltaEn: string | null): Promise<void> {
+    const ride = await this.ridesService.byId(rideId);
+    const colaId = this.colaDeLaCarrera(ride);
+    const estado: EstadoDeBusqueda = {
+      etapa: 'al_lado',
+      paso: 0,
+      colaId,
+      alLadoHecho: false,
+      llamado: null,
+      turnosLlamados: 0,
+      turnosSinSenal: 0,
+      radioM: null,
+      avisados: 0,
+      lejanosHecho: false,
+      vueltaDesde: new Date().toISOString(),
+      primeraVueltaEn,
+    };
+    await this.db
+      .update(rides)
+      .set({ intentoDespacho: sql`${rides.intentoDespacho} + 1`, despachoTurnos: estado, colaId, updatedAt: new Date() })
+      .where(and(eq(rides.id, rideId), inArray(rides.status, ['PENDING', 'NOTIFIED'])));
+  }
+
+  /**
+   * El corazón: cierra el paso que hubiera y da el siguiente. Se llama con el
+   * cerrojo de la carrera tomado. Da vueltas mientras los pasos se salten al
+   * instante (un rango sin nadie, una cola vacía) y para cuando deja ofertas
+   * esperando respuesta o la carrera ya no busca.
+   */
+  private async seguir(rideId: string): Promise<void> {
+    for (let vuelta = 0; vuelta < 400; vuelta += 1) {
+      const ride = await this.ridesService.byId(rideId);
+      const e = ride.despachoTurnos;
+      if (!e || (ride.status !== 'PENDING' && ride.status !== 'NOTIFIED')) return;
+      if (ride.pickupLat == null || ride.pickupLng == null) return;
+      const a = this.zones.ajustesTurnos();
+
+      await this.cerrarPaso(ride, e, a);
+
+      // ¿Se acabó el tiempo de seguir buscando?
+      if (e.primeraVueltaEn && Date.now() >= this.limiteDe(ride, e.primeraVueltaEn, a)) {
+        await this.cerrarSinConductor(ride);
+        return;
+      }
+
+      const ctx = await this.contexto(ride);
+      const resultado = await this.darPaso(ride, e, a, ctx);
+      if (resultado !== 'sigue') return;
+    }
+    this.logger.error({ rideId }, 'La búsqueda dio demasiadas vueltas sin esperar a nadie: se deja para el barrido');
+  }
+
+  /** Hasta cuándo se sigue buscando: los minutos cuentan desde el fin de la primera vuelta (o desde la hora de la reserva). */
+  private limiteDe(ride: Carrera, primeraVueltaEn: string, a: AjustesTurnos): number {
+    const desde = Math.max(Date.parse(primeraVueltaEn), ride.scheduledFor?.getTime() ?? 0);
+    return desde + a.seguirBuscandoMin * 60_000;
+  }
+
+  /**
+   * Cierra el paso anterior. Las ofertas de «al lado» y de turno valen solo
+   * su plazo; las de la cercanía siguen vivas hasta el fin de la vuelta. Y si
+   * el paso era el turno de alguien, se mira qué hizo.
+   */
+  private async cerrarPaso(ride: Carrera, e: EstadoDeBusqueda, a: AjustesTurnos): Promise<void> {
+    await this.vencerOfertas(ride.id, ride.intentoDespacho, [RONDA.al_lado, RONDA.turno]);
+    if (!e.llamado) return;
+
+    const llamado = e.llamado;
+    const [oferta] = await this.db
+      .select({ response: rideOffers.response, recibidaAt: rideOffers.recibidaAt, deTurno: rideOffers.deTurno })
+      .from(rideOffers)
+      .where(
+        and(
+          eq(rideOffers.rideId, ride.id),
+          eq(rideOffers.intento, ride.intentoDespacho),
+          eq(rideOffers.driverId, llamado),
+          sql`${rideOffers.deTurno} is not null`,
+        ),
+      )
+      .limit(1);
+    e.llamado = null;
+    if (oferta?.response === 'rejected' || (oferta?.response === 'expired' && oferta.recibidaAt)) {
+      // Le llegó y no la tomó: sale de la cola y, si la sanción está prendida, queda en pausa.
+      e.turnosLlamados += 1;
+      await this.guardar(ride.id, e);
+      await this.noAceptoSuTurno(llamado, oferta.deTurno!, a, ride);
+      return;
+    }
+    // No hay prueba de que le llegó (o se le retiró por pausa o cierre de turno): no cuenta ni se sanciona.
+    e.turnosSinSenal += 1;
+    await this.guardar(ride.id, e);
+    if (oferta?.response === 'expired') await this.turnos.marcarSinSenal(llamado);
+  }
+
+  private async noAceptoSuTurno(driverId: string, colaId: string, a: AjustesTurnos, ride: Carrera): Promise<void> {
+    const cola = this.turnos.colas().porId(colaId)?.nombre ?? 'su cola';
+    try {
+      // Con una emergencia abierta no pierde el puesto ni se le sanciona (etapa 4).
+      if (await this.fleet.enEmergencia(driverId)) return;
+      await this.turnos.sacar(driverId, 'no_acepto', {
+        detalle: a.sancionMin > 0 ? `Quedas en pausa ${a.sancionMin} minutos; después vuelves solo a estar disponible.` : undefined,
+      });
+      if (a.sancionMin > 0) {
+        await this.fleet.sancionar(driverId, a.sancionMin, `${MOTIVO_DE_SANCION_POR_TURNO} en ${cola}`);
+        await this.fleet.pausarPorSancion(driverId);
+      }
+      this.logger.log({ driverId, rideId: ride.id, cola, sancionMin: a.sancionMin }, 'No aceptó su turno: sale de la cola');
+    } catch (error) {
+      this.logger.error({ err: error, driverId }, 'No se pudo aplicar la salida por no aceptar el turno');
+    }
+  }
+
+  private async contexto(ride: Carrera): Promise<Contexto> {
+    const pickup = { lat: ride.pickupLat!, lng: ride.pickupLng! };
+    const topeDeEdad = this.zones.ajustesDespacho().posicionMaximaMin * 60;
+    const [todos, ofertas, soltaron, enturnados] = await Promise.all([
+      this.fleet.libresParaDespacho(ride.vehicleType, { medioPago: ride.medioPago, servicio: ride.servicio }),
+      this.db
+        .select({
+          id: rideOffers.id,
+          driverId: rideOffers.driverId,
+          wave: rideOffers.wave,
+          intento: rideOffers.intento,
+          response: rideOffers.response,
+          recordatorios: rideOffers.recordatorios,
+          distanceKm: rideOffers.distanceKm,
+          etaMinutes: rideOffers.etaMinutes,
+        })
+        .from(rideOffers)
+        .where(eq(rideOffers.rideId, ride.id)),
+      this.db.select({ driverId: rideDriverCancellations.driverId }).from(rideDriverCancellations).where(eq(rideDriverCancellations.rideId, ride.id)),
+      this.turnos.todos(),
+    ]);
+
+    const libres: Libre[] = [];
+    for (const l of todos) {
+      // De quien lleva demasiado sin reportar no se sabe dónde está.
+      if (!l.point || l.edadSeg === null || l.edadSeg > topeDeEdad) continue;
+      libres.push({ ...l, point: l.point, edadSeg: l.edadSeg, distanciaM: haversineKm(pickup, l.point) * 1000 });
+    }
+    libres.sort((x, y) => x.distanciaM - y.distanciaM);
+
+    const deEstaVuelta = ofertas.filter((o) => o.intento === ride.intentoDespacho);
+    const turnoDe = new Map<string, { colaId: string; lugar: number }>();
+    const lugarEn = new Map<string, number>();
+    for (const t of enturnados) {
+      const lugar = (lugarEn.get(t.colaId) ?? 0) + 1;
+      lugarEn.set(t.colaId, lugar);
+      // Quien está fuera de su barrio es, para esta carrera, un taxi libre más.
+      if (!t.fuera) turnoDe.set(t.driverId, { colaId: t.colaId, lugar });
+    }
+    return {
+      pickup,
+      tortuosidad: this.zones.masCercana(pickup)?.zona.tortuosity ?? 1.5,
+      libres,
+      porId: new Map(libres.map((l) => [l.driverId, l])),
+      fuera: new Set([...ofertas.filter((o) => o.response === 'rejected').map((o) => o.driverId), ...soltaron.map((s) => s.driverId)]),
+      ofrecidos: new Set(deEstaVuelta.map((o) => o.driverId)),
+      conOfertaDeCercania: new Set(deEstaVuelta.filter((o) => o.wave === RONDA.cercania).map((o) => o.driverId)),
+      vivas: deEstaVuelta.filter((o) => o.wave === RONDA.cercania && o.response === 'pending'),
+      enturnados,
+      turnoDe,
+    };
+  }
+
+  /**
+   * Da el paso que toca. `espera`: dejó ofertas y un temporizador. `sigue`:
+   * el paso se saltó o cambió la vuelta; hay que volver a mirar. `fin`: la
+   * carrera ya no busca, o la vuelta siguiente quedó programada.
+   */
+  private async darPaso(ride: Carrera, e: EstadoDeBusqueda, a: AjustesTurnos, ctx: Contexto): Promise<'espera' | 'sigue' | 'fin'> {
+    const cola = e.colaId ? this.turnos.colas().porId(e.colaId) : null;
+    const deLaCola = e.colaId && a.turnos ? ctx.enturnados.filter((t) => t.colaId === e.colaId && !t.fuera) : [];
+
+    /* ------------------------------------------------------------ 1. al lado */
+    if (!e.alLadoHecho) {
+      const puntoAproximado = ride.pickupSource === 'sin_ubicar' || ride.pickupNivel === 'aproximada' || ride.pickupNivel === 'en_duda';
+      // En un paradero mandan los turnos; con el punto aproximado no se sabe quién está «al lado».
+      if (a.alLadoM > 0 && !puntoAproximado && cola?.tipo !== 'paradero') {
+        const cerca = ctx.libres.filter(
+          (l) =>
+            l.distanciaM <= a.alLadoM &&
+            // Para decir que está al lado, la ubicación tiene que ser de ahora.
+            l.edadSeg <= this.env.TURNOS_SIN_SENAL_SEG &&
+            !ctx.fuera.has(l.driverId) &&
+            !ctx.ofrecidos.has(l.driverId),
+        );
+        // Primero el enturnado de este barrio, en su orden, uno a la vez.
+        for (const [i, t] of deLaCola.entries()) {
+          const libre = cerca.find((l) => l.driverId === t.driverId);
+          if (!libre) continue;
+          const n = await this.ofrecer(ride, e, a, ctx, [libre], { etapa: 'al_lado', segundos: a.turnoSeg, deTurno: t.colaId, puesto: i + 1, cierra: true });
+          if (n < 0) return 'fin';
+          if (n === 0) continue; // tiene la oferta de otro cliente: pasa el siguiente
+          e.etapa = 'al_lado';
+          e.llamado = t.driverId;
+          await this.esperar(ride, e, a.turnoSeg + MARGEN_OFERTA_SEG);
+          return 'espera';
+        }
+        // Después, los demás que estén al lado, todos a la vez.
+        const propios = new Set(deLaCola.map((t) => t.driverId));
+        const resto = this.soloElMejorTurno(cerca.filter((l) => !propios.has(l.driverId)), ctx);
+        e.alLadoHecho = true;
+        e.etapa = 'al_lado';
+        const n = await this.ofrecer(ride, e, a, ctx, resto, { etapa: 'al_lado', segundos: a.turnoSeg, cierra: true });
+        if (n < 0) return 'fin';
+        if (n > 0) {
+          await this.esperar(ride, e, a.turnoSeg + MARGEN_OFERTA_SEG);
+          return 'espera';
+        }
+      }
+      e.alLadoHecho = true;
+    }
+
+    /* ------------------------------------------------------------- 2. turnos */
+    const enTurnos = e.etapa === 'al_lado' || e.etapa === 'turno';
+    // El tope de sin señal evita llamar a una cola entera de teléfonos apagados.
+    const quedanTurnos = e.turnosLlamados < a.turnosQueSeLlaman && e.turnosSinSenal < a.turnosQueSeLlaman * 2;
+    if (enTurnos && quedanTurnos) {
+      for (const [i, t] of deLaCola.entries()) {
+        if (ctx.fuera.has(t.driverId) || ctx.ofrecidos.has(t.driverId)) continue;
+        // Sin el medio de pago, el servicio o el tipo de carro que pide la carrera: se salta sin sanción y no cuenta.
+        const libre = ctx.porId.get(t.driverId);
+        if (!libre) continue;
+        // Sin señal: no se le llama. El barrido de las colas ya le está contando la espera.
+        if (libre.edadSeg > this.env.TURNOS_SIN_SENAL_SEG) continue;
+        const n = await this.ofrecer(ride, e, a, ctx, [libre], { etapa: 'turno', segundos: a.turnoSeg, deTurno: t.colaId, puesto: i + 1, cierra: true });
+        if (n < 0) return 'fin';
+        if (n === 0) continue; // tiene la oferta de otro cliente: pasa el siguiente turno
+        e.etapa = 'turno';
+        e.llamado = t.driverId;
+        await this.esperar(ride, e, a.turnoSeg + MARGEN_OFERTA_SEG);
+        return 'espera';
+      }
+    }
+
+    /* ----------------------------------------------------------- 3. cercanía */
+    if (e.etapa !== 'mas_cercanos') {
+      e.etapa = 'cercania';
+      await this.soltarEnturnadosSinRespuesta(ride, ctx);
+      const distancias = distanciasDeCercania(a);
+      let vacios = 0;
+      for (;;) {
+        const radio = distancias.find((d) => d > (e.radioM ?? 0));
+        if (radio === undefined) break;
+        e.radioM = radio;
+        const dentro = ctx.libres.filter((l) => l.distanciaM <= radio && !ctx.fuera.has(l.driverId));
+        const nuevos = this.soloElMejorTurno(dentro, ctx).filter((l) => !ctx.conOfertaDeCercania.has(l.driverId));
+        // Un rango sin nadie nuevo y sin nadie esperando se salta al instante.
+        if (nuevos.length === 0 && ctx.vivas.length === 0) {
+          vacios += 1;
+          continue;
+        }
+        // En la última distancia, al vencer se cierran todas las de la vuelta.
+        const ultima = !distancias.some((d) => d > radio);
+        const n = await this.ofrecer(ride, e, a, ctx, nuevos, { etapa: 'cercania', segundos: a.cercaniaEsperaSeg, recordar: true, cierra: ultima });
+        if (n < 0) return 'fin';
+        // Todos los nuevos tenían la oferta de otro cliente y no hay a quién recordarle: al rango siguiente.
+        if (n === 0 && ctx.vivas.length === 0) continue;
+        await this.esperar(ride, e, a.cercaniaEsperaSeg + (ultima ? MARGEN_OFERTA_SEG : 0));
+        return 'espera';
+      }
+
+      // Queda dicho en la carrera que se buscó hasta el tope y no había nadie (una sola línea, no una por rango).
+      if (vacios > 0) await this.registrar(ride, e, a, { etapa: 'cercania', segundos: null, candidatos: 0 });
+
+      /* ------------------------------------- 4. los más cercanos que existan */
+      const cuantos = this.zones.ajustesDespacho().lejanos.candidatos;
+      if (!e.lejanosHecho && e.avisados === 0 && cuantos > 0) {
+        e.lejanosHecho = true;
+        e.etapa = 'mas_cercanos';
+        const cercanos = this.soloElMejorTurno(
+          ctx.libres.filter((l) => !ctx.fuera.has(l.driverId)),
+          ctx,
+        ).slice(0, cuantos);
+        const n = await this.ofrecer(ride, e, a, ctx, cercanos, { etapa: 'mas_cercanos', segundos: ESPERA_MAS_CERCANOS_SEG, cierra: true });
+        if (n < 0) return 'fin';
+        if (n > 0) {
+          await this.esperar(ride, e, ESPERA_MAS_CERCANOS_SEG + MARGEN_OFERTA_SEG);
+          return 'espera';
+        }
+      }
+    }
+
+    return this.cerrarVuelta(ride, e, a);
+  }
+
+  /**
+   * El enturnado que no contestó la oferta de la cercanía en su plazo (y la
+   * gracia de la red) la pierde, sin sanción, y queda libre para su barrio.
+   * Su apartado ya venció solo; aquí se cierra la oferta y se le quita de la
+   * pantalla. Las que siguen en la gracia se dejan: todavía puede aceptar.
+   */
+  private async soltarEnturnadosSinRespuesta(ride: Carrera, ctx: Contexto): Promise<void> {
+    const suyas = ctx.vivas.filter((v) => ctx.turnoDe.has(v.driverId));
+    if (suyas.length === 0) return;
+    const vencidas = await this.db
+      .update(rideOffers)
+      .set({ response: 'expired' })
+      .where(
+        and(
+          inArray(rideOffers.id, suyas.map((v) => v.id)),
+          eq(rideOffers.response, 'pending'),
+          sql`${rideOffers.expiresAt} <= now() - make_interval(secs => ${GRACIA_DE_ACEPTACION_MS / 1000})`,
+        ),
+      )
+      .returning({ id: rideOffers.id, driverId: rideOffers.driverId });
+    if (vencidas.length === 0) return;
+    for (const { driverId } of vencidas) {
+      this.realtime.retirarOfertaDe(driverId, ride.id);
+      void this.push.revokeOffer(driverId, ride.id).catch(() => undefined);
+      await this.soltarReserva(driverId, ride.id);
+    }
+    const ids = new Set(vencidas.map((v) => v.id));
+    ctx.vivas = ctx.vivas.filter((v) => !ids.has(v.id));
+  }
+
+  /**
+   * De la cola de un barrio, solo el de mejor turno entre los que alcanza el
+   * rango (decisión del 10/12/2026): los demás siguen esperando su turno en
+   * su barrio. Los que no están enturnados pasan todos.
+   */
+  private soloElMejorTurno(dentro: Libre[], ctx: Contexto): Libre[] {
+    const mejor = new Map<string, number>();
+    for (const l of dentro) {
+      const turno = ctx.turnoDe.get(l.driverId);
+      if (!turno) continue;
+      const actual = mejor.get(turno.colaId);
+      if (actual === undefined || turno.lugar < actual) mejor.set(turno.colaId, turno.lugar);
+    }
+    return dentro.filter((l) => {
+      const turno = ctx.turnoDe.get(l.driverId);
+      return !turno || mejor.get(turno.colaId) === turno.lugar;
+    });
+  }
+
+  /**
+   * Terminó la vuelta sin taxi. Si todavía hay tiempo, se empieza otra desde
+   * el principio; si no, la carrera se cierra y se le avisa al cliente.
+   */
+  private async cerrarVuelta(ride: Carrera, e: EstadoDeBusqueda, a: AjustesTurnos): Promise<'sigue' | 'fin'> {
+    await this.vencerOfertas(ride.id, ride.intentoDespacho, null);
+    const primera = e.primeraVueltaEn ?? new Date().toISOString();
+    const limite = this.limiteDe(ride, primera, a);
+    if (Date.now() >= limite) {
+      await this.cerrarSinConductor(ride);
+      return 'fin';
+    }
+    if (!e.primeraVueltaEn) {
+      const hasta = new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit' }).format(new Date(limite));
+      this.realtime.alertOffice({
+        kind: 'no_driver',
+        rideId: ride.id,
+        code: ride.code,
+        message: `${ride.code}: ${e.avisados === 0 ? 'no hubo a quién avisar' : 'nadie aceptó'} en la primera vuelta; se sigue buscando sola hasta las ${hasta}`,
+      });
+    }
+    // Una vuelta que se acabó enseguida no se repite sin pausa: sería avisar sin parar a los mismos, o a nadie.
+    const corta = Date.now() - Date.parse(e.vueltaDesde) < PAUSA_ENTRE_VUELTAS_SEG * 1000;
+    await this.abrirVuelta(ride.id, primera);
+    if (!corta) return 'sigue';
+    const nueva = await this.ridesService.byId(ride.id);
+    if (nueva.despachoTurnos) await this.programar(ride.id, nueva.intentoDespacho, nueva.despachoTurnos.paso, PAUSA_ENTRE_VUELTAS_SEG);
+    return 'fin';
+  }
+
+  private async cerrarSinConductor(ride: Carrera): Promise<void> {
+    await this.vencerOfertas(ride.id, ride.intentoDespacho, null);
+    const [ofertas] = await this.db.select({ n: sql<number>`count(*)::int` }).from(rideOffers).where(eq(rideOffers.rideId, ride.id));
+    const motivo = (ofertas?.n ?? 0) === 0 ? 'No había ningún taxi disponible' : 'Nadie aceptó la carrera';
+    try {
+      await this.ridesService.transition(ride.id, 'UNASSIGNED', SISTEMA, { note: motivo });
+      await this.ridesService.cancel(ride.id, `${motivo}: no se consiguió conductor y la solicitud se cerró`, SISTEMA, {
+        cierre: CIERRE_SIN_CONDUCTOR,
+      });
+    } catch (error) {
+      // La tomaron, la cancelaron o la relanzaron en el mismo instante: ya no es de aquí.
+      this.logger.warn({ err: error, rideId: ride.id }, 'No se cerró la carrera sin conductor');
+      return;
+    }
+    this.realtime.alertOffice({
+      kind: 'no_driver',
+      rideId: ride.id,
+      code: ride.code,
+      message: `${ride.code}: ${motivo.toLowerCase()}; se cumplió el tiempo de búsqueda, se cerró y se le avisó al cliente`,
+    });
+  }
+
+  /* ------------------------------------------------------------ las ofertas */
+
+  /**
+   * Les crea la oferta a los candidatos y les avisa. Devuelve a cuántos se
+   * les ofreció; -1 si la carrera dejó de buscar mientras tanto.
+   *
+   * Cada taxi tiene una sola oferta a la vez: quien ya tiene la de otro
+   * cliente se salta aquí, sin más (el cliente más antiguo llegó primero).
+   */
+  private async ofrecer(
+    ride: Carrera,
+    e: EstadoDeBusqueda,
+    a: AjustesTurnos,
+    ctx: Contexto,
+    candidatos: Libre[],
+    que: { etapa: EtapaDeBusqueda; segundos: number; deTurno?: string; puesto?: number; recordar?: boolean; cierra?: boolean },
+  ): Promise<number> {
+    const wave = RONDA[que.etapa];
+    const intento = ride.intentoDespacho;
+    const plazoMs = que.segundos * 1000;
+    /*
+     * Si el paso cierra sus ofertas, vencen al plazo justo, que es lo que ve
+     * el teléfono; el margen de la red lo da la aceptación
+     * (`GRACIA_DE_ACEPTACION_MS`) y el paso se cierra después de él. Si no (la
+     * cercanía que sigue creciendo), con el margen: la oferta sigue viva y el
+     * recordatorio llega antes de que el teléfono la dé por vencida.
+     */
+    const vence = new Date(Date.now() + plazoMs + (que.cierra ? 0 : MARGEN_OFERTA_MS));
+    /*
+     * El enturnado que recibe una carrera por cercanía (decisión del
+     * 12/12/2026): la tiene solo su plazo, como una de turno. Si la acepta,
+     * la hace y la de su barrio pasa al siguiente; si no contesta, a los
+     * segundos de la oferta más la gracia de la red queda libre otra vez para
+     * su barrio, sin sanción. Antes la oferta seguía viva toda la vuelta
+     * (hasta dos minutos y medio) y las carreras de su barrio se iban al 2.
+     */
+    const soloSuPlazo = (driverId: string) => que.etapa === 'cercania' && ctx.turnoDe.has(driverId);
+    const venceJusto = new Date(Date.now() + plazoMs);
+    const venceDe = (driverId: string) => (soloSuPlazo(driverId) ? venceJusto : vence);
+    // A los enturnados no se les alarga ni se les recuerda: su oferta vence sola.
+    const vivas = que.recordar ? ctx.vivas.filter((v) => !ctx.turnoDe.has(v.driverId)) : [];
+
+    const elegidos: Libre[] = [];
+    for (const c of candidatos) {
+      const apartado = soloSuPlazo(c.driverId) ? plazoMs + MARGEN_OFERTA_MS : plazoMs + MARGEN_OFERTA_MS + 2_000;
+      if (await this.reservar(c.driverId, ride.id, apartado)) elegidos.push(c);
+    }
+    if (elegidos.length === 0 && vivas.length === 0) return 0;
+
+    const creadas =
+      elegidos.length === 0
+        ? []
+        : await this.db
+            .insert(rideOffers)
+            .values(
+              elegidos.map((c) => ({
+                id: uuidv7(),
+                rideId: ride.id,
+                driverId: c.driverId,
+                wave,
+                intento,
+                distanceKm: Math.round(c.distanciaM / 10) / 100,
+                etaMinutes: estimateEtaMinutes(c.distanciaM / 1000, ctx.tortuosidad),
+                expiresAt: venceDe(c.driverId),
+                response: 'pending' as const,
+                deTurno: que.deTurno ?? null,
+              })),
+            )
+            .onConflictDoNothing()
+            .returning({ id: rideOffers.id, driverId: rideOffers.driverId, distanceKm: rideOffers.distanceKm, etaMinutes: rideOffers.etaMinutes });
+
+    /*
+     * Ninguno queda apartado sin oferta (auditoría del 12/12/2026): si la
+     * oferta no se pudo crear (ya existía), o el conductor dejó de estar libre
+     * mientras tanto (aceptó otra carrera en ese mismo instante), se suelta
+     * ya y no a los 15 o 20 segundos de su apartado. Al que ya no está libre
+     * se le borra la oferta recién creada: va en carrera y no puede tomarla.
+     */
+    const conOferta = new Set(creadas.map((o) => o.driverId));
+    await Promise.all(elegidos.filter((c) => !conOferta.has(c.driverId)).map((c) => this.soltarReserva(c.driverId, ride.id)));
+    if (creadas.length > 0) {
+      const ocupados = await this.db
+        .select({ id: drivers.id })
+        .from(drivers)
+        .where(and(inArray(drivers.id, creadas.map((o) => o.driverId)), ne(drivers.status, 'AVAILABLE')));
+      if (ocupados.length > 0) {
+        const fuera = new Set(ocupados.map((d) => d.id));
+        await this.db
+          .delete(rideOffers)
+          .where(and(inArray(rideOffers.id, creadas.filter((o) => fuera.has(o.driverId)).map((o) => o.id)), eq(rideOffers.response, 'pending')));
+        await Promise.all([...fuera].map((id) => this.soltarReserva(id, ride.id)));
+        creadas.splice(0, creadas.length, ...creadas.filter((o) => !fuera.has(o.driverId)));
+        if (creadas.length === 0 && vivas.length === 0) return 0;
+      }
+    }
+
+    const deshacer = async () => {
+      if (creadas.length > 0) {
+        await this.db.delete(rideOffers).where(and(inArray(rideOffers.id, creadas.map((o) => o.id)), eq(rideOffers.response, 'pending')));
+      }
+      await Promise.all(elegidos.map((c) => this.soltarReserva(c.driverId, ride.id)));
+    };
+
+    // La primera oferta de la carrera la pasa a «Notificada»; las demás solo anotan por dónde va.
+    if (ride.status !== 'NOTIFIED') {
+      if (creadas.length === 0) return 0;
+      try {
+        await this.ridesService.transition(ride.id, 'NOTIFIED', SISTEMA, { note: ETAPA_DE_BUSQUEDA_LABEL[que.etapa], patch: { wave } });
+        ride.status = 'NOTIFIED';
+      } catch (error) {
+        await deshacer();
+        const ahora = await this.ridesService.byId(ride.id).catch(() => null);
+        if (ahora && ahora.status !== 'PENDING') {
+          this.logger.log({ rideId: ride.id, status: ahora.status }, 'La carrera cambió mientras se le ofrecía: no se avisa a nadie');
+          return -1;
+        }
+        throw error;
+      }
+    } else {
+      const sigue = await this.db
+        .update(rides)
+        .set({ wave, updatedAt: new Date() })
+        .where(and(eq(rides.id, ride.id), eq(rides.status, 'NOTIFIED')))
+        .returning({ id: rides.id });
+      if (sigue.length === 0) {
+        await deshacer();
+        return -1;
+      }
+    }
+
+    // Los que ya la tenían (cercanía): les sigue valiendo, y se les recuerda hasta tres veces.
+    const recordados = vivas.filter((v) => v.recordatorios < RECORDATORIOS_MAXIMOS);
+    if (vivas.length > 0) {
+      await this.db
+        .update(rideOffers)
+        .set({ expiresAt: vence })
+        .where(and(inArray(rideOffers.id, vivas.map((v) => v.id)), eq(rideOffers.response, 'pending')));
+      if (recordados.length > 0) {
+        await this.db
+          .update(rideOffers)
+          .set({ recordatorios: sql`${rideOffers.recordatorios} + 1` })
+          .where(and(inArray(rideOffers.id, recordados.map((v) => v.id)), eq(rideOffers.response, 'pending')));
+      }
+      await Promise.all(vivas.map((v) => this.reservar(v.driverId, ride.id, plazoMs + MARGEN_OFERTA_MS + 2_000)));
+    }
+
+    e.avisados += creadas.length;
+    await this.registrar(ride, e, a, {
+      etapa: que.etapa,
+      segundos: que.segundos,
+      candidatos: creadas.length,
+      arrastrados: vivas.length,
+      recordados: recordados.length,
+      puesto: que.puesto,
+      deTurno: que.deTurno,
+    });
+
+    const urgente = intento >= 2;
+    const esperandoMin = Math.round((Date.now() - new Date(ride.createdAt).getTime()) / 60_000);
+    const zona = ride.zoneId ? this.zones.byId(ride.zoneId)?.name : undefined;
+    const turno = que.deTurno
+      ? { cola: this.turnos.colas().porId(que.deTurno)?.nombre ?? que.deTurno, puesto: que.puesto ?? 1, sancionMin: a.sancionMin }
+      : undefined;
+    const sinUbicar = ride.pickupSource === 'sin_ubicar' || ride.pickupNivel === 'en_duda';
+    const barrio = sinUbicar ? null : (this.turnos.colaDe(ctx.pickup)?.nombre ?? null);
+    const aproximado = sinUbicar || ride.pickupNivel === 'aproximada';
+    const carta = (o: { id: string; driverId: string; distanceKm: number; etaMinutes: number }): OfferPush => ({
+      rideId: ride.id,
+      urgente,
+      offerId: o.id,
+      firma: this.push.firmaAcuse(o.id),
+      code: ride.code,
+      pickupText: ride.pickupText,
+      pickupReference: ride.pickupReference,
+      pagoElectronico: ride.pagoElectronico,
+      medioPago: ride.medioPago,
+      servicio: ride.servicio,
+      passengers: ride.passengers,
+      distanceKm: o.distanceKm,
+      etaMinutes: o.etaMinutes,
+      expiresAt: venceDe(o.driverId).toISOString(),
+      wave,
+      porTurnos: true,
+      barrio,
+      aproximado,
+      ...(turno ? { turno } : { conservaPuesto: ctx.turnoDe.has(o.driverId) }),
+    });
+    for (const o of creadas) {
+      this.realtime.offerToDriver(o.driverId, carta(o));
+      void this.ayudas?.avisar(o.driverId, o.id, { rideId: ride.id, code: ride.code, zona, venceEn: venceDe(o.driverId), urgente, esperandoMin });
+    }
+    for (const v of recordados) {
+      this.realtime.offerToDriver(v.driverId, carta(v));
+      void this.ayudas?.avisar(v.driverId, v.id, { rideId: ride.id, code: ride.code, zona, venceEn: vence, urgente, esperandoMin }, true);
+    }
+    // Las que no se recuerdan más siguen vivas: la aplicación abierta solo alarga su cuenta.
+    for (const v of vivas) {
+      if (v.recordatorios >= RECORDATORIOS_MAXIMOS) this.realtime.offerToDriver(v.driverId, carta(v));
+    }
+
+    // A quien no confirme que le llegó, se le vuelve a mandar una vez.
+    const reenvioSeg = que.deTurno ? REENVIO_DEL_TURNO_SEG : this.env.AVISO_REENVIO_SEG;
+    if (creadas.length > 0 && reenvioSeg > 0 && reenvioSeg < que.segundos) {
+      await this.queue
+        .add(
+          AVISO_REENVIO_JOB,
+          { rideId: ride.id, wave, intento },
+          { jobId: `${ride.id}_i${intento}_p${e.paso + 1}_reaviso`, delay: reenvioSeg * 1000, removeOnComplete: true, removeOnFail: true },
+        )
+        .catch((error: unknown) => this.logger.warn({ err: error, rideId: ride.id }, 'No se programó el reenvío del aviso'));
+    }
+
+    this.logger.log(
+      { rideId: ride.id, etapa: que.etapa, radioM: que.etapa === 'cercania' ? e.radioM : undefined, nuevos: creadas.length, recordados: recordados.length },
+      'Oferta enviada',
+    );
+    return creadas.length;
+  }
+
+  private async registrar(
+    ride: Carrera,
+    e: EstadoDeBusqueda,
+    a: AjustesTurnos,
+    que: { etapa: EtapaDeBusqueda; segundos: number | null; candidatos: number; arrastrados?: number; recordados?: number; puesto?: number; deTurno?: string },
+  ): Promise<void> {
+    const radioM = que.etapa === 'cercania' ? (e.radioM ?? undefined) : que.etapa === 'al_lado' ? a.alLadoM : undefined;
+    const cola = que.deTurno ?? (que.etapa === 'turno' ? (e.colaId ?? undefined) : undefined);
+    await this.ayudas
+      ?.registrar(ride.id, {
+        wave: RONDA[que.etapa],
+        intento: ride.intentoDespacho,
+        startedAt: new Date().toISOString(),
+        expiresAt: que.segundos === null ? null : new Date(Date.now() + que.segundos * 1000).toISOString(),
+        radiusKm: radioM === undefined ? null : radioM / 1000,
+        candidates: que.candidatos,
+        etapa: que.etapa,
+        ...(radioM === undefined ? {} : { radioM }),
+        ...(cola ? { cola: this.turnos.colas().porId(cola)?.nombre ?? cola } : {}),
+        ...(que.puesto ? { puesto: que.puesto } : {}),
+        ...(que.arrastrados ? { arrastrados: que.arrastrados } : {}),
+        ...(que.recordados ? { recordados: que.recordados } : {}),
+        ...(que.etapa === 'mas_cercanos' ? { masCercanos: true } : {}),
+      })
+      .catch((error: unknown) => this.logger.warn({ err: error, rideId: ride.id }, 'No se anotó el paso en el registro de la carrera'));
+  }
+
+  /**
+   * Da por vencidas las ofertas pendientes de esta vuelta (`rondas`: solo las
+   * de esas partes; null, todas) y las quita de las pantallas.
+   */
+  private async vencerOfertas(rideId: string, intento: number, rondas: Oleada[] | null): Promise<void> {
+    const vencidas = await this.db
+      .update(rideOffers)
+      .set({ response: 'expired' })
+      .where(
+        and(
+          eq(rideOffers.rideId, rideId),
+          eq(rideOffers.intento, intento),
+          eq(rideOffers.response, 'pending'),
+          ...(rondas ? [inArray(rideOffers.wave, rondas)] : []),
+        ),
+      )
+      .returning({ driverId: rideOffers.driverId });
+    for (const { driverId } of vencidas) {
+      this.realtime.retirarOfertaDe(driverId, rideId);
+      void this.push.revokeOffer(driverId, rideId).catch(() => undefined);
+      await this.soltarReserva(driverId, rideId);
+    }
+  }
+
+  /* -------------------------------------------------------------- por dentro */
+
+  /** Guarda por dónde va la búsqueda y deja el temporizador del paso. */
+  private async esperar(ride: Carrera, e: EstadoDeBusqueda, segundos: number): Promise<void> {
+    e.paso += 1;
+    await this.guardar(ride.id, e);
+    await this.programar(ride.id, ride.intentoDespacho, e.paso, segundos);
+  }
+
+  private async guardar(rideId: string, e: EstadoDeBusqueda): Promise<void> {
+    await this.db
+      .update(rides)
+      .set({ despachoTurnos: e, updatedAt: new Date() })
+      .where(and(eq(rides.id, rideId), inArray(rides.status, ['PENDING', 'NOTIFIED'])));
+  }
+
+  private async programar(rideId: string, intento: number, paso: number, segundos: number): Promise<void> {
+    await this.queue.add(
+      PASO_DE_TURNOS_JOB,
+      { rideId, intento, paso } satisfies PasoDeTurnosJob,
+      // Sin dos puntos: BullMQ no los admite en un identificador propio.
+      { jobId: `${rideId}_i${intento}_p${paso}`, delay: segundos * 1000, removeOnComplete: true, removeOnFail: true },
+    );
+  }
+
+  /** Una sola oferta por taxi: aparta al conductor para esta carrera mientras dure la oferta. */
+  private async reservar(driverId: string, rideId: string, ms: number): Promise<boolean> {
+    try {
+      return (await this.redis.eval(RESERVAR, 1, redisKeys.ofertaDe(driverId), rideId, String(Math.ceil(ms)))) === 1;
+    } catch (error) {
+      // Sin Redis no se puede saber: se le ofrece. La carrera no se queda sin buscar por esto.
+      this.logger.warn({ err: error, driverId }, 'No se pudo apartar al conductor para la oferta');
+      return true;
+    }
+  }
+
+  private async soltarReserva(driverId: string, rideId: string): Promise<void> {
+    await this.redis.eval(SOLTAR_SI_ES_MIO, 1, redisKeys.ofertaDe(driverId), rideId).catch(() => undefined);
+  }
+
+  /**
+   * Un paso a la vez por carrera. Si otro lo tiene, se espera unos segundos:
+   * un rechazo que llega mientras vence el paso no se puede perder. Si no
+   * suelta, no se hace nada: el barrido de las carreras quietas la retoma.
+   */
+  private async conCerrojo(rideId: string, hacer: () => Promise<void>): Promise<void> {
+    const clave = redisKeys.escalada(rideId);
+    const valor = uuidv7();
+    let mio = false;
+    for (let vuelta = 0; vuelta < 40 && !mio; vuelta += 1) {
+      mio = (await this.redis.set(clave, valor, 'EX', 30, 'NX')) === 'OK';
+      if (!mio) await new Promise((r) => setTimeout(r, 150));
+    }
+    if (!mio) {
+      this.logger.warn({ rideId }, 'Otro paso de esta carrera sigue en curso: este se deja');
+      return;
+    }
+    try {
+      await hacer();
+    } finally {
+      await this.redis.eval(SOLTAR_SI_ES_MIO, 1, clave, valor).catch(() => undefined);
+    }
+  }
+
+  /** Las búsquedas por turnos que llevan rato quietas y sin ofertas vivas. Para el barrido. */
+  async quietas(desdeHaceMs: number): Promise<string[]> {
+    const filas = await this.db
+      .select({ id: rides.id })
+      .from(rides)
+      .where(
+        and(
+          inArray(rides.status, ['PENDING', 'NOTIFIED']),
+          sql`${rides.despachoTurnos} is not null`,
+          lt(rides.updatedAt, new Date(Date.now() - desdeHaceMs)),
+          isNull(rides.driverId),
+          sql`not exists (select 1 from ride_offers o where o.ride_id = ${rides.id} and o.response = 'pending' and o.revoked_at is null and o.expires_at > now())`,
+        ),
+      )
+      .limit(50);
+    return filas.map((f) => f.id);
+  }
+}

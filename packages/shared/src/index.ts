@@ -8,6 +8,8 @@ export * from './domain/system';
 export * from './domain/labels';
 export * from './domain/informes';
 export * from './domain/lugares';
+export * from './domain/turnos';
+export * from './domain/emergencias';
 export {
   cuadraDe,
   leerDireccion,

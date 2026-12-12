@@ -32,6 +32,12 @@ export interface OfferPush {
   /** Para confirmar que la oferta llegó (acuse de recibo, 21/11/2026). */
   offerId?: string;
   firma?: string;
+  /** Del despacho por turnos (etapa 3); una oficina sin turnos no los manda. */
+  porTurnos?: boolean;
+  barrio?: string | null;
+  aproximado?: boolean;
+  turno?: { cola: string; puesto: number; sancionMin: number };
+  conservaPuesto?: boolean;
 }
 
 export interface RideChangedPush {
@@ -63,6 +69,8 @@ export interface DriverSocketHandlers {
   onSesionNoValida: () => void;
   /** Un mensaje de la oficina (02/12/2026). */
   onMessage: (mensaje: Mensaje) => void;
+  /** Algo cambió en su turno de la cola (etapa 3), a veces con un aviso para mostrar. */
+  onTurno?: (aviso?: { titulo: string; texto: string }) => void;
 }
 
 export function connectDriverSocket(handlers: DriverSocketHandlers): () => void {
@@ -167,6 +175,7 @@ export function connectDriverSocket(handlers: DriverSocketHandlers): () => void 
   socket.on('message:new', handlers.onMessage);
   socket.on('shift:closed', (event: { motivo: string }) => handlers.onShiftClosed(event.motivo));
   socket.on('driver:aviso', handlers.onAviso);
+  socket.on('turno:changed', (event?: { aviso?: { titulo: string; texto: string } }) => handlers.onTurno?.(event?.aviso));
   socket.on('session:closed', (event: { motivo: string }) => {
     sesionCerrada = true;
     handlers.onSessionClosed(event.motivo);

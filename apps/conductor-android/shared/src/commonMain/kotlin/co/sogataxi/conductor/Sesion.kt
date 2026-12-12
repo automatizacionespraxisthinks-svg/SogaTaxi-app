@@ -263,6 +263,9 @@ object Sesion {
         val totales = yo.objeto("totals")
         val activa = yo.objeto("activeRide")
         val pendiente = yo.objeto("pendingOffer")
+        // Su turno en la cola (etapa 3). Una oficina sin turnos no lo manda.
+        Turnos.desdeLaSesion(yo.objeto("turno"))
+        Campana.desdeLaSesion(yo.booleano("campana"))
         val documentos = (yo["avisos"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { d ->
             d.texto("texto")?.let {
                 AvisoDeDocumento(
@@ -422,7 +425,7 @@ object Sesion {
                         // La ronda actual es la de la carrera; la de la oferta es en la que se creó.
                         ronda = (carrera.entero("wave") ?: pendiente.entero("wave") ?: 1).coerceIn(1, 4),
                         notas = carrera.texto("notes"),
-                    ),
+                    ).conLoDeTurnos(pendiente),
                 )
             }
         }
@@ -703,6 +706,8 @@ object Sesion {
         Prefs.codigo?.let { Cola.olvidarDe(it) }
         Prefs.salir()
         Mensajes.olvidar()
+        Turnos.olvidar()
+        Campana.olvidar()
         cambiar { EstadoSesion(fase = Fase.ACCESO) }
         return null
     }

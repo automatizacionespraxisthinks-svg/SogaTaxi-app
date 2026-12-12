@@ -93,6 +93,7 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         avisoSinGps = false
         ultimaLecturaEn = 0L
         Diagnostico.turnoIniciado()
+        Campana.reanudar()
         Diagnostico.evento(if (revivido) "Servicio revivido por el sistema" else "Servicio de turno iniciado")
         leerReglas()
         socketConectado = false
@@ -387,6 +388,26 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
                     Sesion.avisoDeCarrera(rideId, titulo, texto, soltada = datos?.booleano("soltada") == true)
                 }
             }
+            /*
+             * Algo cambió en su turno de la cola (etapa 3): entró, salió,
+             * quedó de segundo, no aceptó. Lo que no puede perderse (salió de
+             * la cola, quedó suspendido) espera «Entendido»; lo demás es un
+             * aviso de un vistazo. Con la app atrás va además como aviso del
+             * sistema, que es lo único que ve.
+             */
+            "turno:changed" -> {
+                val aviso = datos?.objeto("aviso")
+                val titulo = aviso?.texto("titulo")
+                val texto = aviso?.texto("texto")
+                escena.launch {
+                    Sesion.refrescar()
+                    if (texto != null) {
+                        val deUnVistazo = titulo in AVISOS_DE_UN_VISTAZO
+                        if (deUnVistazo) Sesion.avisoBreve(texto) else Sesion.avisar(texto, titulo ?: "Tu turno")
+                        if (!Mensajes.visible.value) plataforma.avisar(Avisos.TURNO, titulo ?: "Tu turno", texto)
+                    }
+                }
+            }
             "shift:closed" -> {
                 val motivo = datos?.texto("motivo").orEmpty()
                 escena.launch {
@@ -489,6 +510,9 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         private val ESPERAS_DE_RECONEXION = longArrayOf(3_000L, 5_000L, 10_000L, 30_000L)
 
         /** Los eventos del socket que le importan al conductor. */
-        val EVENTOS = listOf("ride:changed", "ride:offer", "ride:offer_revoked", "shift:closed", "session:closed", "message:new", "driver:aviso")
+        val EVENTOS = listOf("ride:changed", "ride:offer", "ride:offer_revoked", "shift:closed", "session:closed", "message:new", "driver:aviso", "turno:changed")
+
+        /** Los avisos de turno que no piden «Entendido» (los títulos los pone `turnos.service.ts`). */
+        val AVISOS_DE_UN_VISTAZO = setOf("Puesto 2", "Tu turno", "Saliste de tu barrio", "Vas a perder tu puesto")
     }
 }

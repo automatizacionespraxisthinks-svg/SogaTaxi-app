@@ -268,7 +268,7 @@ export function NuevaCarrera() {
   const [direccionDelMapa, setDireccionDelMapa] = useState<string | null>(null);
   /** El punto lo puso la operadora con un clic en el mapa. */
   const [puntoDelMapa, setPuntoDelMapa] = useState(false);
-  /** El municipio del punto, si cae fuera de Sogamoso. */
+  /** El municipio del punto, si cae fuera de donde se recoge (Sogamoso, Nobsa, Nazareth y Firavitoba). */
   const [puntoFuera, setPuntoFuera] = useState<string | null>(null);
   /** Para descartar la respuesta de un punto que ya se movió. */
   const consultaDelPunto = useRef(0);
@@ -848,7 +848,7 @@ export function NuevaCarrera() {
         void guardar();
       }}
     >
-      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,44rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,44rem)_minmax(0,1fr)]">
         {/* ------------------------------------------------ los tres pasos */}
         <div className="self-start overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
           <Paso numero={1} listo={paso1} actual={pasoActual === 1}>
@@ -1045,7 +1045,7 @@ export function NuevaCarrera() {
                   ) : null}
                   {puntoFuera ? (
                     <p role="alert" className="mt-1 text-caption font-medium text-[var(--t-critical-ink)]">
-                      Ese punto queda en {puntoFuera}, fuera de Sogamoso: no se puede crear la carrera ahí.
+                      Ese punto queda en {puntoFuera}, fuera de donde se recoge (Sogamoso, Nobsa, Nazareth y Firavitoba): no se puede crear la carrera ahí.
                     </p>
                   ) : null}
                 </div>
@@ -1066,7 +1066,7 @@ export function NuevaCarrera() {
 
               <Paso numero={3} listo={false} actual={pasoActual === 3}>
                 {/* «Para cuándo» y «Cómo paga» en una fila (04/12/2026). */}
-                <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                 <div className="min-w-0">
                   <Pregunta
                     lado={

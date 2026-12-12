@@ -16,10 +16,10 @@ data class VersionNueva(
 /**
  * El aviso de versión nueva.
  *
- * La app se instala desde un archivo que entrega la empresa, sin tienda que
- * la actualice sola. La API dice cuál es la versión publicada
- * (`GET /v1/app/conductor-android`) y la app, si la suya es más vieja, se lo
- * dice al conductor con un botón que abre la descarga.
+ * La API dice cuál es la versión publicada (`GET /v1/app/conductor-android`)
+ * y la app, si la suya es más vieja, se lo dice al conductor con un botón.
+ * Desde el 11/12/2026 ese botón abre la ficha de SOGATAXI en Play Store
+ * (`Plataforma.actualizar`); antes abría la descarga de un archivo.
  *
  * Nunca se interrumpe una carrera por esto: el aviso es una franja, y lo
  * único que una versión obligatoria impide es ABRIR un turno nuevo.

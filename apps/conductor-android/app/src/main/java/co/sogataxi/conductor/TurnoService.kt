@@ -59,6 +59,7 @@ class TurnoService : Service(), AnfitrionDeTurno {
     private var redRegistrada = false
     private val escena = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var vigiaDePlaca: Job? = null
+    private var boton: BotonFlotante? = null
 
     /** Al volver la red (wifi o datos), se reenvía la cola sin esperar al socket. */
     private val alVolverLaRed = object : ConnectivityManager.NetworkCallback() {
@@ -161,6 +162,9 @@ class TurnoService : Service(), AnfitrionDeTurno {
         if (!motor.activo && !entrarEnPrimerPlano()) return START_NOT_STICKY
         if (!motor.activo) {
             vigilarPlaca()
+            // La voz de las ofertas y el botón flotante (etapa 3): viven lo que el turno.
+            Voz.preparar(this)
+            boton = BotonFlotante(this).also { it.iniciar() }
             tomarCandado()
             motor.iniciar(revivido = intent == null)
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(alVolverLaRed)
@@ -240,6 +244,9 @@ class TurnoService : Service(), AnfitrionDeTurno {
     private fun soltar() {
         vigiaDePlaca?.cancel()
         vigiaDePlaca = null
+        boton?.detener()
+        boton = null
+        Voz.soltar()
         if (redRegistrada) {
             runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(alVolverLaRed) }
             redRegistrada = false

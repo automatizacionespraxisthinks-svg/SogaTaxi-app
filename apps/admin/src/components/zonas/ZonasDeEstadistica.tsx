@@ -147,7 +147,7 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
         </div>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div className="relative min-h-[28rem]">
           <div className="absolute inset-0">
             <MapaDeCarrera zonas={zones} drivers={[]} relleno={relleno} elegida={elegida} className="size-full" />

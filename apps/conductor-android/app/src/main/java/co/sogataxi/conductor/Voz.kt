@@ -1,0 +1,91 @@
+package co.sogataxi.conductor
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import java.util.Locale
+
+/**
+ * La voz de la oferta (etapa 3, 11/12/2026): dice el barrio y la distancia
+ * («Carrera en El Sol, a 450 metros») para que el conductor decida sin mirar
+ * el teléfono. Usa la voz que trae Android, sin internet.
+ *
+ * Va por el canal de ALARMA, como el sonido de la oferta: se oye con el
+ * teléfono en silencio de notificaciones y respeta el volumen de alarma.
+ *
+ * Nunca frena la oferta: si el teléfono no tiene voz en español, o el motor
+ * de voz tarda en arrancar, la oferta se ve y suena igual, solo que sin voz.
+ * La dirección no se dice nunca: va en altavoz y la oye quien esté cerca.
+ */
+object Voz {
+    private var motor: TextToSpeech? = null
+    private var lista = false
+    private var pendiente: String? = null
+
+    private val comoAlarma: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ALARM)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    /** Al abrir el turno: el motor de voz tarda uno o dos segundos en estar listo. */
+    fun preparar(context: Context) {
+        if (motor != null) return
+        val app = context.applicationContext
+        runCatching {
+            motor = TextToSpeech(app) { estado ->
+                val tts = motor
+                if (estado != TextToSpeech.SUCCESS || tts == null) {
+                    Diagnostico.evento("El teléfono no tiene voz para las ofertas")
+                    soltar()
+                    return@TextToSpeech
+                }
+                // Español de Colombia; si no está, el de Estados Unidos o el que haya.
+                val idioma = listOf(Locale("es", "CO"), Locale("es", "US"), Locale("es", "MX"), Locale("es", "ES"), Locale("es"))
+                    .firstOrNull { tts.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
+                if (idioma == null) {
+                    Diagnostico.evento("El teléfono no tiene voz en español")
+                    soltar()
+                    return@TextToSpeech
+                }
+                tts.language = idioma
+                tts.setAudioAttributes(comoAlarma)
+                tts.setSpeechRate(0.95f)
+                lista = true
+                pendiente?.let { decirAhora(it) }
+                pendiente = null
+            }
+        }.onFailure {
+            Diagnostico.evento("No arrancó la voz: ${it.javaClass.simpleName}")
+            soltar()
+        }
+    }
+
+    fun decir(context: Context, frase: String) {
+        if (!lista) {
+            // Todavía arrancando: se dice en cuanto esté lista.
+            pendiente = frase
+            preparar(context)
+            return
+        }
+        decirAhora(frase)
+    }
+
+    private fun decirAhora(frase: String) {
+        runCatching { motor?.speak(frase, TextToSpeech.QUEUE_FLUSH, Bundle(), "oferta") }
+            .onFailure { Diagnostico.evento("No pudo hablar: ${it.message}") }
+    }
+
+    fun callar() {
+        pendiente = null
+        runCatching { motor?.stop() }
+    }
+
+    /** Al cerrar el turno. */
+    fun soltar() {
+        lista = false
+        pendiente = null
+        runCatching { motor?.shutdown() }
+        motor = null
+    }
+}

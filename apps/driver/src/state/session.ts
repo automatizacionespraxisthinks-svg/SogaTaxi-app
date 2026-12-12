@@ -27,6 +27,13 @@ export type Phase =
  */
 export type OrigenDelPunto = 'compartida' | 'catalogo' | 'geocodificada' | 'sin_ubicar';
 
+/**
+ * Qué tanto se le cree al punto (11/12/2026). Solo `aproximada` lleva el aviso
+ * «Punto aproximado»: antes lo llevaba toda dirección escrita, también las que
+ * estaban bien ubicadas. Ausente si la API todavía no lo manda.
+ */
+export type NivelDelPunto = 'exacta' | 'verificada' | 'confiable' | 'aproximada' | 'en_duda';
+
 export interface CambioDeDireccion {
   id: string;
   tipo: 'direccion' | 'indicacion';
@@ -50,6 +57,7 @@ export interface OfferedRide {
    */
   pickupPoint?: Point;
   pickupSource?: OrigenDelPunto;
+  pickupNivel?: NivelDelPunto;
   /** El enlace de ubicación que mandó el cliente: «Ir con Maps» abre este. */
   pickupLink?: string;
   /**
@@ -91,6 +99,39 @@ export interface OfferedRide {
   /** Fin de la ventana de la oferta, en milisegundos. */
   expiresAt: number;
   wave: Oleada;
+  /**
+   * Del despacho por turnos (etapa 3): la pantalla cambia de textos. Una
+   * oficina sin turnos no lo manda y la oferta se ve como siempre.
+   */
+  porTurnos?: boolean;
+  /** El barrio del cliente: lo que dice la voz. */
+  barrio?: string | null;
+  /** El punto es aproximado: que se guíe por la dirección escrita. */
+  aproximado?: boolean;
+  /** Le llega por su turno: si no la acepta, sale de la cola. */
+  turno?: { cola: string; puesto: number; sancionMin: number };
+  /** Está enturnado y le llega por cercanía: conserva su puesto. */
+  conservaPuesto?: boolean;
+}
+
+/** Lo que el despacho por turnos añade a una oferta, venga del socket o de `/me`. */
+export interface LoDeTurnos {
+  porTurnos?: boolean;
+  barrio?: string | null;
+  aproximado?: boolean;
+  turno?: { cola: string; puesto: number; sancionMin: number };
+  conservaPuesto?: boolean;
+}
+
+export function loDeTurnos(de: LoDeTurnos): LoDeTurnos {
+  if (!de.porTurnos) return {};
+  return {
+    porTurnos: true,
+    barrio: de.barrio ?? null,
+    aproximado: de.aproximado === true,
+    turno: de.turno,
+    conservaPuesto: de.conservaPuesto === true,
+  };
 }
 
 export interface SessionState {
@@ -375,6 +416,7 @@ interface ApiRide {
   pickupLat: number | null;
   pickupLng: number | null;
   pickupSource?: OrigenDelPunto | null;
+  pickupNivel?: NivelDelPunto | null;
   pickupLink?: string | null;
   /** Ausente si la API todavía no se ha actualizado: efectivo. */
   pagoElectronico?: boolean;
@@ -407,6 +449,11 @@ export interface ApiOffer {
   expiresAt: string;
   wave: number;
   urgente?: boolean;
+  porTurnos?: boolean;
+  barrio?: string | null;
+  aproximado?: boolean;
+  turno?: { cola: string; puesto: number; sancionMin: number };
+  conservaPuesto?: boolean;
 }
 
 export function offerFromSocket(push: ApiOffer): OfferedRide {
@@ -425,6 +472,7 @@ export function offerFromSocket(push: ApiOffer): OfferedRide {
     expiresAt: new Date(push.expiresAt).getTime(),
     wave: Math.min(4, Math.max(1, push.wave)) as Oleada,
     urgente: push.urgente === true,
+    ...loDeTurnos(push),
   };
 }
 
@@ -440,6 +488,7 @@ export function offerFromRide(ride: ApiRide): OfferedRide {
         ? { lat: ride.pickupLat, lng: ride.pickupLng }
         : undefined,
     pickupSource: ride.pickupSource ?? undefined,
+    pickupNivel: ride.pickupNivel ?? undefined,
     pickupLink: ride.pickupLink ?? undefined,
     pagoElectronico: ride.pagoElectronico ?? false,
     medioPago: ride.medioPago ?? undefined,

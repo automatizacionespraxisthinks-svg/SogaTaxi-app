@@ -3,11 +3,13 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { MotionConfig, motion } from 'motion/react';
 import { Wifi, WifiOff } from 'lucide-react';
-import type { Oleada, Point } from '@tax/shared';
+import type { Oleada, Point, TurnoDelConductor } from '@tax/shared';
 import { AVISO_SESION_VENCIDA, haversineKm } from '@tax/shared';
 import { BANDA_DE_ESTADO, cn, screenTransition } from '@tax/ui';
 import { AvisoImportante, TopStatus } from './components/Chrome';
 import { BotonDeMensajes, FranjaDeMensaje, Mensajes } from './screens/Mensajes';
+import { BotonDeCampana } from './components/Campana';
+import { campanaDesdeLaSesion, olvidarCampana, recordarPunto } from './api/campana';
 import { alLlegarMensaje, cargarMensajes, olvidarMensajes, silenciarMensajes, useMensajes } from './state/mensajes';
 import { Acceso } from './screens/Acceso';
 import { Turno } from './screens/Turno';
@@ -44,8 +46,10 @@ import {
   guardarUltimoEstado,
   offerFromRide,
   offerFromSocket,
+  loDeTurnos,
   sessionReducer,
   type ApiRide,
+  type LoDeTurnos,
   type Phase,
 } from './state/session';
 
@@ -109,15 +113,24 @@ interface DriverSessionResponse {
     positionSeconds?: { ride: number; idle: number };
   };
   activeRide: ApiRide | null;
-  pendingOffer: {
-    rideId: string;
-    wave: number;
-    distanceKm: number;
-    etaMinutes: number;
-    expiresAt: string;
-    ride: ApiRide;
-  } | null;
+  pendingOffer:
+    | ({
+        rideId: string;
+        wave: number;
+        distanceKm: number;
+        etaMinutes: number;
+        expiresAt: string;
+        ride: ApiRide;
+      } & LoDeTurnos)
+    | null;
+  /** Su turno en la cola y las cantidades por barrio (etapa 3); una oficina sin turnos no lo manda. */
+  turno?: TurnoDelConductor | null;
+  /** La campana (etapa 4): su aviso llegó y sigue abierto. */
+  campana?: boolean;
 }
+
+/** Los avisos de turno que no piden «Entendido». */
+const AVISOS_DE_TURNO_DE_UN_VISTAZO = new Set(['Puesto 2', 'Tu turno', 'Saliste de tu barrio', 'Vas a perder tu puesto']);
 
 export function App() {
   // Arranca con lo último que se supo: sin señal, el conductor ve su
@@ -134,6 +147,8 @@ export function App() {
   const [avisoImportante, setAvisoImportante] = useState<{ titulo: string; texto: string } | null>(null);
   /** Hasta cuándo dura la sanción automática; con ella, la pausa no se puede quitar. */
   const [suspendidoHasta, setSuspendidoHasta] = useState<number | null>(null);
+  // Los turnos por barrio (etapa 3). Nulo: sin turno de trabajo o una oficina sin turnos.
+  const [turnos, setTurnos] = useState<TurnoDelConductor | null>(null);
   /** Licencia, SOAT o técnico-mecánica vencidos o por vencer: se le avisa al entrar. */
   const [documentos, setDocumentos] = useState<AvisoDeDocumentos[]>([]);
   const [excepciones, setExcepciones] = useState<ExcepcionDeDocumentos[]>([]);
@@ -254,6 +269,8 @@ export function App() {
         setIntentoDeSocket((n) => n + 1);
       }
       const shiftStartedAt = me.shift ? new Date(me.shift.startedAt).getTime() : null;
+      setTurnos(me.turno ?? null);
+      campanaDesdeLaSesion(me.campana === true, me.driver.code);
 
       // El turno se le cerró solo con la aplicación cerrada (30/11/2026): se
       // le dice por qué al volver, una vez, en vez de un «fuera de turno» mudo.
@@ -409,6 +426,7 @@ export function App() {
             // Desde el segundo intento ya dio una vuelta sin taxi (03/12/2026):
             // la oferta del socket lo dice; la recuperada se deduce igual.
             urgente: (me.pendingOffer.ride.intentoDespacho ?? 1) >= 2,
+            ...loDeTurnos(me.pendingOffer),
             // Una oferta no lleva cliente aunque venga de la carrera.
             customerName: undefined,
             customerPhone: undefined,
@@ -702,6 +720,19 @@ export function App() {
 
       onMessage: alLlegarMensaje,
 
+      /*
+       * Su turno en la cola cambió (etapa 3). Lo que no puede perderse (salió
+       * de la cola, quedó suspendido) espera «Entendido»; lo demás es un
+       * aviso de un vistazo. Los títulos los pone `turnos.service.ts`.
+       */
+      onTurno: (aviso) => {
+        if (aviso?.texto) {
+          if (AVISOS_DE_TURNO_DE_UN_VISTAZO.has(aviso.titulo)) setNotice(aviso.texto);
+          else setAvisoImportante({ titulo: aviso.titulo || 'Tu turno', texto: aviso.texto });
+        }
+        void restore();
+      },
+
       onAviso: ({ rideId, texto, soltada }) => {
         // Solo el de «ya no tienes la carrera» calla el genérico: tras «Sigues
         // con ella», una cancelación después tiene que avisarse.
@@ -768,6 +799,7 @@ export function App() {
       onEstado: setUbicacion,
       intervals: () => cadencia.current,
       onPosition: (punto) => {
+        recordarPunto(punto);
         const destino = puntoDeRecogida.current;
         if (destino) dispatch({ type: 'approach', meters: haversineKm(punto, destino) * 1000 });
       },
@@ -1100,6 +1132,7 @@ export function App() {
      * celular, y la API ya la quitó de la cuenta del que sale. Cuando el que
      * entra abra su turno, se registra a su nombre.
      */
+    olvidarCampana();
     storeToken(null);
     // El que entra registra su propia suscripción al abrir su turno.
     avisosRegistradosPara.current = null;
@@ -1129,7 +1162,10 @@ export function App() {
         <TopStatus
           franja={
             session.phase === 'offer'
-              ? BANDA_DE_ESTADO.NOTIFIED
+              ? // La de turno va en amarillo y negro (12/12/2026): sin franja naranja.
+                session.offer?.turno
+                ? undefined
+                : BANDA_DE_ESTADO.NOTIFIED
               : session.phase === 'ride'
                 ? BANDA_DE_ESTADO[session.rideStatus]
                 : undefined
@@ -1146,6 +1182,7 @@ export function App() {
               {conSesion ? (
                 <BotonDeMensajes sinLeer={mensajes.sinLeer} soloContador={enOferta} onAbrir={() => setVerMensajes(true)} />
               ) : null}
+              {conSesion && session.phase !== 'off_shift' ? <BotonDeCampana /> : null}
               {enLinea ? (
                 <Wifi className="size-3.5 text-on-ink-muted" />
               ) : (
@@ -1208,6 +1245,8 @@ export function App() {
                 conductor={conductor}
                 placaDelTurno={placaDelTurno}
                 suspendidoHasta={suspendidoHasta}
+                turnos={turnos}
+                onTurnos={setTurnos}
                 onSwitchVehicle={cambiarDeCarro}
                 onChangeDriver={cambiarDeConductor}
                 push={push}

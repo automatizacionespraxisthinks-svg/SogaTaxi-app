@@ -12,7 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { zoneKind } from './enums';
-import type { WaveConfig } from '@tax/shared';
+import type { AjustesTurnos, WaveConfig } from '@tax/shared';
 
 /** Polígono GeoJSON, sin PostGIS: la geometría se resuelve en la app con Turf (ADR-04). */
 export interface GeoJsonPolygon {
@@ -72,6 +72,8 @@ export const dispatchSettings = pgTable('dispatch_settings', {
   lejanosMargenKm: doublePrecision('lejanos_margen_km').notNull().default(1),
   /** Minutos sin reportar posición a partir de los cuales no se le ofrece nada. */
   posicionMaximaMin: integer('posicion_maxima_min').notNull().default(30),
+  /** Turnos y asignación (etapa 2, 11/12/2026). Vacío = los de fábrica. */
+  turnos: jsonb('turnos').$type<AjustesTurnos>(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

@@ -12,6 +12,8 @@ import {
   type AvisoReenvioJob,
   type WaveTimeoutJob,
 } from './dispatch.service';
+import { BARRIDO_DE_TURNOS_JOB, DespachoPorTurnosService, PASO_DE_TURNOS_JOB, type PasoDeTurnosJob } from './despacho-por-turnos.service';
+import { TurnosService } from '../fleet/turnos.service';
 
 /**
  * Temporizadores de oleada.
@@ -25,11 +27,31 @@ import {
 export class DispatchProcessor extends WorkerHost {
   private readonly logger = new Logger(DispatchProcessor.name);
 
-  constructor(private readonly dispatch: DispatchService) {
+  constructor(
+    private readonly dispatch: DispatchService,
+    private readonly porTurnos: DespachoPorTurnosService,
+    private readonly turnos: TurnosService,
+  ) {
     super();
   }
 
-  async process(job: Job<WaveTimeoutJob | AutoRelaunchJob | AvisoReenvioJob>): Promise<void> {
+  async process(job: Job<WaveTimeoutJob | AutoRelaunchJob | AvisoReenvioJob | PasoDeTurnosJob>): Promise<void> {
+    if (job.name === PASO_DE_TURNOS_JOB) {
+      const { rideId, intento, paso } = job.data as PasoDeTurnosJob;
+      try {
+        await this.porTurnos.vencer(rideId, intento, paso);
+      } catch (error) {
+        // No se reintenta: el barrido de cada minuto retoma la búsqueda que se quede quieta.
+        this.logger.error({ err: error, rideId, paso }, 'Falló un paso del despacho por turnos');
+      }
+      return;
+    }
+
+    if (job.name === BARRIDO_DE_TURNOS_JOB) {
+      await this.turnos.barrer().catch((error: unknown) => this.logger.warn({ err: error }, 'Falló la pasada de las colas'));
+      return;
+    }
+
     if (job.name === AVISO_REENVIO_JOB) {
       const { rideId, wave, intento } = job.data as AvisoReenvioJob;
       try {
