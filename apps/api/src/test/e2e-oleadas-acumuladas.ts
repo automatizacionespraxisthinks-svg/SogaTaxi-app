@@ -8,23 +8,16 @@ import { uuidv7 } from 'uuidv7';
 import * as schema from '../db/schema';
 
 /**
- * Las oleadas suman y nadie en el radio se queda fuera (prueba de producción
- * del 3/11/2026, con cuatro taxis en el mismo punto).
+ * Nadie en el radio se queda fuera (prueba de producción del 3/11/2026, con
+ * varios taxis en el mismo punto; despacho por turnos desde el 12/12/2026).
  *
  *  1. Un conductor con el GPS viejo —teléfono bloqueado— recibe la carrera
- *     igual que los que lo tienen al día. Antes, habiendo uno al día, los
- *     demás se quedaban fuera.
- *  2. Quien no contestó en una oleada sigue con la oferta en las siguientes,
- *     con el plazo alargado, y puede aceptarla en la tercera.
- *  3. Si todos los que la tienen la rechazan, se pasa a la siguiente en el
- *     acto, y el temporizador de la oleada anterior no la vuelve a lanzar.
- *  4. Si hubo a quién avisar y nadie aceptó, no se avisa más lejos: no hay
- *     cuarta ronda, y al agotarse las ofertas vencen todas juntas.
- *
+ *     igual que los que lo tienen al día, mientras no pase del tope de
+ *     «posición» de los ajustes.
  *  5. Lo que no se ubica sale del punto de partida que elige la oficina.
  *
- * Pone rondas de 15 segundos en los ajustes del despacho mientras corre y
- * los deja como estaban al terminar. Tarda un par de minutos.
+ * (Los casos 2 a 4 eran de las rondas que se quitaron; lo equivalente del
+ * despacho por turnos está en e2e-turnos.ts.)
  *
  *   pnpm --filter @tax/api exec tsx src/test/e2e-oleadas-acumuladas.ts <clave-de-api>
  */
@@ -108,21 +101,6 @@ async function main(): Promise<void> {
       .from(schema.rideOffers)
       .where(eq(schema.rideOffers.rideId, rideId));
 
-  const registro = async (rideId: string) =>
-    (await call(`/v1/rides/${rideId}`, { apiKey: true })).body as {
-      status: string;
-      waveLog: { wave: number; candidates: number; arrastrados?: number; expiresAt: string | null }[];
-    };
-
-  const esperarOleada = async (rideId: string, wave: number, segundos = 25) => {
-    for (let i = 0; i < segundos * 4; i++) {
-      const r = await registro(rideId);
-      if (r.waveLog.some((e) => e.wave === wave) || r.status === 'UNASSIGNED' || r.status === 'CANCELLED') return r;
-      await dormir(250);
-    }
-    return registro(rideId);
-  };
-
   try {
     /* Una sesión de oficina para cambiar las oleadas, y nadie más en turno. */
     await db.delete(schema.sessions).where(eq(schema.sessions.userId, OFICINA_ID));
@@ -171,17 +149,9 @@ async function main(): Promise<void> {
     const cambio = await call('/v1/admin/dispatch', {
       method: 'PATCH',
       oficina: true,
-      body: {
-        rondas: [
-          { wave: 1, radiusKm: 1, candidates: 5, timeoutSeconds: 15 },
-          { wave: 2, radiusKm: 2, candidates: 5, timeoutSeconds: 15 },
-          { wave: 3, radiusKm: 3, candidates: 5, timeoutSeconds: 15 },
-        ],
-        lejanos: { candidatos: 3, hastaKm: 40, margenKm: 1 },
-        posicionMaximaMin: 30,
-      },
+      body: { ...(ajustesOriginales as object), posicionMaximaMin: 30 },
     });
-    assert(cambio.status < 400, 'rondas de 15 s para toda la ciudad', cambio.body);
+    assert(cambio.status < 400, 'una posición de hasta 30 minutos todavía cuenta', cambio.body);
 
     // Dos con la última posición de hace cinco minutos: el teléfono bloqueado.
     const haceCinco = String(Date.now() - 5 * 60_000);
@@ -196,98 +166,14 @@ async function main(): Promise<void> {
     assert(uno.status < 400, 'carrera creada', uno.body);
     const r1 = uno.body.id as string;
     creadas.push(r1);
-    await esperarOleada(r1, 1);
-    const o1 = await ofertas(r1);
-    assert(o1.length === 3, `la oleada 1 avisa a los tres, no solo al del GPS reciente (avisó a ${o1.length})`, o1);
-    await call(`/v1/rides/${r1}/cancel`, { method: 'POST', apiKey: true, body: { reason: 'Fin del caso 1' } });
-
-    /* -------------------------------------------------------------- 2 */
-    console.log('\n2. Quien no contestó sigue con la oferta en las oleadas siguientes');
-    // Uno nuevo por oleada, para ver cómo se suman.
-    await call('/v1/admin/dispatch', {
-      method: 'PATCH',
-      oficina: true,
-      body: {
-        rondas: [
-          { wave: 1, radiusKm: 1, candidates: 1, timeoutSeconds: 15 },
-          { wave: 2, radiusKm: 2, candidates: 1, timeoutSeconds: 15 },
-          { wave: 3, radiusKm: 3, candidates: 1, timeoutSeconds: 15 },
-        ],
-        lejanos: { candidatos: 3, hastaKm: 40, margenKm: 1 },
-        posicionMaximaMin: 30,
-      },
-    });
-    const dos = await call('/v1/rides', {
-      method: 'POST',
-      apiKey: true,
-      body: { customerPhone: telefono(), pickup: { text: 'Carrera 14 # 23-10', point: RECOGIDA }, passengers: 1 },
-    });
-    const r2 = dos.body.id as string;
-    creadas.push(r2);
-    await esperarOleada(r2, 1);
-    const [primero] = await ofertas(r2);
-    assert(Boolean(primero) && primero!.wave === 1, 'la oleada 1 avisa a uno', primero);
-    const vencia = primero!.expiresAt.getTime();
-
-    const tras2 = await esperarOleada(r2, 2);
-    const ola2 = tras2.waveLog.find((e) => e.wave === 2);
-    assert(ola2?.candidates === 1 && ola2.arrastrados === 1, 'la oleada 2: uno nuevo y sigue el de la 1', ola2);
-    const o2 = await ofertas(r2);
-    const delaUno = o2.find((o) => o.driverId === primero!.driverId)!;
-    assert(delaUno.response === 'pending', '  el de la oleada 1 sigue pendiente, no «no contestó»', delaUno);
-    assert(delaUno.expiresAt.getTime() > vencia + 10_000, '  con el plazo alargado hasta el fin de la oleada 2');
-
-    const tras3 = await esperarOleada(r2, 3);
-    const ola3 = tras3.waveLog.find((e) => e.wave === 3);
-    assert(ola3?.candidates === 1 && ola3.arrastrados === 2, 'la oleada 3: el tercero y siguen los dos de antes', ola3);
-
-    const quien = tokens[ids.indexOf(primero!.driverId)]!;
-    const acepta = await call(`/v1/driver/rides/${r2}/accept`, { method: 'POST', token: quien });
-    assert(acepta.status < 400, 'el de la oleada 1 la acepta en plena oleada 3', acepta.body);
-    const o2fin = await ofertas(r2);
-    assert(o2fin.filter((o) => o.response === 'revoked').length === 2, '  y a los otros dos se les retira', o2fin);
-    await call(`/v1/rides/${r2}/cancel`, { method: 'POST', apiKey: true, body: { reason: 'Fin del caso 2' } });
-    await call(`/v1/driver/position`, { method: 'POST', token: quien, body: { point: PUNTO } });
-
-    /* -------------------------------------------------------------- 3 */
-    console.log('\n3. Si todos los que la tienen dicen que no, se pasa ya, y una sola vez');
-    // La carrera cancelada deja al conductor libre; se espera a que lo esté.
-    await dormir(500);
-    const tres = await call('/v1/rides', {
-      method: 'POST',
-      apiKey: true,
-      body: { customerPhone: telefono(), pickup: { text: 'Carrera 14 # 23-10', point: RECOGIDA }, passengers: 1 },
-    });
-    const r3 = tres.body.id as string;
-    creadas.push(r3);
-    await esperarOleada(r3, 1);
-    const [rechaza] = await ofertas(r3);
-    const tokenRechaza = tokens[ids.indexOf(rechaza!.driverId)]!;
-    const inicio = Date.now();
-    const no = await call(`/v1/driver/rides/${r3}/reject`, { method: 'POST', token: tokenRechaza });
-    assert(no.status < 400, 'el único que la tiene la rechaza', no.body);
-    const tras = await esperarOleada(r3, 2, 3);
-    assert(tras.waveLog.some((e) => e.wave === 2), 'la oleada 2 arranca sin esperar el reloj');
-    assert(Date.now() - inicio < 5000, `  en ${Math.round((Date.now() - inicio) / 100) / 10} s`);
-
-    // Pasado el reloj de la oleada 1, su temporizador no lanza otra oleada 2.
-    await dormir(16_000);
-    const unaVez = await registro(r3);
-    assert(unaVez.waveLog.filter((e) => e.wave === 2).length === 1, 'la oleada 2 está una sola vez', unaVez.waveLog);
-
-    /* -------------------------------------------------------------- 4 */
-    console.log('\n4. Hubo a quién avisar y nadie aceptó: no se avisa más lejos');
-    let fin = await registro(r3);
-    for (let i = 0; i < 200 && fin.status === 'NOTIFIED'; i++) {
+    // Están a unos 300 m: la cercanía los alcanza en su segundo o tercer paso.
+    let o1 = await ofertas(r1);
+    for (let i = 0; i < 160 && o1.length < 3; i++) {
       await dormir(250);
-      fin = await registro(r3);
+      o1 = await ofertas(r1);
     }
-    assert(fin.status === 'UNASSIGNED', 'agotadas las tres rondas, queda sin asignar', fin.status);
-    assert(!fin.waveLog.some((e) => e.wave === 4), '  sin cuarta ronda: los más lejanos no se enteran', fin.waveLog);
-    const o3 = await ofertas(r3);
-    assert(o3.filter((o) => o.response === 'expired').length === 2, '  y las dos que seguían vencen juntas', o3);
-    assert(o3.filter((o) => o.response === 'rejected').length === 1, '  la rechazada sigue rechazada');
-    assert(!o3.some((o) => o.response === 'pending'), '  sin ninguna pendiente');
+    assert(o1.length === 3, `la cercanía avisa a los tres, no solo al del GPS reciente (avisó a ${o1.length})`, o1);
+    await call(`/v1/rides/${r1}/cancel`, { method: 'POST', apiKey: true, body: { reason: 'Fin del caso 1' } });
 
     /* -------------------------------------------------------------- 5 */
     console.log('\n5. Lo que no se ubica sale del punto de partida que elige la oficina');
@@ -316,7 +202,7 @@ async function main(): Promise<void> {
       assert((await sinUbicar()).zoneId === centro.id, 'de vuelta al Centro');
     }
 
-    console.log('\n✓ Las oleadas suman y nadie en el radio se queda fuera\n');
+    console.log('\n✓ Nadie en el radio se queda fuera por el GPS viejo, y lo que no se ubica sale del punto de partida\n');
   } finally {
     for (const id of creadas) {
       await call(`/v1/rides/${id}/cancel`, { method: 'POST', apiKey: true, body: { reason: 'Fin de la prueba' } });

@@ -13,8 +13,6 @@ import { z } from 'zod';
 export const MENSAJE_MAX = 500;
 /** Mensajes por minuto que puede mandar un conductor. */
 export const MENSAJES_POR_MINUTO = 10;
-/** Días que se guardan antes de borrarse solos. */
-export const MENSAJES_DIAS = 90;
 
 /** Respuestas de un toque del conductor: botones grandes, para no escribir al volante. */
 export const RESPUESTAS_RAPIDAS = {

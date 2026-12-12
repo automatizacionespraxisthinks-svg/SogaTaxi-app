@@ -13,6 +13,7 @@ import {
   formatTime,
   haversineKm,
   maskPhone,
+  ETAPA_DE_BUSQUEDA_LABEL,
   OLEADA_A_TODOS,
   QUIEN_CANCELA,
   enlaceDeMapaValido,
@@ -91,7 +92,7 @@ export function RideDetail({ ride }: { ride: Ride }) {
           onChange={cambiarPestana}
           options={[
             { value: 'resumen', label: 'Resumen' },
-            { value: 'oleadas', label: 'Rondas', count: ride.waveLog?.length || ride.offers.length },
+            { value: 'oleadas', label: 'Búsqueda', count: ride.waveLog?.length || ride.offers.length },
             { value: 'bitacora', label: 'Bitácora', count: ride.history.length },
             // Solo si alguien la tomó: sin conductor no hay recorrido que ver.
             ...(verRecorrido ? [{ value: 'recorrido' as const, label: 'Recorrido' }] : []),
@@ -142,7 +143,7 @@ function Header({ ride, driver }: { ride: Ride; driver?: Driver }) {
 
 function Resumen({ ride, driver }: { ride: Ride; driver?: Driver }) {
   const zone = useLive((s) => s.zones.find((z) => z.id === ride.zoneId));
-  // Casco urbano o vereda: con qué rondas se le buscó taxi (03/12/2026).
+  // Casco urbano o vereda (03/12/2026).
   const donde = ride.ambito ? ` · ${ride.ambito === 'rural' ? 'vereda' : 'casco urbano'}` : '';
 
   return (
@@ -449,7 +450,7 @@ function RideActions({ ride }: { ride: Ride }) {
                   push(
                     resultado === 'ya-buscaba'
                       ? { tone: 'info', title: `${ride.code} ya está buscando taxi` }
-                      : { tone: 'info', title: 'Despacho relanzado', description: `${ride.code} vuelve a la ronda 1.` },
+                      : { tone: 'info', title: 'Despacho relanzado', description: `${ride.code} vuelve a buscar taxi desde el principio.` },
                   ),
                 )
                 .catch((error: unknown) =>
@@ -791,8 +792,9 @@ function Oleadas({ ride }: { ride: Ride }) {
   return (
     <div className="space-y-4">
       <p className="text-caption text-ink-muted">
-        Cada ronda busca más lejos y espera más, y quien no contestó sigue con la oferta en las
-        siguientes. Si no hay nadie a quien esperar, pasa a la siguiente sin esperar el reloj.
+        Primero el taxi que está al lado, luego los turnos del barrio y después por cercanía. Quien no
+        contestó sigue con la oferta en las siguientes. Si no hay nadie a quien esperar, pasa a la
+        siguiente sin esperar el reloj.
       </p>
 
       {grupos.map((grupo, g) => (
@@ -853,13 +855,17 @@ function OleadaFila({
   seAceptoAqui: boolean;
 }) {
   const aTodos = entrada.wave === OLEADA_A_TODOS;
-  // La cuarta ronda es «a todos» (prueba) o «los más cercanos que haya»
-  // cuando no había ningún taxi dentro del tope.
-  const titulo = aTodos
-    ? entrada.masCercanos
-      ? 'Los más cercanos que había'
-      : 'Todos los disponibles'
-    : `Ronda ${entrada.wave}`;
+  // Las carreras buscadas por turnos dicen su etapa; las de antes del
+  // 12/12/2026 se buscaron por rondas y se muestran como fueron.
+  const titulo = entrada.etapa
+    ? entrada.etapa === 'turno' && entrada.cola
+      ? `Turno · ${entrada.cola}${entrada.puesto ? `, puesto ${entrada.puesto}` : ''}`
+      : ETAPA_DE_BUSQUEDA_LABEL[entrada.etapa]
+    : aTodos
+      ? entrada.masCercanos
+        ? 'Los más cercanos que había'
+        : 'Todos los disponibles'
+      : `Ronda ${entrada.wave}`;
   const alcance =
     entrada.radiusKm === null ? 'sin límite de distancia' : `hasta ${formatDistance(entrada.radiusKm)}`;
 
@@ -1213,7 +1219,7 @@ function queSigueTrasCambiarPago(
       return 'Relance el despacho para volver a buscar taxi.';
     case 'PENDING':
     case 'NOTIFIED':
-      return 'La búsqueda sigue. A los taxis que no reciben ese pago se les retiró la oferta; si no quedaba ninguno, se volvió a buscar desde la ronda 1.';
+      return 'La búsqueda sigue. A los taxis que no reciben ese pago se les retiró la oferta; si no quedaba ninguno, se volvió a buscar desde el principio.';
     case 'ASSIGNED':
       return despues.status === 'ASSIGNED' && despues.driverId === antes.driverId
         ? 'El conductor asignado recibe ese pago y sigue con la carrera. Ya se le avisó.'

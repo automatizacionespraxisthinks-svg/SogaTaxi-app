@@ -28,11 +28,6 @@ const driverLoginSchema = z.object({
    */
   code: z.string().trim().min(1).max(40),
   /**
-   * Ya no se usa (17/11/2026): el carro se elige al abrir el turno. Se acepta
-   * para que una PWA vieja, que todavía la manda, pueda seguir entrando.
-   */
-  plate: z.string().optional(),
-  /**
    * El código de acceso de seis caracteres. Aquí no se juzga su forma: uno
    * mal escrito (o un PIN viejo de cuatro dígitos) responde lo mismo que uno
    * equivocado, y cuenta como intento.

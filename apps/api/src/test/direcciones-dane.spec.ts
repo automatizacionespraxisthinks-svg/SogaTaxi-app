@@ -304,20 +304,6 @@ describe('GeocodingService con las direcciones del DANE', () => {
     expect(g).toHaveBeenCalled();
   });
 
-  it('con UBICACION_HIBRIDA=false todo vuelve a ser como antes', async () => {
-    const puerta = { lat: O.lat + 0.0001, lng: O.lng + 0.0002 };
-    const g = google({ status: 'OK', results: [{ formatted_address: 'Cl. 13 #10-25, Sogamoso, Boyacá, Colombia', types: ['street_address'], geometry: { location: puerta, location_type: 'ROOFTOP' } }] });
-    globalThis.fetch = g;
-    const servicio = new GeocodingService(hacerRedis(), zonas, servicioDelCallejero, servicioDelDane);
-    // La configuración se lee una vez por proceso: aquí se le cambia solo a este servicio.
-    const conEnv = servicio as unknown as { env: Record<string, unknown> };
-    conEnv.env = { ...conEnv.env, UBICACION_HIBRIDA: false };
-
-    const r = await servicio.resolverConMotivo('calle 13 # 10-25');
-
-    expect(r).toMatchObject({ motivo: 'google', resuelta: { point: puerta, exacta: true } });
-    expect(r.resuelta!.nivel).toBeUndefined();
-  });
 });
 
 /**

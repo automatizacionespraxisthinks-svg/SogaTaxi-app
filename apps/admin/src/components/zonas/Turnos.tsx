@@ -1,30 +1,21 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ShieldAlert } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import {
   AJUSTES_TURNOS_DE_FABRICA,
-  ROL_ADMINISTRADOR,
   ajustesDespachoSchema,
   distanciasDeCercania,
   type AjustesDespacho,
   type AjustesTurnos,
-  type MotorDeDespacho,
 } from '@tax/shared';
-import { Button, Modal, Segmented, Skeleton, Switch, cn, useToast } from '@tax/ui';
+import { Button, Skeleton, Switch, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../../api/client';
-import { useSesion } from '../../api/queries';
 import { BarraDeCambios } from '../FichaPiezas';
-import { Despacho, Paso } from './Despacho';
+import { Paso } from './Paso';
 
 /**
- * La pestaña Despacho desde la etapa 2 (11/12/2026): dos maneras de buscarle
- * taxi a una carrera, y solo una en uso.
- *
- *  - Por turnos: al lado, turnos del barrio, cercanía. Es la nueva.
- *  - Por rondas: la de siempre. Queda como regreso de emergencia.
- *
- * Cuál está en uso lo cambia solo el administrador. Los valores de la que no
- * está en uso se pueden dejar listos sin que afecten a nadie.
+ * La pestaña Despacho: cómo se le busca taxi a cada carrera. Al lado, los
+ * turnos del barrio y la cercanía; es el único despacho desde el 12/12/2026.
  */
 
 const AJUSTES = ['admin', 'dispatch'] as const;
@@ -35,15 +26,24 @@ function useAjustesDeDespacho() {
 
 const metros = (m: number) => (m >= 1000 ? `${String(Math.round(m / 100) / 10).replace('.', ',')} km` : `${m} m`);
 
-export function DespachoConMotor({ editable }: { editable: boolean }) {
+export function DespachoPorTurnos({ editable }: { editable: boolean }) {
   const ajustes = useAjustesDeDespacho();
-  const enUso: MotorDeDespacho = ajustes.data?.turnos?.motor ?? 'actual';
-  const [elegida, setElegida] = useState<MotorDeDespacho | null>(null);
-  const vista = elegida ?? enUso;
 
   if (ajustes.isError) {
-    // La pantalla de siempre ya sabe decir que no pudo leer los ajustes.
-    return <Despacho editable={editable} />;
+    return (
+      <div className="tone-critical rounded-lg border-2 border-[var(--danger-fill)] bg-surface p-5 shadow-sm">
+        <p className="flex items-center gap-2 text-lg font-semibold text-danger">
+          <AlertTriangle className="size-5 shrink-0" />
+          No se pudieron leer los ajustes de despacho
+        </p>
+        <p className="mt-1 text-base text-ink-secondary">
+          El despacho sigue funcionando con lo que estaba guardado. Aquí no se muestra nada para no confundir.
+        </p>
+        <Button className="mt-3" onClick={() => void ajustes.refetch()}>
+          Intentar de nuevo
+        </Button>
+      </div>
+    );
   }
   if (!ajustes.data) {
     return (
@@ -54,117 +54,7 @@ export function DespachoConMotor({ editable }: { editable: boolean }) {
       </div>
     );
   }
-
-  return (
-    <div className="space-y-3">
-      <Motor enUso={enUso} />
-      <Segmented
-        value={vista}
-        onChange={(v: MotorDeDespacho) => setElegida(v)}
-        options={[
-          { value: 'turnos', label: enUso === 'turnos' ? 'Por turnos · en uso' : 'Por turnos' },
-          { value: 'actual', label: enUso === 'actual' ? 'Por rondas · en uso' : 'Por rondas' },
-        ]}
-      />
-      {vista === 'turnos' ? (
-        <Turnos key="turnos" guardados={ajustes.data} editable={editable} enUso={enUso === 'turnos'} />
-      ) : (
-        <Despacho key="rondas" editable={editable} />
-      )}
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------- motor */
-
-/** Cuál despacho está en uso, y el botón para cambiarlo: solo del administrador. */
-function Motor({ enUso }: { enUso: MotorDeDespacho }) {
-  const sesion = useSesion();
-  const cliente = useQueryClient();
-  const { push } = useToast();
-  const [pregunta, setPregunta] = useState(false);
-  const [cambiando, setCambiando] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const esAdministrador = sesion.data?.user.role === ROL_ADMINISTRADOR;
-  const aCual: MotorDeDespacho = enUso === 'turnos' ? 'actual' : 'turnos';
-
-  const cambiar = async () => {
-    setCambiando(true);
-    setError(null);
-    try {
-      const datos = await api.patch<AjustesDespacho>('/v1/admin/dispatch/motor', { motor: aCual });
-      cliente.setQueryData(AJUSTES, datos);
-      void cliente.invalidateQueries({ queryKey: ['admin', 'colas'] });
-      setPregunta(false);
-      push(
-        aCual === 'turnos'
-          ? { tone: 'positive', title: 'Despacho por turnos en uso', description: 'Las carreras que entren desde ahora se buscan por turnos.' }
-          : { tone: 'warning', title: 'Se volvió al despacho por rondas', description: 'Las carreras que entren desde ahora se buscan como antes. Las colas se vacían.' },
-      );
-    } catch (causa) {
-      setError(causa instanceof ApiError ? causa.message : 'No se pudo cambiar.');
-    } finally {
-      setCambiando(false);
-    }
-  };
-
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-line bg-surface px-4 py-3 shadow-sm">
-      <div className="min-w-[14rem] flex-1">
-        <p className="text-lg font-semibold text-ink">
-          {enUso === 'turnos' ? 'En uso: despacho por turnos' : 'En uso: despacho por rondas'}
-        </p>
-        <p className="text-base text-ink-muted">
-          {enUso === 'turnos'
-            ? 'Primero el taxi que está al lado, luego los turnos del barrio y después por cercanía.'
-            : 'El de siempre: tres rondas por cercanía. El despacho por turnos está apagado; sus valores se pueden dejar listos.'}
-        </p>
-      </div>
-      {esAdministrador ? (
-        enUso === 'turnos' ? (
-          <Button variant="danger" icon={<ShieldAlert className="size-4" />} onClick={() => setPregunta(true)}>
-            Regreso de emergencia
-          </Button>
-        ) : (
-          <Button variant="primary" onClick={() => setPregunta(true)}>
-            Prender el despacho por turnos
-          </Button>
-        )
-      ) : (
-        <p className="text-caption text-ink-muted">Solo el administrador puede cambiar cuál se usa.</p>
-      )}
-
-      <Modal
-        open={pregunta}
-        onClose={() => setPregunta(false)}
-        title={aCual === 'turnos' ? 'Prender el despacho por turnos' : 'Volver al despacho por rondas'}
-        footer={
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button onClick={() => setPregunta(false)}>No cambiar</Button>
-            <Button variant={aCual === 'turnos' ? 'primary' : 'danger'} disabled={cambiando} onClick={() => void cambiar()}>
-              {cambiando ? 'Cambiando…' : aCual === 'turnos' ? 'Sí, prender' : 'Sí, volver a las rondas'}
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-2 text-base text-ink-secondary">
-          {aCual === 'turnos' ? (
-            <>
-              <p>Las carreras que entren desde ahora se buscan por turnos. Las que ya se están buscando terminan como iban.</p>
-              <p>Hágalo cuando todos los conductores tengan la aplicación nueva: con la anterior no pueden enturnarse.</p>
-            </>
-          ) : (
-            <>
-              <p>Las carreras que entren desde ahora se buscan con las rondas de siempre. Las que ya se están buscando terminan como iban.</p>
-              <p>Las colas se vacían y los conductores dejan de ver los turnos. Las sanciones que ya corrían se cumplen.</p>
-            </>
-          )}
-          <p>El cambio queda anotado con su nombre.</p>
-          {error ? <p className="font-semibold text-danger">{error}</p> : null}
-        </div>
-      </Modal>
-    </div>
-  );
+  return <Turnos guardados={ajustes.data} editable={editable} />;
 }
 
 /* ------------------------------------------------------------------- turnos */
@@ -202,7 +92,7 @@ function Fila({ etiqueta, children }: { etiqueta: string; children: ReactNode })
   );
 }
 
-function Turnos({ guardados, editable, enUso }: { guardados: AjustesDespacho; editable: boolean; enUso: boolean }) {
+function Turnos({ guardados, editable }: { guardados: AjustesDespacho; editable: boolean }) {
   const cliente = useQueryClient();
   const { push } = useToast();
   const base = useMemo<AjustesTurnos>(() => ({ ...AJUSTES_TURNOS_DE_FABRICA, ...guardados.turnos }), [guardados]);
@@ -256,7 +146,7 @@ function Turnos({ guardados, editable, enUso }: { guardados: AjustesDespacho; ed
       push({
         tone: 'positive',
         title: 'Turnos actualizados',
-        description: enUso ? 'Las próximas carreras se buscan con los valores nuevos.' : 'Quedan listos para cuando se prenda el despacho por turnos.',
+        description: 'Las próximas carreras se buscan con los valores nuevos.',
       });
     } catch (causa) {
       setError(causa instanceof ApiError ? causa.message : 'No se pudo guardar.');
@@ -393,9 +283,6 @@ function Turnos({ guardados, editable, enUso }: { guardados: AjustesDespacho; ed
           <p className="mt-3 rounded-md border border-line bg-surface px-3 py-2 text-base text-ink">
             Una vuelta completa dura como mucho <span className="tnum font-semibold">{t.turnoSeg + turnosS + cercaniaS} s</span>.
           </p>
-          {!enUso ? (
-            <p className="mt-3 text-base text-ink-muted">El despacho por turnos está apagado: estos valores no afectan a ninguna carrera hasta que el administrador lo prenda.</p>
-          ) : null}
         </aside>
       </div>
 
@@ -415,11 +302,11 @@ function Turnos({ guardados, editable, enUso }: { guardados: AjustesDespacho; ed
           />
         ) : (
           <p className="border-t border-line px-4 py-2.5 text-caption text-ink-muted">
-            Solo quien tiene el permiso «Gestionar zonas y rondas» puede cambiarlo. Cada cambio queda anotado.
+            Solo quien tiene el permiso «Gestionar zonas y despacho» puede cambiarlo. Cada cambio queda anotado.
           </p>
         )
       ) : (
-        <p className="border-t border-line px-4 py-2.5 text-caption text-ink-muted">Para cambiar los turnos hace falta el permiso «Gestionar zonas y rondas».</p>
+        <p className="border-t border-line px-4 py-2.5 text-caption text-ink-muted">Para cambiar los turnos hace falta el permiso «Gestionar zonas y despacho».</p>
       )}
     </div>
   );

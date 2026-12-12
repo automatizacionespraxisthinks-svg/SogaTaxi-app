@@ -132,8 +132,6 @@ class TurnoService : Service(), AnfitrionDeTurno {
         }
     }
 
-    override fun pantallaEncendida(): Boolean = getSystemService(PowerManager::class.java).isInteractive
-
     /** Cada 20 s: el candado se renueva antes de que venza su tope. */
     override fun latido() {
         candado?.acquire(TOPE_CANDADO_MS)

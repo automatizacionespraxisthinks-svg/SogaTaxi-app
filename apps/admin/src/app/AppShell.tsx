@@ -215,7 +215,7 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
                       <p className="text-base font-semibold text-danger">
                         {unassigned} {unassigned === 1 ? 'carrera sin taxi' : 'carreras sin taxi'}
                       </p>
-                      <p className="text-caption text-ink-secondary">Se buscó en todas las rondas.</p>
+                      <p className="text-caption text-ink-secondary">Nadie la aceptó.</p>
                       <NavLink
                         to="/carreras"
                         onClick={() => setSinAsignarVistas(unassigned)}

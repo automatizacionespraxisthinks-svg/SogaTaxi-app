@@ -312,8 +312,6 @@ export class TitularesService {
           notaOperadora: null,
           notaPor: null,
           notaEn: null,
-          lastLat: null,
-          lastLng: null,
           suprimidoAt: new Date(),
         })
         .where(eq(customers.id, customerId));

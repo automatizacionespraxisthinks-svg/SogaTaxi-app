@@ -10,7 +10,6 @@ import {
   documentHash,
   encryptColumn,
   hashSecret,
-  randomHex,
   randomToken,
   sha256Hex,
   verifySecret,
@@ -168,24 +167,6 @@ export class IdentityService {
       .catch((error: unknown) => this.logger.warn({ err: error }, 'No se pudo marcar el uso de la clave'));
 
     return { kind: 'integration', id: row.id, name: row.name, scopes: row.scopes };
-  }
-
-  /** Crea una clave y devuelve el secreto UNA sola vez: después solo el hash. */
-  async createApiKey(name: string, scopes: string[]): Promise<{ id: string; key: string }> {
-    const id = uuidv7();
-    const prefix = randomHex(4);
-    const secret = randomToken(32);
-
-    await this.db.insert(apiKeys).values({
-      id,
-      name,
-      prefix,
-      keyHash: await hashSecret(secret),
-      scopes,
-      webhookSecret: randomToken(32),
-    });
-
-    return { id, key: `tax_${prefix}_${secret}` };
   }
 
   /* ---------------------------------------------------------- conductores */
@@ -1195,15 +1176,6 @@ export class IdentityService {
     this.logger.log({ userId }, 'Contraseña cambiada por su dueño');
   }
 
-  /** Secreto con el que se firman los webhooks de una integración (§7.1). */
-  async webhookSecretFor(integrationName: string): Promise<string | null> {
-    const [row] = await this.db
-      .select({ secret: apiKeys.webhookSecret })
-      .from(apiKeys)
-      .where(and(eq(apiKeys.name, integrationName), isNull(apiKeys.revokedAt)))
-      .limit(1);
-    return row?.secret ?? null;
-  }
 }
 
 /**

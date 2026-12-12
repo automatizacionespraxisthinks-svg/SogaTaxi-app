@@ -12,7 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { zoneKind } from './enums';
-import type { AjustesTurnos, WaveConfig } from '@tax/shared';
+import type { AjustesTurnos } from '@tax/shared';
 
 /** Polígono GeoJSON, sin PostGIS: la geometría se resuelve en la app con Turf (ADR-04). */
 export interface GeoJsonPolygon {
@@ -31,9 +31,6 @@ export const zones = pgTable(
     /** Factor de tortuosidad para el ETA; se recalibra cada semana con los
         tiempos reales de recogida (ADR-08). */
     tortuosity: doublePrecision('tortuosity').notNull().default(1.4),
-    /** Radio, candidatos y vencimiento de cada oleada, editables desde el
-        panel (§5.2). */
-    waves: jsonb('waves').$type<WaveConfig[]>().notNull(),
     /**
      * El punto de partida de las carreras que no se pudieron ubicar: su
      * centro es donde arrancan las oleadas cuando no hay dirección ni
@@ -54,22 +51,14 @@ export const zones = pgTable(
 );
 
 /**
- * Los ajustes del despacho: una sola fila, la misma regla para toda la ciudad
- * (26/11/2026). El despacho es por cercanía y no depende de la zona, así que
- * las rondas dejaron de vivir en `zones.waves` (que se conserva por historia).
+ * Los ajustes del despacho: una sola fila, la misma regla para toda la ciudad.
  * Si la tabla está vacía valen los de fábrica (`AJUSTES_DESPACHO_DE_FABRICA`).
  */
 export const dispatchSettings = pgTable('dispatch_settings', {
   /** Siempre 1: la API escribe y lee solo esa fila. */
   id: integer('id').primaryKey().default(1),
-  rondas: jsonb('rondas').$type<WaveConfig[]>().notNull(),
-  /** Las rondas de las veredas (03/12/2026). Vacío = las de fábrica. */
-  rondasRurales: jsonb('rondas_rurales').$type<WaveConfig[]>(),
-  /** Taxis a avisar cuando no hay ninguno dentro del tope; 0 lo apaga. */
+  /** Taxis a avisar cuando no hay ninguno dentro de la cercanía; 0 lo apaga. */
   lejanosCandidatos: integer('lejanos_candidatos').notNull(),
-  lejanosKm: doublePrecision('lejanos_km').notNull(),
-  /** Cuánto más lejos que el más cercano puede estar otro para recibirla también. */
-  lejanosMargenKm: doublePrecision('lejanos_margen_km').notNull().default(1),
   /** Minutos sin reportar posición a partir de los cuales no se le ofrece nada. */
   posicionMaximaMin: integer('posicion_maxima_min').notNull().default(30),
   /** Turnos y asignación (etapa 2, 11/12/2026). Vacío = los de fábrica. */

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
-import type { AjustesDespacho, CambiosLugar, CambiosZona, MotorDeDespacho, NuevaZona, NuevoLugar, Point } from '@tax/shared';
+import type { AjustesDespacho, CambiosLugar, CambiosZona, NuevaZona, NuevoLugar, Point } from '@tax/shared';
 import {
   ZONA_POR_DEFECTO,
   buscarLugar,
@@ -83,8 +83,6 @@ export class CatalogoService {
       kind: entrada.kind,
       polygon: poligono,
       tortuosity: entrada.tortuosity ?? ZONA_POR_DEFECTO[entrada.kind].tortuosity,
-      // La columna se conserva por historia; el despacho no la lee.
-      waves: this.zonas.ajustesDespacho().rondas,
     };
 
     try {
@@ -132,9 +130,8 @@ export class CatalogoService {
 
     const quedan = this.zonas.all().filter((z) => z.id !== zoneId);
     /*
-     * El último casco urbano no se quita. Sin ninguno, toda carrera cuenta
-     * como de vereda y sale con las rondas largas del campo: un taxi del otro
-     * extremo de la ciudad recibiría el servicio de la plaza.
+     * El último casco urbano no se quita. Sin ninguno, toda carrera contaría
+     * como de vereda y los informes de casco y veredas dejarían de servir.
      */
     if (zona.kind === 'urbano' && !quedan.some((z) => z.kind === 'urbano')) {
       throw new AppError(
@@ -174,24 +171,17 @@ export class CatalogoService {
   }
 
   /**
-   * Los ajustes del despacho de toda la ciudad: las rondas por cercanía y
-   * qué hacer cuando no hay ningún taxi en el rango. Una sola fila; el cambio
-   * queda en la bitácora con el antes y el después.
+   * Los ajustes del despacho de toda la ciudad: los del despacho por turnos,
+   * a cuántos de los más cercanos se avisa si no hay nadie en la cercanía y
+   * el tope de posición. Una sola fila; el cambio queda en la bitácora con el
+   * antes y el después.
    */
   async cambiarAjustesDespacho(ajustes: AjustesDespacho, actor: ActorDelPanel) {
     const antes = this.zonas.ajustesDespacho();
-    const rondas = [...ajustes.rondas].sort((a, b) => a.wave - b.wave);
-    const rondasRurales = [...ajustes.rondasRurales].sort((a, b) => a.wave - b.wave);
     const valores = {
-      rondas,
-      rondasRurales,
       lejanosCandidatos: ajustes.lejanos.candidatos,
-      lejanosKm: ajustes.lejanos.hastaKm,
-      lejanosMargenKm: ajustes.lejanos.margenKm,
       posicionMaximaMin: ajustes.posicionMaximaMin,
-      // El motor no se cambia por aquí: es el regreso de emergencia (`cambiarMotor`).
-      // Un panel viejo no manda los turnos: se conservan los guardados.
-      turnos: { ...(ajustes.turnos ?? this.zonas.ajustesTurnos()), motor: this.zonas.ajustesTurnos().motor },
+      turnos: ajustes.turnos,
       updatedAt: new Date(),
     };
 
@@ -209,58 +199,13 @@ export class CatalogoService {
           entity: 'dispatch_settings',
           entityId: 'despacho',
           before: antes,
-          after: { rondas, rondasRurales, lejanos: ajustes.lejanos, posicionMaximaMin: ajustes.posicionMaximaMin, turnos: valores.turnos },
+          after: { lejanos: ajustes.lejanos, posicionMaximaMin: ajustes.posicionMaximaMin, turnos: valores.turnos },
           ip: actor.ip,
         },
         tx as unknown as Database,
       );
     });
 
-    await this.zonas.reload();
-    return this.zonas.ajustesDespacho();
-  }
-
-  /**
-   * El regreso de emergencia (aprobado el 11/12/2026): con qué motor se
-   * despacha. `actual` es el de las rondas, el de hoy; `turnos`, el nuevo.
-   * Las carreras que ya están buscando terminan con el motor con que
-   * empezaron su vuelta; las nuevas salen con el que quede.
-   */
-  async cambiarMotor(motor: MotorDeDespacho, actor: ActorDelPanel) {
-    const antes = this.zonas.ajustesTurnos();
-    if (antes.motor === motor) return this.zonas.ajustesDespacho();
-    const actuales = this.zonas.ajustesDespacho();
-    const turnos = { ...antes, motor };
-    const valores = {
-      rondas: actuales.rondas,
-      rondasRurales: actuales.rondasRurales,
-      lejanosCandidatos: actuales.lejanos.candidatos,
-      lejanosKm: actuales.lejanos.hastaKm,
-      lejanosMargenKm: actuales.lejanos.margenKm,
-      posicionMaximaMin: actuales.posicionMaximaMin,
-      turnos,
-      updatedAt: new Date(),
-    };
-    await this.db.transaction(async (tx) => {
-      await tx
-        .insert(dispatchSettings)
-        .values({ id: 1, ...valores })
-        .onConflictDoUpdate({ target: dispatchSettings.id, set: { turnos, updatedAt: valores.updatedAt } });
-      await this.audit.record(
-        {
-          actorId: actor.id,
-          actorName: actor.name,
-          role: actor.role,
-          action: motor === 'turnos' ? 'Encendió el despacho por turnos' : 'Volvió al despacho de rondas (regreso de emergencia)',
-          entity: 'dispatch_settings',
-          entityId: 'motor',
-          before: { motor: antes.motor },
-          after: { motor },
-          ip: actor.ip,
-        },
-        tx as unknown as Database,
-      );
-    });
     await this.zonas.reload();
     return this.zonas.ajustesDespacho();
   }
@@ -271,7 +216,6 @@ export class CatalogoService {
       .select({
         name: zones.name,
         tortuosity: zones.tortuosity,
-        waves: zones.waves,
         esReferencia: zones.esReferencia,
         polygon: zones.polygon,
       })
@@ -311,7 +255,6 @@ export class CatalogoService {
 
     const despues = {
       tortuosity: cambios.tortuosity ?? antes.tortuosity,
-      waves: antes.waves,
       ...(geometria ? { polygon: geometria } : {}),
     };
 
@@ -363,13 +306,11 @@ export class CatalogoService {
            */
           before: {
             tortuosity: antes.tortuosity,
-            waves: antes.waves,
             ...(geometria ? centroYRadioDe(comoPuntos(antes.polygon.coordinates[0] ?? [])) : {}),
           },
           after: geometria
             ? {
                 tortuosity: despues.tortuosity,
-                waves: despues.waves,
                 center: cambios.center,
                 radiusKm: cambios.radiusKm,
               }

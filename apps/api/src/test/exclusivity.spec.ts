@@ -79,7 +79,6 @@ describe('exclusividad de la carrera', () => {
           ],
         },
         tortuosity: 1.25,
-        waves: [{ wave: 1, radiusKm: 2, candidates: 3, timeoutSeconds: 45 }],
       })
       .returning();
     zoneId = zone!.id;
@@ -124,21 +123,16 @@ describe('exclusividad de la carrera', () => {
 
   async function newRideWithOffers(): Promise<string> {
     const rideId = uuidv7();
-    const sequence = await db.execute<{ next: string }>(
-      sql`select nextval('ride_code_seq') as next`,
-    );
 
     await db.insert(schema.rides).values({
       id: rideId,
-      code: `R-TEST-${sequence.rows[0]!.next}`,
+      code: `R-TEST-${rideId.slice(-12)}`,
       status: 'NOTIFIED',
       customerId,
       pickupText: 'Punto de prueba',
       pickupLat: 5.78,
       pickupLng: -73.115,
       zoneId,
-      fareEstimate: 7000,
-      fareRuleVersion: 'prueba',
       // Sin esto, el índice de una sola carrera activa por cliente impediría
       // crear varias carreras de prueba para el mismo teléfono.
       allowsConcurrent: true,

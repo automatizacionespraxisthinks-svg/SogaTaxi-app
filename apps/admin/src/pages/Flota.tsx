@@ -1,27 +1,18 @@
 import { useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
 import { Ban, Car, Search, SignalLow, UserX } from 'lucide-react';
-import type { Driver, FilaConductorInforme, MovilVinculado } from '@tax/shared';
-import { CAPACIDAD_LABEL, esMedioElectronico } from '@tax/shared';
+import type { Driver, FilaConductorInforme } from '@tax/shared';
 import {
-  DIAS_DE_AVISO_DE_VENCIMIENTO,
   DRIVER_STATUS_LABEL,
   DRIVER_STATUS_TONE,
-  VEHICLE_TYPE_LABEL,
   ZONA_HORARIA_LOCAL,
   finDeSuspension,
-  formatDistance,
-  haversineKm,
-  maskPhone,
 } from '@tax/shared';
 import {
   Card,
   EmptyState,
   Input,
-  Meta,
-  SectionLabel,
   Segmented,
   Stat,
   StatusPill,
@@ -30,13 +21,11 @@ import {
 } from '@tax/ui';
 import { api } from '../api/client';
 import { useLive } from '../live/store';
-import { zoneOf } from '../live/store';
 import { usePuede } from '../api/queries';
 import { useCifrasDeHoy } from '../api/informes';
 import { NuevoConductorBoton } from '../components/ConductorAdmin';
 import { VehiculosAdmin, useVehiculos } from '../components/VehiculosAdmin';
 import { GestionCamposExtra } from '../components/CamposExtra';
-import { CENTRO_DEL_MAPA } from '../map/style';
 import { movilDe } from '../map/taxis';
 import { PastillaDePapeles, estadoDeFecha } from '../components/Papeles';
 
@@ -484,149 +473,5 @@ function Suspendido({ hasta }: { hasta: string }) {
       <Ban className="size-3" />
       Suspendido hasta el {dia}
     </span>
-  );
-}
-
-export function DriverDetail({
-  driver,
-  rideCode,
-  hoy,
-}: {
-  driver: Driver;
-  rideCode?: string;
-  hoy?: FilaConductorInforme;
-}) {
-  const zone = driver.position ? zoneOf(driver.position) : undefined;
-  const distanceToCenter = driver.position
-    ? haversineKm(driver.position, { lat: CENTRO_DEL_MAPA[1], lng: CENTRO_DEL_MAPA[0] })
-    : undefined;
-
-  return (
-    <div className="space-y-5">
-      <div className="flex items-center gap-2">
-        <StatusPill tone={DRIVER_STATUS_TONE[driver.status]} size="md" live={driver.status === 'ON_RIDE'}>
-          {DRIVER_STATUS_LABEL[driver.status]}
-        </StatusPill>
-        {rideCode ? (
-          <span className="rounded-full border border-line px-2 py-0.5 font-mono text-micro text-ink-muted">
-            {rideCode}
-          </span>
-        ) : null}
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <Meta label="Teléfono" mono>
-          {driver.phone ? maskPhone(driver.phone) : 'Sin celular registrado'}
-        </Meta>
-        <Meta label="Placa" mono>
-          {driver.vehicle.plate}
-        </Meta>
-        <Meta label="Tipo de vehículo">{driver.vehicle.type ? VEHICLE_TYPE_LABEL[driver.vehicle.type] : '—'}</Meta>
-        <Meta label="Capacidad">{driver.vehicle.capacity ? `${driver.vehicle.capacity} pasajeros` : '—'}</Meta>
-        <Meta label="Carreras hoy">{hoy ? `${hoy.asignadas} tomadas · ${hoy.finalizadas} finalizadas` : '0'}</Meta>
-        <Meta label="Aceptación hoy">
-          {hoy?.tasaAceptacion != null ? `${Math.round(hoy.tasaAceptacion * 100)} % de ${hoy.ofertas} ofertas` : '—'}
-        </Meta>
-        <Meta label="Recibe">
-          {['Efectivo', ...(driver.capacidades ?? []).filter(esMedioElectronico).map((c) => CAPACIDAD_LABEL[c])].join(', ')}
-        </Meta>
-        <Meta label="Servicios">
-          {(driver.capacidades ?? []).filter((c) => !esMedioElectronico(c)).map((c) => CAPACIDAD_LABEL[c]).join(', ') ||
-            'Solo carreras'}
-        </Meta>
-      </div>
-
-      <div>
-        <SectionLabel>Posición</SectionLabel>
-        <div className="mt-2 space-y-1.5 rounded-md border border-line p-3 text-base">
-          {driver.position ? (
-            <>
-              <Row label="Zona">{zone?.name ?? 'Fuera de zona'}</Row>
-              <Row label="Antigüedad">{driver.positionAgeSeconds ?? 0} s</Row>
-              <Row label="Distancia al centro">
-                {distanceToCenter !== undefined ? formatDistance(distanceToCenter) : '—'}
-              </Row>
-              <Row label="Coordenadas">
-                <span className="font-mono text-caption">
-                  {driver.position.lat.toFixed(5)}, {driver.position.lng.toFixed(5)}
-                </span>
-              </Row>
-            </>
-          ) : (
-            <p className="text-ink-muted">
-              Sin turno abierto: el GPS no se registra fuera del turno.
-            </p>
-          )}
-        </div>
-      </div>
-
-      <Vinculacion driver={driver} />
-
-      <div>
-        <SectionLabel>Seguridad</SectionLabel>
-        <div className="mt-2 space-y-1.5 rounded-md border border-line p-3 text-base">
-          <Row label="Dispositivo registrado">{driver.deviceRegistered ? 'Sí' : 'No'}</Row>
-          <Row label="Acceso">
-            {driver.tieneCedula ? 'Cédula' : 'Código de conductor (falta la cédula)'} + código de 6 caracteres · un celular a
-            la vez
-          </Row>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3">
-      <span className="text-caption text-ink-muted">{label}</span>
-      <span className="text-ink">{children}</span>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------- listado maestro --- */
-
-const fechaCorta = (dia: string) =>
-  new Date(`${dia}T12:00:00Z`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-
-/**
- * La licencia, como la mira la oficina: vencida, por vencer pronto, o al
- * día. Solo avisa; no impide trabajar, que eso lo decide la empresa.
- */
-function estadoLicencia(vence?: string): { texto: string; alerta?: string } {
-  if (!vence) return { texto: 'Sin dato en el listado' };
-  const dias = Math.floor((Date.parse(`${vence}T23:59:59-05:00`) - Date.now()) / 86_400_000);
-  if (dias < 0) return { texto: `Vencida desde el ${fechaCorta(vence)}`, alerta: 'Licencia vencida' };
-  if (dias <= DIAS_DE_AVISO_DE_VENCIMIENTO) {
-    return { texto: `Vence el ${fechaCorta(vence)}`, alerta: dias === 0 ? 'Licencia vence hoy' : `Licencia vence en ${dias} días` };
-  }
-  return { texto: `Al día, vence el ${fechaCorta(vence)}` };
-}
-
-function Vinculacion({ driver }: { driver: Driver }) {
-  const licencia = estadoLicencia(driver.licenciaVence);
-  const moviles: MovilVinculado[] = driver.moviles ?? [];
-  return (
-    <div>
-      <SectionLabel>Vinculación con la empresa</SectionLabel>
-      <div className="mt-2 space-y-1.5 rounded-md border border-line p-3 text-base">
-        {moviles.length ? (
-          moviles.map((m) => (
-            <Row key={m.placa} label={m.rol === 'conductor' ? 'Conductor del móvil' : 'Relevador del móvil'}>
-              <span className="font-mono">{m.interno ?? '—'}</span> · <span className="font-mono">{m.placa}</span>
-              {m.marca ? ` · ${m.marca}${m.modelo ? ` ${m.modelo}` : ''}` : ''}
-              {!m.activo ? ' · inactivo' : ''}
-            </Row>
-          ))
-        ) : (
-          <p className="text-ink-muted">Sin móvil en el listado maestro.</p>
-        )}
-        <Row label="Licencia">
-          <span className={licencia.alerta ? 'text-[var(--t-warning-ink)]' : undefined}>{licencia.texto}</span>
-        </Row>
-        {driver.licenciaRestriccion ? <Row label="Restricción">{driver.licenciaRestriccion}</Row> : null}
-      </div>
-    </div>
   );
 }

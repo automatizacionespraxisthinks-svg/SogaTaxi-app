@@ -125,7 +125,7 @@ function puntosPorRevisar(t: TableroInforme): Punto[] {
       puntos.push({
         tono: 'rojo',
         titulo: `${mejor.n} de las ${c.sinAsignar} carreras sin taxi fueron entre ${hora(mejor.h)} y ${hora((mejor.h + 2) % 24)}`,
-        detalle: 'A esa hora hace falta más flota en turno, o ampliar las rondas.',
+        detalle: 'A esa hora hace falta más flota en turno, o ampliar la distancia de búsqueda.',
         ir: 'demanda',
       });
     } else {

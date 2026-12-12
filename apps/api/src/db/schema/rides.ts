@@ -6,7 +6,6 @@ import {
   index,
   integer,
   jsonb,
-  pgSequence,
   pgTable,
   text,
   timestamp,
@@ -51,14 +50,6 @@ export interface EstadoDeBusqueda {
 }
 
 /**
- * Secuencia del código legible R-2026-004812.
- *
- * Va en la base y no en el proceso: dos peticiones simultáneas no pueden
- * obtener el mismo número, y el contador sobrevive a los reinicios.
- */
-export const rideCodeSeq = pgSequence('ride_code_seq', { startWith: 1, increment: 1 });
-
-/**
  * El consecutivo de las carreras, uno por año (02/12/2026).
  *
  * La secuencia de arriba era una sola para siempre: el 1 de enero el código
@@ -85,9 +76,6 @@ export const customers = pgTable(
     consentVersion: text('consent_version'),
     consentAt: timestamp('consent_at', { withTimezone: true }),
     consentChannel: text('consent_channel'),
-    lastLat: doublePrecision('last_lat'),
-    lastLng: doublePrecision('last_lng'),
-    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     /**
      * Un teléfono del equipo con el que se prueba el servicio. Sus carreras
      * no cuentan en Reportes con «No incluir pruebas»; se marca desde la
@@ -183,8 +171,8 @@ export const rides = pgTable(
 
     zoneId: uuid('zone_id').references(() => zones.id),
     /**
-     * Casco urbano o vereda (03/12/2026): con qué rondas se le busca taxi y
-     * en qué lado cuenta en los informes. Toda carrera tiene uno, tenga o no
+     * Casco urbano o vereda (03/12/2026): en qué lado cuenta en los
+     * informes. Toda carrera tiene uno, tenga o no
      * zona dibujada (`ambitoDelPunto` en @tax/shared).
      */
     ambito: text('ambito').$type<'urbano' | 'rural'>().notNull().default('urbano'),
@@ -206,29 +194,17 @@ export const rides = pgTable(
     /** Mascotas, licorera o cables de inicio; nulo en una carrera corriente. */
     servicio: text('servicio').$type<Servicio>(),
 
-    /** Pesos colombianos, sin decimales. Siempre «estimada» de cara al
-        cliente (Ley 1480). */
-    fareEstimate: integer('fare_estimate'),
-    /** Versión de la regla con la que se calculó: una carrera conserva su
-        tarifa aunque la tabla cambie después (§9.2). */
-    fareRuleVersion: text('fare_rule_version'),
     /**
-     * Distancia y tarifa calculadas al finalizar, con el destino ya conocido.
-     *
-     * No reemplazan a `fareEstimate`: esa es la que se le dijo al cliente
-     * cuando pidio el taxi, y tiene que poder consultarse tal cual se
-     * prometio. Estas dos son lo que resulto de verdad, para los informes.
-     * Quedan en nulo si el conductor finalizo sin GPS.
+     * Distancia recorrida, calculada al finalizar con el destino ya conocido.
+     * Queda en nulo si el conductor finalizó sin GPS.
      */
     distanceKm: doublePrecision('distance_km'),
-    fareFinal: integer('fare_final'),
 
     driverId: uuid('driver_id').references(() => drivers.id),
     vehicleId: uuid('vehicle_id').references(() => vehicles.id),
 
     /** Línea de WhatsApp por la que entró. */
     line: text('line'),
-    chatwootConversationId: integer('chatwoot_conversation_id'),
     /**
      * Cuándo llegó la foto del lugar que mandó el cliente; nulo si no hay.
      * La foto en sí va en `ride_photos`, para que listar carreras no arrastre

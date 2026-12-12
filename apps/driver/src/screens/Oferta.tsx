@@ -55,13 +55,11 @@ export function Oferta({
   }, [offer.code]);
 
   /*
-   * La voz y el segundo aviso (etapa 3, pantalla 3), solo en las ofertas del
-   * despacho por turnos: dice el barrio y la distancia para decidir sin
+   * La voz y el segundo aviso (etapa 3, pantalla 3): dice el barrio y la distancia para decidir sin
    * mirar, y a los 5 segundos el sonido se repite. La dirección no se dice
    * nunca. Si el navegador no tiene voz, la oferta se ve y suena igual.
    */
   useEffect(() => {
-    if (!offer.porTurnos) return;
     const frase = fraseDeLaOferta(offer);
     let callar: (() => void) | undefined;
     const primera = window.setTimeout(() => decir(frase), 1_200);
@@ -114,11 +112,7 @@ export function Oferta({
           <div>
             {offer.turno ? null : (
             <StatusPill tone={offer.urgente ? 'critical' : 'searching'} size="md" live>
-              {offer.porTurnos
-                  ? 'Carrera cerca de ti'
-                  : offer.urgente
-                    ? '🚨 Urgente · el cliente lleva rato esperando'
-                    : `${offer.wave === 4 ? 'Ronda final' : `Ronda ${offer.wave}`} · nueva carrera`}
+              Carrera cerca de ti
             </StatusPill>
             )}
             <p className="mt-2 font-mono text-caption text-ink-muted">{offer.code}</p>
@@ -145,13 +139,11 @@ export function Oferta({
           </ProgressRing>
         </div>
 
-        {offer.porTurnos ? (
-          <p className="text-lg text-ink">
-            {offer.turno
-              ? `${remaining} ${remaining === 1 ? 'segundo' : 'segundos'} para aceptar`
-              : `${remaining} segundos. Gana el primero que acepte`}
-          </p>
-        ) : null}
+        <p className="text-lg text-ink">
+          {offer.turno
+            ? `${remaining} ${remaining === 1 ? 'segundo' : 'segundos'} para aceptar`
+            : `${remaining} segundos. Gana el primero que acepte`}
+        </p>
 
         <AddressBlock
           label="Recoger en"
@@ -176,7 +168,7 @@ export function Oferta({
             <b>Punto aproximado.</b> Guíate por la dirección escrita.
           </p>
         ) : null}
-        {offer.porTurnos && !offer.turno && offer.conservaPuesto ? (
+        {!offer.turno && offer.conservaPuesto ? (
           <p className="rounded-lg bg-surface-sunk px-3.5 py-3 text-lg leading-snug text-ink">Conservas tu puesto en la cola.</p>
         ) : null}
 
@@ -216,15 +208,13 @@ export function Oferta({
           <X className="size-4" />
           Rechazar
         </button>
-        {offer.porTurnos ? (
-          <p className="-mt-1 text-center text-caption text-ink-muted">
-            {!offer.turno
-              ? 'Sin sanción'
-              : offer.turno.sancionMin > 0
-                ? `Pierdes el turno y ${offer.turno.sancionMin} minutos`
-                : 'Pierdes el turno'}
-          </p>
-        ) : null}
+        <p className="-mt-1 text-center text-caption text-ink-muted">
+          {!offer.turno
+            ? 'Sin sanción'
+            : offer.turno.sancionMin > 0
+              ? `Pierdes el turno y ${offer.turno.sancionMin} minutos`
+              : 'Pierdes el turno'}
+        </p>
       </ActionBar>
     </>
   );

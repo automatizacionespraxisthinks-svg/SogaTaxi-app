@@ -45,10 +45,9 @@ const CARRERAS_POR_MINUTO = opcion('carreras-por-minuto', 20);
 const POSICION_CADA_S = opcion('posicion-cada', 2);
 const CALENTAMIENTO_S = 20;
 /**
- * `--turnos 1`: la misma carga con el despacho por turnos encendido (etapa 2).
- * Los conductores se enturnan en el barrio donde estén, sus teléfonos
- * confirman cada oferta, y se vigila que ningún taxi tenga dos ofertas a la
- * vez ni dos carreras. Al terminar deja el motor como estaba.
+ * `--turnos 1`: los conductores se enturnan en el barrio donde estén, sus
+ * teléfonos confirman cada oferta, y se vigila que ningún taxi tenga dos
+ * ofertas a la vez ni dos carreras. Sin la opción, nadie se enturna.
  */
 const CON_TURNOS = opcion('turnos', 0) === 1;
 /** De cada 10 ofertas, cuántas se intentan aceptar. `--ganas 0.25` simula conductores que aceptan poco. */
@@ -269,7 +268,6 @@ async function main(): Promise<void> {
   const memoria: number[] = [];
   let perdidasPorOtro = 0;
   let aceptadas = 0;
-  let motorDeAntes: string | null = null;
   let enturnados = 0;
   let masOfertasALaVez = 0;
   let conDosCarreras = 0;
@@ -364,17 +362,6 @@ async function main(): Promise<void> {
       });
     });
     console.log(`   ${conectados} sockets conectados`);
-
-    if (CON_TURNOS) {
-      const ajustes = await pedir(null, '/v1/admin/dispatch', { sesion: sesionVigia });
-      // Si una corrida anterior se cortó con el motor prendido, el de antes es el que ella guardó.
-      const guardado = await redis.get('tax:carga:motor-de-antes');
-      motorDeAntes = guardado ?? (ajustes.cuerpo.turnos as { motor?: string } | undefined)?.motor ?? 'actual';
-      await redis.set('tax:carga:motor-de-antes', motorDeAntes, 'EX', 7 * 24 * 3600);
-      const prender = await pedir(null, '/v1/admin/dispatch/motor', { sesion: sesionVigia, metodo: 'PATCH', cuerpo: { motor: 'turnos' } });
-      if (prender.estado !== 200) throw new Error(`No se pudo prender el despacho por turnos (${prender.estado})`);
-      console.log('   Despacho por turnos encendido para esta prueba');
-    }
 
     console.log(`3. Solo posiciones, ${CALENTAMIENTO_S} s (la flota esperando)…`);
     for (const c of dentro) {
@@ -477,11 +464,6 @@ async function main(): Promise<void> {
     enLaCalle = calle.rows[0] ?? null;
   } finally {
     corriendo = false;
-    if (motorDeAntes) {
-      const vuelta = await pedir(null, '/v1/admin/dispatch/motor', { sesion: sesionVigia, metodo: 'PATCH', cuerpo: { motor: motorDeAntes } });
-      if (vuelta.estado === 200) await redis.del('tax:carga:motor-de-antes').catch(() => undefined);
-      else console.error('   No se pudo devolver el motor del despacho: la próxima corrida lo intenta de nuevo.');
-    }
     await db.query('delete from sessions where user_id = $1', [vigilante]).catch(() => undefined);
     await db.query('delete from users where id = $1', [vigilante]).catch(() => undefined);
     for (const c of flota) if (c.reloj) clearInterval(c.reloj);
@@ -529,7 +511,7 @@ async function main(): Promise<void> {
       `Para el cliente: sin taxi ${enLaCalle.sin_taxi} · todavía buscando al cortar ${enLaCalle.buscando} · taxi que la tomó a ${enLaCalle.metros ?? '—'} m (mediana) · a más de 1 km: ${enLaCalle.a_mas_de_1km} · avisos por carrera ${enLaCalle.avisos ?? '—'} (mediana)`,
     );
   }
-  console.log(`Supuestos: aceptan ${Math.round(GANAS_DE_ACEPTAR * 100)} de cada 100 ofertas · ${DURA_S > 0 ? `cada servicio dura unos ${DURA_S} s` : 'quien toma una carrera no vuelve a quedar libre'} · despacho ${CON_TURNOS ? 'por turnos' : 'de rondas'}`);
+  console.log(`Supuestos: aceptan ${Math.round(GANAS_DE_ACEPTAR * 100)} de cada 100 ofertas · ${DURA_S > 0 ? `cada servicio dura unos ${DURA_S} s` : 'quien toma una carrera no vuelve a quedar libre'} · ${CON_TURNOS ? 'con conductores enturnados' : 'sin enturnar'}`);
   console.log(`Aceptaciones ganadas: ${aceptadas} · perdidas porque otro la tomó antes: ${perdidasPorOtro}`);
   console.log(`Estado final en la base (tras cancelar): ${finales.rows.map((r) => `${r.status} ${r.n}`).join(' · ') || '—'}`);
   if (memoria.length > 0) console.log(`Memoria de la API: de ${Math.min(...memoria)} a ${Math.max(...memoria)} MB`);

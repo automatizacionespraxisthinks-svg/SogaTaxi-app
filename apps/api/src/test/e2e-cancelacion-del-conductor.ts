@@ -223,9 +223,13 @@ async function main(): Promise<void> {
     await call('/v1/driver/shift/close', { method: 'POST', token: tokenOtro });
     await call('/v1/driver/shift/open', { token: tokenOtro, body: { plate: OTRO.plate } });
     await call('/v1/driver/position', { token: tokenOtro, body: { point: CENTRO } });
-    const otroId = (await pool.query(`select id from drivers where code = $1`, [OTRO.code])).rows[0]?.id as string;
-    const asigna = await call(`/v1/rides/${primera.id}/assign`, { apiKey: true, body: { driverId: otroId } });
-    assert(asigna.status < 400, 'otro conductor la toma', asigna.body);
+    // La búsqueda sigue sola: en cuanto le llega la oferta, la acepta.
+    let asigna = await call(`/v1/driver/rides/${primera.id}/accept`, { method: 'POST', token: tokenOtro });
+    for (let i = 0; i < 60 && asigna.status >= 400; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      asigna = await call(`/v1/driver/rides/${primera.id}/accept`, { method: 'POST', token: tokenOtro });
+    }
+    assert(asigna.status < 400, 'otro conductor la recibe y la toma', asigna.body);
     const reasignada = (
       await pool.query<{ payload: Record<string, unknown> }>(
         `select payload from outbox_events where ride_id = $1 and type = 'ride.reassigned' order by created_at desc limit 1`,

@@ -64,8 +64,8 @@ const MEDIO_DE_PAGO_CAMBIABLE: RideStatus[] = ['SCHEDULED', 'PENDING', 'NOTIFIED
  * La carrera para el listado, con solo las rondas del intento en curso
  * (03/12/2026). El listado trae hasta cientos de carreras y el panel solo usa
  * del registro de rondas la última y cuántas van en el intento («3 rondas,
- * nadie aceptó»); el registro entero, que con BUSCAR_HASTA_CANCELAR llegaba
- * a cientos de entradas por carrera, va en el detalle. Las entradas viejas
+ * nadie aceptó»); el registro entero, que puede llegar a cientos de entradas
+ * por carrera, va en el detalle. Las entradas viejas
  * sin intento se dejan, que son de antes de que existiera.
  */
 const CARRERA_CON_RONDAS_DEL_INTENTO = {
@@ -627,7 +627,7 @@ export class RidesService {
 
       // El despacho arranca en segundo plano; crear la carrera no debe esperar
       // a que se resuelva la primera oleada (objetivo: oferta visible < 3 s).
-      void this.dispatch.startWave(ride.id, 1).catch((error: unknown) => {
+      void this.dispatch.buscarTaxi(ride.id).catch((error: unknown) => {
         this.logger.error({ err: error, rideId: ride.id }, 'No se pudo lanzar la oleada 1');
       });
     }
@@ -932,7 +932,7 @@ export class RidesService {
       lanzada = await lanzar(false);
     }
 
-    void this.dispatch.startWave(rideId, 1).catch((error: unknown) => {
+    void this.dispatch.buscarTaxi(rideId).catch((error: unknown) => {
       this.logger.error({ err: error, rideId }, 'No se pudo lanzar la oleada 1 de una reserva');
     });
     return lanzada;
@@ -1771,9 +1771,8 @@ export class RidesService {
   /**
    * Una vereda que no se pudo ubicar no sale desde la plaza (decisión del
    * 03/12/2026). Si es una de las del catálogo, la carrera ya salió desde su
-   * centro; si no, desde la plaza se le ofrecería con las rondas largas del
-   * campo a casi toda la flota del casco, para un punto que puede quedar a
-   * media hora. Mejor pedir la ubicación: el agente, con MISSING_LOCATION, le
+   * centro; si no, se le ofrecería a los taxis de la plaza para un punto que
+   * puede quedar a media hora. Mejor pedir la ubicación: el agente, con MISSING_LOCATION, le
    * pide al cliente el botón de ubicación de WhatsApp. Una dirección urbana
    * sin ubicar sí sale desde la plaza, como siempre: allí el conductor la lee
    * y llega.

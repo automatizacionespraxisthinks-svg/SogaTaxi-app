@@ -80,11 +80,7 @@ export function Colas() {
         <EmptyState
           icon={<ListOrdered className="size-4" />}
           title="Los turnos están apagados"
-          description={
-            datos.motor === 'turnos'
-              ? 'El despacho por turnos está en uso, pero con los turnos apagados: las carreras van de «al lado» a la cercanía. Se prenden en la pestaña Despacho.'
-              : 'Hoy las carreras se buscan con el despacho por rondas. Cuando el administrador prenda el despacho por turnos, aquí se ven las colas de cada barrio.'
-          }
+          description="Las carreras van de «al lado» a la cercanía, sin llamar a los turnos del barrio. Se prenden en la pestaña Despacho."
         />
       </Card>
     );

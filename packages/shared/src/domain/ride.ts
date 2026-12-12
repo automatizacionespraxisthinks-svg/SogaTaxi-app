@@ -1,6 +1,6 @@
 import { MEDIOS_DE_PAGO_ACEPTADOS, SERVICIOS, type MedioDePago, type Servicio } from './capacidades';
 import { z } from 'zod';
-import { pointSchema, type WaveConfig } from './geo';
+import { pointSchema } from './geo';
 import type { EtapaDeBusqueda } from './turnos';
 
 /**
@@ -231,16 +231,6 @@ export function canTransition(from: RideStatus, to: RideStatus, actor?: Transiti
   return transitionsFrom(from, actor).some((t) => t.to === to);
 }
 
-/** Orden de progreso para animar avances y retrocesos del ciclo de vida. */
-export const RIDE_PROGRESS_ORDER: RideStatus[] = [
-  'PENDING',
-  'NOTIFIED',
-  'ASSIGNED',
-  'DRIVER_ARRIVED',
-  'IN_PROGRESS',
-  'COMPLETED',
-];
-
 export const VEHICLE_TYPES = ['sedan', 'hatchback', 'camioneta', 'van'] as const;
 export type VehicleType = (typeof VEHICLE_TYPES)[number];
 
@@ -451,49 +441,13 @@ export interface RideStatusEntry {
 }
 
 /**
- * Las tres rondas por cercanía, y una cuarta que ya no mira el tope de
- * distancia: «los más cercanos que haya» (26/11/2026). Sale cuando en las
- * tres rondas no hubo NADIE a quien avisar —ningún taxi a 3 km, lo normal en
- * una vereda—. No sale si hubo a quién avisar y nadie aceptó: ahí la carrera
- * se relanza cerca.
- *
- * Hasta el 26/11/2026 la cuarta era una ronda «a todos» de prueba
- * (`OLEADA_FINAL_A_TODOS`). Se quitó: era la que hacía cruzar la ciudad, y
- * dependía de que alguien se acordara de apagarla en producción. Las
- * carreras viejas la conservan en su registro, sin `masCercanos`.
+ * El número con que se guarda cada parte de la búsqueda (el despacho por
+ * turnos, único desde el 12/12/2026): 1 al lado, 2 turno, 3 cercanía y
+ * 4 los más cercanos que haya. Las carreras anteriores conservan en su
+ * registro las rondas del despacho que se quitó.
  */
 export type Oleada = 1 | 2 | 3 | 4;
 export const OLEADA_A_TODOS = 4 as const;
-
-/**
- * Las rondas de despacho de fábrica, las mismas para toda la ciudad
- * (26/11/2026). El despacho es por cercanía y no depende de la zona.
- *
- * Cada ronda avisa a TODOS los taxis disponibles dentro de su rango, no a
- * unos pocos (decisión de SogaTaxi): así todos los que están cerca quedan en
- * las mismas condiciones y se la lleva el primero que acepta. Si nadie la
- * toma, el rango se amplía y se avisa a los que entran en el nuevo, y así
- * hasta 3 km. `candidates` es solo un tope de seguridad por ronda: con
- * `TODOS_EN_EL_RANGO` no recorta a nadie. Son solo el punto de partida: las
- * vigentes se guardan en la base (`AjustesDespacho`) y se cambian en el panel.
- */
-export const TODOS_EN_EL_RANGO = 200;
-export const RONDAS_DE_DESPACHO: (WaveConfig & { wave: 1 | 2 | 3 })[] = [
-  { wave: 1, radiusKm: 1, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 25 },
-  { wave: 2, radiusKm: 2, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 30 },
-  { wave: 3, radiusKm: 3, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 40 },
-];
-
-/**
- * Las rondas de fábrica de las veredas (03/12/2026): fuera del casco urbano
- * los taxis están más lejos y tardan más en contestar, así que se busca más
- * lejos y se espera más. Se cambian en el panel, aparte de las del casco.
- */
-export const RONDAS_RURALES_DE_DESPACHO: (WaveConfig & { wave: 1 | 2 | 3 })[] = [
-  { wave: 1, radiusKm: 3, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 40 },
-  { wave: 2, radiusKm: 6, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 50 },
-  { wave: 3, radiusKm: 12, candidates: TODOS_EN_EL_RANGO, timeoutSeconds: 60 },
-];
 
 /**
  * Lo que hizo cada oleada, también las que no encontraron a nadie.
@@ -601,7 +555,7 @@ export interface Ride {
   pickup: RideAddress;
   dropoff?: RideAddress;
   zoneId: string;
-  /** Casco urbano o vereda (03/12/2026): con qué rondas se le buscó taxi. */
+  /** Casco urbano o vereda (03/12/2026), para los informes. */
   ambito?: 'urbano' | 'rural';
   vehicleType: VehicleType;
   passengers: number;
@@ -632,7 +586,6 @@ export interface Ride {
   pickupNivel?: NivelDeRecogida;
   driverId?: string;
   line: string;
-  chatwootConversationId?: number;
   etaMinutes?: number;
   notes?: string;
   history: RideStatusEntry[];

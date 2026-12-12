@@ -56,7 +56,7 @@ type Carrera = typeof rides.$inferSelect;
 const SISTEMA: Actor = { kind: 'system', name: 'Despacho', role: 'sistema' };
 
 /** El número de «ronda» con que se guarda cada parte de la búsqueda. */
-const RONDA: Record<EtapaDeBusqueda, Oleada> = { al_lado: 1, turno: 2, cercania: 3, mas_cercanos: 4 };
+export const RONDA: Record<EtapaDeBusqueda, Oleada> = { al_lado: 1, turno: 2, cercania: 3, mas_cercanos: 4 };
 
 /**
  * Lo que la oferta vale de más sobre su plazo: quien acepta en el último
@@ -157,11 +157,6 @@ export class DespachoPorTurnosService {
     this.ayudas = ayudas;
   }
 
-  /** Si las búsquedas nuevas salen con este motor (el regreso de emergencia lo apaga). */
-  encendido(): boolean {
-    return this.zones.ajustesTurnos().motor === 'turnos';
-  }
-
   /* ------------------------------------------------------------- entradas */
 
   /** Empieza a buscarle taxi a una carrera: vuelta nueva desde el principio. */
@@ -230,6 +225,89 @@ export class DespachoPorTurnosService {
     } catch (error) {
       this.logger.warn({ err: error, rideId }, 'No se soltaron las reservas de la carrera asignada');
     }
+  }
+
+  /**
+   * Reenvío de avisos sin confirmar (21/11/2026). A los segundos de ofrecer,
+   * las ofertas de ese paso que siguen vivas y cuyo teléfono no confirmó el
+   * aviso se vuelven a mandar, una sola vez, por el socket y por el aviso.
+   * Cubre el aviso que el servicio de push aceptó pero el teléfono no recibió
+   * (reposo profundo, red caída un momento). Si ya le había llegado, la
+   * aplicación reconoce la misma carrera y solo alarga el plazo.
+   *
+   * Sale con la pantalla de los turnos, como la oferta original (12/12/2026):
+   * antes lo reenviaba el despacho de rondas y llegaba con la pantalla vieja.
+   */
+  async reenviarAvisos(rideId: string, wave: Oleada, intento: number): Promise<number> {
+    const ride = await this.ridesService.byId(rideId);
+    if (ride.status !== 'NOTIFIED' || ride.intentoDespacho !== intento || ride.pickupLat == null || ride.pickupLng == null) return 0;
+    const sinConfirmar = await this.db
+      .select({
+        id: rideOffers.id,
+        driverId: rideOffers.driverId,
+        expiresAt: rideOffers.expiresAt,
+        distanceKm: rideOffers.distanceKm,
+        etaMinutes: rideOffers.etaMinutes,
+        deTurno: rideOffers.deTurno,
+      })
+      .from(rideOffers)
+      .where(
+        and(
+          eq(rideOffers.rideId, rideId),
+          eq(rideOffers.intento, intento),
+          eq(rideOffers.wave, wave),
+          eq(rideOffers.response, 'pending'),
+          isNull(rideOffers.revokedAt),
+          isNull(rideOffers.recibidaAt),
+          sql`${rideOffers.expiresAt} > now()`,
+        ),
+      );
+    if (sinConfirmar.length === 0) return 0;
+
+    const a = this.zones.ajustesTurnos();
+    const sinUbicar = ride.pickupSource === 'sin_ubicar' || ride.pickupNivel === 'en_duda';
+    const barrio = sinUbicar ? null : (this.turnos.colaDe({ lat: ride.pickupLat, lng: ride.pickupLng })?.nombre ?? null);
+    const aproximado = sinUbicar || ride.pickupNivel === 'aproximada';
+    const urgente = intento >= 2;
+    const esperandoMin = Math.round((Date.now() - new Date(ride.createdAt).getTime()) / 60_000);
+    const zona = ride.zoneId ? this.zones.byId(ride.zoneId)?.name : undefined;
+    // El puesto con que se le llamó quedó en el registro de la carrera.
+    const llamado = [...(ride.waveLog ?? [])].reverse().find((x) => x.intento === intento && x.wave === wave && x.puesto);
+    const enturnados = new Set((await this.turnos.todos()).filter((t) => !t.fuera).map((t) => t.driverId));
+
+    for (const o of sinConfirmar) {
+      const turno = o.deTurno
+        ? { cola: this.turnos.colas().porId(o.deTurno)?.nombre ?? o.deTurno, puesto: llamado?.puesto ?? 1, sancionMin: a.sancionMin }
+        : undefined;
+      this.realtime.offerToDriver(o.driverId, {
+        rideId,
+        urgente,
+        offerId: o.id,
+        firma: this.push.firmaAcuse(o.id),
+        code: ride.code,
+        pickupText: ride.pickupText,
+        pickupReference: ride.pickupReference,
+        pagoElectronico: ride.pagoElectronico,
+        medioPago: ride.medioPago,
+        servicio: ride.servicio,
+        passengers: ride.passengers,
+        distanceKm: o.distanceKm,
+        etaMinutes: o.etaMinutes,
+        expiresAt: o.expiresAt.toISOString(),
+        wave,
+        porTurnos: true,
+        barrio,
+        aproximado,
+        ...(turno ? { turno } : { conservaPuesto: enturnados.has(o.driverId) }),
+      });
+    }
+    await Promise.all(
+      sinConfirmar.map((o) =>
+        this.ayudas?.avisar(o.driverId, o.id, { rideId, code: ride.code, zona, venceEn: o.expiresAt, urgente, esperandoMin }, true),
+      ),
+    );
+    this.logger.log({ rideId, wave, reenviados: sinConfirmar.length }, 'Avisos sin confirmar reenviados');
+    return sinConfirmar.length;
   }
 
   /* ------------------------------------------------------------ la vuelta */

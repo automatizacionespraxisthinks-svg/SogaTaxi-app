@@ -2,21 +2,20 @@ import 'dotenv/config';
 import { CENTRO } from './coordenadas';
 
 /**
- * El recorrido de las oleadas, tal como se ve desde el panel.
+ * El recorrido de la búsqueda, tal como se ve desde el panel (despacho por
+ * turnos, 12/12/2026).
  *
  * El caso es el de las pruebas con un solo teléfono: un conductor en turno,
- * pero lejos, fuera de los 3 km de la tercera oleada. Las tres oleadas por
- * radio no lo encuentran nunca, así que sin la ronda final no habría forma
- * de ver un aviso llegando de verdad.
+ * pero lejos, fuera de los 3 km hasta donde llega la cercanía. Al lado, el
+ * turno y la cercanía no lo encuentran, así que sin «los más cercanos» no
+ * habría forma de ver un aviso llegando de verdad.
  *
  * Lo que se comprueba:
  *
- *  - que cada oleada quede registrada, también las que no hallaron a nadie
- *    —antes no dejaban rastro y el panel no podía contarlas—;
- *  - que las vacías pasen al instante, sin esperar el reloj;
- *  - que, no habiendo nadie en 3 km, la cuarta ronda avise al más cercano
- *    que haya y él pueda aceptarla (26/11/2026). La ronda «a todos» de
- *    prueba ya no existe.
+ *  - que la cercanía quede registrada aunque no halle a nadie, y pase al
+ *    instante, sin esperar el reloj;
+ *  - que, no habiendo nadie en 3 km, se avise al más cercano que haya y él
+ *    pueda aceptarla (26/11/2026).
  *
  *   pnpm --filter @tax/api exec tsx src/test/e2e-oleadas.ts <clave-de-api>
  */
@@ -31,7 +30,7 @@ const APARTADOS = [
 ];
 const PIN = 'SG4821';
 
-/** Unos 19 km al norte: fuera de los 3 km de la tercera oleada urbana. */
+/** Unos 19 km al norte: fuera de los 3 km de la cercanía. */
 const LEJOS = { lat: 5.95, lng: -72.9279 };
 
 interface WaveLogEntry {
@@ -42,6 +41,8 @@ interface WaveLogEntry {
   candidates: number;
   sinGps?: number;
   masCercanos?: boolean;
+  etapa?: string;
+  radioM?: number;
 }
 
 interface Json { [k: string]: unknown }
@@ -83,13 +84,13 @@ async function entrar(q: { code: string; plate: string }): Promise<string> {
   return (r.body as { token: string }).token;
 }
 
-/** Espera a que el registro tenga `n` oleadas, o a que la carrera se asiente. */
+/** Espera a que el registro llegue a la etapa `n` (4: los más cercanos). */
 async function esperarOleadas(rideId: string, n: number) {
   for (let i = 0; i < 40; i++) {
     const d = (await call(`/v1/rides/${rideId}`, { apiKey: true })).body as {
       status: string; waveLog: WaveLogEntry[]; offers: { wave: number; driverId: string; response: string }[];
     };
-    if ((d.waveLog?.length ?? 0) >= n || d.status === 'UNASSIGNED') return d;
+    if ((d.waveLog ?? []).some((x) => x.wave >= n)) return d;
     await new Promise((r) => setTimeout(r, 250));
   }
   return (await call(`/v1/rides/${rideId}`, { apiKey: true })).body as {
@@ -128,24 +129,20 @@ async function main(): Promise<void> {
   assert(creada.status < 400, 'carrera creada', creada.body);
   const rideId = (creada.body as { id: string }).id;
 
-  // La cuarta ronda sale porque en 3 km no había a quién avisar.
-  const esperadas = 4;
-  const d = await esperarOleadas(rideId, esperadas);
+  // «Los más cercanos» sale porque en 3 km no había a quién avisar.
+  const d = await esperarOleadas(rideId, 4);
 
-  console.log('\n2. Las tres oleadas por radio quedan registradas, aunque no hallen a nadie');
-  for (const ola of [1, 2, 3]) {
-    const e = d.waveLog.find((x) => x.wave === ola);
-    assert(Boolean(e), `la oleada ${ola} quedo en el registro`);
-    assert(e!.candidates === 0, `  y no encontro a nadie en ${e!.radiusKm} km`);
-    assert(e!.expiresAt === null, '  y paso al instante, sin esperar el reloj');
-  }
+  console.log('\n2. La cercanía queda registrada aunque no halle a nadie');
+  const cerca = d.waveLog.filter((x) => x.etapa === 'cercania');
+  assert(cerca.length > 0, 'la cercanía quedó en el registro', d.waveLog);
+  assert(cerca.every((x) => x.candidates === 0), `  y no encontró a nadie hasta ${cerca.at(-1)?.radioM ?? '?'} m`);
+  assert(cerca.every((x) => x.expiresAt === null), '  y pasó al instante, sin esperar el reloj');
 
   {
-    console.log('\n3. Sin nadie en 3 km, se avisa al mas cercano que haya (26/11/2026)');
+    console.log('\n3. Sin nadie en 3 km, se avisa al más cercano que haya (26/11/2026)');
     const final = d.waveLog.find((x) => x.wave === 4);
-    assert(Boolean(final), 'la cuarta ronda quedo en el registro');
-    assert(final!.masCercanos === true, '  marcada como «los mas cercanos», no «a todos»');
-    assert(final!.candidates === 1, `  con ${final!.candidates} conductor: el que esta a 19 km`);
+    assert(Boolean(final) && final!.etapa === 'mas_cercanos', '«los más cercanos» quedó en el registro', d.waveLog);
+    assert(final!.candidates === 1, `  con ${final!.candidates} conductor: el que está a 19 km`);
 
     const oferta = d.offers.find((o) => o.wave === 4);
     assert(oferta?.response === 'pending', 'el conductor lejano tiene la oferta pendiente');
@@ -161,7 +158,7 @@ async function main(): Promise<void> {
   await call('/v1/driver/shift/close', { method: 'POST', token });
   console.log('  carrera cancelada y turno cerrado');
 
-  console.log('\nok Las oleadas quedan registradas de punta a punta\n');
+  console.log('\nok La búsqueda queda registrada de punta a punta\n');
 }
 
 main().catch((e) => {

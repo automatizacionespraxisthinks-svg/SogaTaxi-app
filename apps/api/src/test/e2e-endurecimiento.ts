@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { CENTRO } from './coordenadas';
 
@@ -35,14 +36,19 @@ interface Json {
   [key: string]: unknown;
 }
 
+/** La asignación a mano es de la oficina: va con una sesión del panel. */
+const SESION = `token-e2e-endurecimiento-${randomUUID()}`;
+const USUARIO = '01a20000-0000-7000-8000-0000000c0e01';
+
 async function call(
   path: string,
-  options: { method?: string; body?: unknown; token?: string; apiKey?: boolean } = {},
+  options: { method?: string; body?: unknown; token?: string; apiKey?: boolean; panel?: boolean } = {},
 ): Promise<{ status: number; body: Json }> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   if (options.token) headers.authorization = `Bearer ${options.token}`;
   if (options.apiKey && API_KEY) headers['x-api-key'] = API_KEY;
+  if (options.panel) headers.cookie = `tax_session=${SESION}`;
   const response = await fetch(`${BASE}${path}`, {
     method: options.method ?? (options.body !== undefined ? 'POST' : 'GET'),
     headers,
@@ -219,24 +225,30 @@ async function main(): Promise<void> {
     const toma = await call(`/v1/driver/rides/${d1}/accept`, { method: 'POST', token: token(UNO) });
     assert(toma.status < 400, 'y la acepta: queda en carrera', toma.body);
 
-    const d2 = await crear('Queda sin asignar');
-    let estado = '';
-    for (let i = 0; i < 40 && estado !== 'UNASSIGNED'; i++) {
-      estado = await estadoDe(d2);
-      if (estado !== 'UNASSIGNED') await espera(200);
-    }
-    assert(estado === 'UNASSIGNED', 'sin nadie libre, la segunda queda sin asignar', estado);
+    const d2 = await crear('Sigue buscando');
+    await espera(1500);
+    const estado = await estadoDe(d2);
+    assert(estado === 'PENDING', 'sin nadie libre, la segunda sigue buscando', estado);
+    await pool.query(
+      `insert into users (id, email, name, password_hash, role, totp_enabled)
+       values ($1, 'e2e-endurecimiento@sogataxi.local', 'Prueba Endurecimiento', 'x', 'administrador', true) on conflict (id) do nothing`,
+      [USUARIO],
+    );
+    await pool.query(`insert into sessions (id, user_id, token_hash, expires_at) values (gen_random_uuid(), $1, $2, now() + interval '1 hour')`, [
+      USUARIO,
+      createHash('sha256').update(SESION, 'utf8').digest('hex'),
+    ]);
 
     // El conductor figura libre aunque lleva una carrera: es lo que pasa si
     // toma otra oferta entre que la oficina lo elige y la asignación se
     // guarda. La base lo impide con el índice de una carrera activa.
     const idUno = await idDe(UNO);
     await pool.query("update drivers set status = 'AVAILABLE' where id = $1", [idUno]);
-    const manual = await call(`/v1/rides/${d2}/assign`, { apiKey: true, body: { driverId: idUno } });
+    const manual = await call(`/v1/admin/rides/${d2}/assign`, { method: 'POST', panel: true, body: { driverId: idUno } });
     const despues = await estadoDe(d2);
     await pool.query("update drivers set status = 'ON_RIDE' where id = $1", [idUno]);
     assert(manual.status === 409 && manual.body.code === 'DRIVER_BUSY', `la asignación se rechaza (HTTP ${manual.status}, ${String(manual.body.code)})`, manual.body);
-    assert(despues === 'UNASSIGNED', `y la carrera sigue sin asignar, no «Notificada» (${despues})`);
+    assert(despues === 'PENDING', `y la carrera sigue buscando, no «Notificada» (${despues})`);
     const colgadas = (
       await pool.query<{ n: number }>(
         "select count(*)::int as n from ride_offers where ride_id = $1 and driver_id = $2 and response = 'pending'",
@@ -252,6 +264,7 @@ async function main(): Promise<void> {
       [UNO.code, DOS.code],
     ]);
     for (const c of [UNO, DOS]) if (tokens.has(c.code)) await fuera(c);
+    await pool.query('delete from sessions where user_id = $1', [USUARIO]);
     await pool.end();
   }
 }

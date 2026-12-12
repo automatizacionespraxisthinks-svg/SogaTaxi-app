@@ -161,7 +161,7 @@ async function main(): Promise<void> {
     USUARIO,
     createHash('sha256').update(SESION, 'utf8').digest('hex'),
   ]);
-  const motorDeAntes = ((await llamar('/v1/admin/dispatch', { panel: true })).body.turnos?.motor as string | undefined) ?? 'actual';
+  const ajustesDeAntes = (await llamar('/v1/admin/dispatch', { panel: true })).body;
   let sostener: ReturnType<typeof setInterval> | undefined;
 
   try {
@@ -222,7 +222,7 @@ async function main(): Promise<void> {
     const r1 = await pedir(CLIENTE);
     await esperar(4000);
     assert((await ofertaDe(r1, a)) === undefined, 'una carrera a 40 metros no se le ofrece');
-    const aMano = await llamar(`/v1/rides/${r1}/assign`, { body: { driverId: a.id } });
+    const aMano = await llamar(`/v1/admin/rides/${r1}/assign`, { panel: true, body: { driverId: a.id } });
     assert(aMano.status >= 400 && aMano.body.code === 'DRIVER_BUSY', `y tampoco se le puede asignar a mano (${aMano.status} ${aMano.body.code})`, aMano.body);
     assert((await conductorEnBase(a)).status === 'AVAILABLE', 'su estado no cambia: sigue disponible para la oficina');
     await cancelar(r1);
@@ -258,8 +258,12 @@ async function main(): Promise<void> {
     await llamar(`/v1/admin/emergencias/${lista[0]?.id}/cerrar`, { panel: true, body: { resultado: 'real', nota: 'Cierre de la prueba.' } });
 
     console.log('\n7. En la cola: ni pierde el puesto ni queda sancionado');
-    const prender = await llamar('/v1/admin/dispatch/motor', { method: 'PATCH', panel: true, body: { motor: 'turnos' } });
-    assert(prender.status === 200, `se prende el despacho por turnos (${prender.status})`);
+    const prender = await llamar('/v1/admin/dispatch', {
+      method: 'PATCH',
+      panel: true,
+      body: { ...ajustesDeAntes, turnos: { ...(ajustesDeAntes.turnos as object), turnos: true } },
+    });
+    assert(prender.status === 200, `se prenden los turnos del barrio (${prender.status})`, prender.body);
     await alistar(a, SITIO);
     const entra = await llamar('/v1/driver/turno/entrar', { token: a.token, body: {} });
     assert(entra.body.turno?.puesto === 1, 'se enturna de primero en su barrio', entra.body);
@@ -279,7 +283,7 @@ async function main(): Promise<void> {
   } finally {
     if (sostener) clearInterval(sostener);
     console.log('\nLimpieza');
-    await llamar('/v1/admin/dispatch/motor', { method: 'PATCH', panel: true, body: { motor: motorDeAntes } }).catch(() => undefined);
+    await llamar('/v1/admin/dispatch', { method: 'PATCH', panel: true, body: ajustesDeAntes }).catch(() => undefined);
     for (const id of carreras) await cancelar(id).catch(() => undefined);
     const ids = flota.map((c) => c.id);
     for (const c of flota) await llamar('/v1/driver/shift/close', { token: c.token, body: {} }).catch(() => undefined);

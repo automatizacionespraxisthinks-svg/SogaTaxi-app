@@ -140,13 +140,13 @@ export const PERMISOS = [
     clave: 'zonas.ver',
     area: 'Zonas',
     nombre: 'Ver Despacho y zonas',
-    descripcion: 'La sección Despacho y zonas: las rondas del despacho, las zonas y el catálogo de lugares.',
+    descripcion: 'La sección Despacho y zonas: cómo se busca taxi, las colas de turnos, las zonas y el catálogo de lugares.',
   },
   {
     clave: 'zonas.gestionar',
     area: 'Zonas',
-    nombre: 'Gestionar zonas y rondas',
-    descripcion: 'Crear zonas y cambiar las rondas del despacho: cambia a quién se le ofrece cada carrera.',
+    nombre: 'Gestionar zonas y despacho',
+    descripcion: 'Crear zonas y cambiar cómo se busca taxi: cambia a quién se le ofrece cada carrera.',
     requiere: 'zonas.ver',
   },
   {

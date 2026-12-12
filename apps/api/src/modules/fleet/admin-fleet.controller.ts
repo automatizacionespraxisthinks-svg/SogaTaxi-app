@@ -275,17 +275,6 @@ export class AdminFleetController {
     await this.admin.rolEnVehiculo(driverId, vehicleId, body.role, actorDe(request));
   }
 
-  /**
-   * La cédula de un conductor (28/11/2026). No viaja con el listado de la
-   * flota, que lo lee cualquier operador cada pocos segundos: se pide aparte,
-   * al abrir la ficha, y solo quien puede gestionar conductores.
-   */
-  @Get(':driverId/cedula')
-  @RequierePermiso('conductores.gestionar')
-  async cedula(@Req() request: FastifyRequest, @Param('driverId', ParseUUIDPipe) driverId: string) {
-    return { cedula: await this.admin.cedulaDe(driverId, actorDe(request)) };
-  }
-
   @Get(':driverId/devices')
   @RequierePermiso('conductores.gestionar')
   async devices(@Param('driverId', ParseUUIDPipe) driverId: string) {

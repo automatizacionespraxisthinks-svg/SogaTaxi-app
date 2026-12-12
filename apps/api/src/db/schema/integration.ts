@@ -103,7 +103,6 @@ export const wahaSessions = pgTable(
     /** Desde cuándo está en el estado actual de `connected`. */
     statusSince: timestamp('status_since', { withTimezone: true }),
     lastCheckAt: timestamp('last_check_at', { withTimezone: true }),
-    messagesToday: integer('messages_today').notNull().default(0),
   },
   (table) => [uniqueIndex('waha_sessions_phone_key').on(table.phone)],
 );

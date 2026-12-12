@@ -178,15 +178,22 @@ async function main(): Promise<void> {
     await call('/v1/driver/shift/close', { method: 'POST', token });
     const colgada = await pedir('Prueba Auditoría Dos');
     carreras.push(colgada.id);
-    for (let i = 0; i < 40 && (await estado(colgada.id)) !== 'UNASSIGNED'; i += 1) await new Promise((r) => setTimeout(r, 250));
-    // Como si la API se hubiera reiniciado justo después de guardarla.
-    await pool.query(`update rides set status = 'PENDING', updated_at = now() - interval '5 minutes' where id = $1`, [colgada.id]);
+    await new Promise((r) => setTimeout(r, 1500));
+    // Como si la API se hubiera reiniciado justo después de guardarla: sin
+    // búsqueda arrancada. Sin conductores en turno, al arrancar sigue en
+    // «Pendiente», pero ya buscando.
+    await pool.query(
+      `update rides set status = 'PENDING', despacho_turnos = null, updated_at = now() - interval '5 minutes' where id = $1`,
+      [colgada.id],
+    );
+    const busca = async () =>
+      (await pool.query<{ busca: boolean }>(`select despacho_turnos is not null as busca from rides where id = $1`, [colgada.id])).rows[0]?.busca === true;
     let salio = false;
     for (let i = 0; i < 80 && !salio; i += 1) {
       await new Promise((r) => setTimeout(r, 1000));
-      salio = (await estado(colgada.id)) !== 'PENDING';
+      salio = await busca();
     }
-    assert(salio, `ya no está «Pendiente»: quedó ${await estado(colgada.id)}`);
+    assert(salio, `la pasada de cada minuto la pone a buscar taxi (${await estado(colgada.id)})`);
 
     /* ---------------------------------------------------------------- 4 */
     console.log('\n4. Limpieza de claves vencidas y avisos viejos');

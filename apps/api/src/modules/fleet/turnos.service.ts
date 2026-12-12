@@ -100,10 +100,9 @@ export class TurnosService implements OnApplicationBootstrap {
     return this.zones.ajustesTurnos();
   }
 
-  /** Si hoy se puede estar enturnado: el motor nuevo y los turnos, encendidos. */
+  /** Si hoy se puede estar enturnado: el paso de los turnos encendido. */
   activos(): boolean {
-    const a = this.ajustes();
-    return a.motor === 'turnos' && a.turnos;
+    return this.ajustes().turnos;
   }
 
   /* ------------------------------------------------------- entrar y salir */
@@ -419,8 +418,8 @@ export class TurnosService implements OnApplicationBootstrap {
     const filas = await this.db.select().from(turnos);
     if (filas.length === 0) return;
     if (!this.activos()) {
-      // Se apagaron los turnos, o se volvió al despacho de rondas: las colas no valen.
-      await this.vaciar(a.motor === 'turnos' ? 'Se apagaron los turnos' : 'Se volvió al despacho de rondas');
+      // Se apagó el paso de los turnos: las colas no valen.
+      await this.vaciar('Se apagaron los turnos');
       return;
     }
     const ahora = Date.now();
@@ -601,8 +600,7 @@ export class TurnosService implements OnApplicationBootstrap {
       `),
     ]);
     return {
-      activos: a.motor === 'turnos' && a.turnos,
-      motor: a.motor,
+      activos: a.turnos,
       enturnados: colas.reduce((n, c) => n + c.enCola, 0),
       libresSinEnturnarse: libres.rows[0]?.n ?? 0,
       suspendidos: suspendidos.rows.map((s) => ({

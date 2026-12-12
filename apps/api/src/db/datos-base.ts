@@ -1,5 +1,5 @@
 import { uuidv7 } from 'uuidv7';
-import { RONDAS_DE_DESPACHO, poligonoCircular } from '@tax/shared';
+import { poligonoCircular } from '@tax/shared';
 import type { Database } from './db.module';
 import * as schema from './schema';
 
@@ -41,15 +41,6 @@ export const ZONES = [
   { name: 'Centro', kind: 'urbano' as const, lat: 5.7148, lng: -72.9279, radioKm: 2.0, tortuosity: 1.3 },
 ];
 
-/**
- * Las rondas con que nace una zona: las de toda la ciudad. Desde el
- * 26/11/2026 el despacho es por cercanía y no depende de la zona; la columna
- * `zones.waves` se conserva porque es donde el panel guarda la regla, igual
- * en todas (`CatalogoService.cambiarZona` las mantiene iguales).
- */
-export const URBAN_WAVES = RONDAS_DE_DESPACHO;
-export const RURAL_WAVES = RONDAS_DE_DESPACHO;
-
 export async function sembrarZonas(db: Database): Promise<number> {
   for (const zone of ZONES) {
     await db
@@ -60,7 +51,6 @@ export async function sembrarZonas(db: Database): Promise<number> {
         kind: zone.kind,
         polygon: circulo(zone.lat, zone.lng, zone.radioKm),
         tortuosity: zone.tortuosity,
-        waves: zone.kind === 'urbano' ? URBAN_WAVES : RURAL_WAVES,
       })
       .onConflictDoNothing();
   }

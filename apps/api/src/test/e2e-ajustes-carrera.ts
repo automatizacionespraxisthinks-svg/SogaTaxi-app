@@ -167,7 +167,7 @@ async function main(): Promise<void> {
     assert(creada.status === 201, 'la carrera se crea', creada.body);
     const rideId = (creada.body as { id: string }).id;
     carreras.push(rideId);
-    assert((creada.body as { fareEstimate: unknown }).fareEstimate === null, 'sin tarifa estimada');
+    assert(!('fareEstimate' in creada.body), 'sin tarifa estimada');
     const alCrear = await evento(rideId, 'ride.created');
     assert(alCrear !== undefined && !('fareEstimate' in alCrear), 'y el evento hacia n8n no lleva precio', alCrear);
 

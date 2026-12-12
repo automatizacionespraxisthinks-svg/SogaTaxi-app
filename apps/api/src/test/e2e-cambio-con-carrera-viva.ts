@@ -16,17 +16,16 @@ import { CENTRO } from './coordenadas';
  *  2. Asignada y el medio de pago nuevo no lo recibe: se le suelta SIN
  *     sanción (ni suspensión ni fila de cancelación) y la carrera vuelve a
  *     buscar con un intento nuevo.
- *  3. Asignada y el punto nuevo (1,6 km) le queda más lejos que la ronda en
- *     que la aceptó (la 1, de 1 km): igual, se le suelta sin sanción.
- *  4. Buscando, con ofertas a dos conductores: el punto se mueve hacia uno;
- *     al otro se le retira la oferta y al primero se le conserva. Luego un
- *     medio de pago que ninguno recibe: sin ofertas vivas, se relanza desde
- *     la ronda 1 (intento nuevo).
+ *  3. Asignada y el punto nuevo (3,5 km) le queda más lejos de hasta donde
+ *     se busca taxi (3 km): igual, se le suelta sin sanción.
+ *  4. Buscando, con ofertas a dos conductores: el punto se mueve; las
+ *     ofertas se retiran y la búsqueda empieza otra vez desde el punto nuevo.
+ *     Luego un medio de pago que ninguno recibe: a nadie le queda la oferta y
+ *     se vuelve a buscar (intento nuevo).
  *
- * Usa los conductores del seed (101 y 102) y las rondas de fábrica del casco
- * urbano (ronda 1 de 1 km; si en el panel se cambiaron, los puntos de la
- * prueba ya no caen donde deben). Los puntos van al norte de la plaza, dentro
- * del casco. Deja las capacidades de 101 y 102 como estaban.
+ * Usa los conductores del seed (101 y 102) y los ajustes de turnos de fábrica
+ * (cercanía hasta 3 km). Los puntos van al norte de la plaza, dentro del
+ * casco. Deja las capacidades de 101 y 102 como estaban.
  *
  *   pnpm --filter @tax/api exec tsx src/test/e2e-cambio-con-carrera-viva.ts
  */
@@ -112,7 +111,8 @@ async function detalle(rideId: string): Promise<Detalle> {
 /** Espera a que la carrera tenga ofertas vivas para estos conductores. */
 async function esperarOfertas(rideId: string, conductores: string[]): Promise<Detalle> {
   let d = await detalle(rideId);
-  for (let i = 0; i < 50; i++) {
+  // La cercanía amplía de a 200 m cada 10 s: hasta 30 s para llegar a todos.
+  for (let i = 0; i < 150; i++) {
     const vivas = d.offers.filter((o) => o.response === 'pending' && o.intento === d.intentoDespacho).map((o) => o.driverId);
     if (d.status === 'NOTIFIED' && conductores.every((c) => vivas.includes(c))) return d;
     await dormir(200);
@@ -197,7 +197,7 @@ async function main(): Promise<void> {
     carreras.push(uno);
     await esperarOfertas(uno, [idA]);
     const acepta = await call(`/v1/driver/rides/${uno}/accept`, { method: 'POST', token: tokenA });
-    assert(acepta.status < 400, '101 la acepta en la ronda 1', acepta.body);
+    assert(acepta.status < 400, '101 la acepta', acepta.body);
 
     const cerca = await corregir(uno, { text: 'Calle 14 # 11-20', point: norte(300) });
     assert(cerca.status < 300, `el punto se mueve 300 m (HTTP ${cerca.status})`, cerca.body);
@@ -236,47 +236,52 @@ async function main(): Promise<void> {
     await call(`/v1/rides/${uno}/cancel`, { apiKey: true, body: { reason: 'Fin de la parte 2' } });
 
     /* ---------------------------------------------------------------- 2 */
-    console.log('\n3. Asignada y el punto nuevo queda lejos para la ronda en que la aceptó');
+    console.log('\n3. Asignada y el punto nuevo queda más lejos de hasta donde se busca taxi (3 km)');
     await call('/v1/driver/position', { token: tokenA, body: { point: CENTRO } });
     const dos = await pedir('+573001229902', 'Prueba Viva Dos');
     carreras.push(dos);
     await esperarOfertas(dos, [idA]);
     const acepta2 = await call(`/v1/driver/rides/${dos}/accept`, { method: 'POST', token: tokenA });
-    assert(acepta2.status < 400, '101 la acepta en la ronda 1', acepta2.body);
+    assert(acepta2.status < 400, '101 la acepta', acepta2.body);
     const intento2 = (await detalle(dos)).intentoDespacho;
-    const lejos = await corregir(dos, { text: 'Calle 30 # 11-50', point: norte(1600) });
-    assert(lejos.status < 300, `el punto se mueve 1,6 km (HTTP ${lejos.status})`, lejos.body);
+    const lejos = await corregir(dos, { text: 'Calle 30 # 11-50', point: norte(3500) });
+    assert(lejos.status < 300, `el punto se mueve 3,5 km (HTTP ${lejos.status})`, lejos.body);
     d = await detalle(dos);
     assert(d.driverId !== idA && ['NOTIFIED', 'UNASSIGNED'].includes(d.status), `se le suelta y vuelve a buscar (${d.status})`, d);
-    assert(d.intentoDespacho > intento2, `desde la ronda 1 con un intento nuevo (${intento2} → ${d.intentoDespacho})`);
+    assert(d.intentoDespacho > intento2, `desde el principio, con un intento nuevo (${intento2} → ${d.intentoDespacho})`);
     await sinSancion(idA, dos);
     await call(`/v1/rides/${dos}/cancel`, { apiKey: true, body: { reason: 'Fin de la parte 3' } });
 
     /* ---------------------------------------------------------------- 4 */
-    console.log('\n4. Buscando: se retiran las ofertas de quien ya no cumple');
+    console.log('\n4. Buscando: si cambia el punto, se busca de nuevo desde ahí');
     await call('/v1/driver/position', { token: tokenA, body: { point: CENTRO } });
     await enTurno(tokenB, B.plate, norte(600));
     const tres = await pedir('+573001229903', 'Prueba Viva Tres', norte(300));
     carreras.push(tres);
     d = await esperarOfertas(tres, [idA, idB]);
-    assert(d.status === 'NOTIFIED', 'a los dos les llega la oferta en la ronda 1', d.offers);
+    assert(d.status === 'NOTIFIED', 'a los dos les llega la oferta', d.offers);
     const intento3 = d.intentoDespacho;
 
+    // Con el despacho por turnos el orden (al lado, turno, cercanía) depende
+    // del punto: las ofertas de antes se retiran y la búsqueda empieza otra vez.
     const haciaB = await corregir(tres, { text: 'Calle 25 # 11-40', point: norte(1200) });
     assert(haciaB.status < 300, `el punto se mueve hacia 102 (HTTP ${haciaB.status})`, haciaB.body);
     d = await detalle(tres);
-    const deA = d.offers.find((o) => o.driverId === idA && o.intento === intento3);
-    const deB = d.offers.find((o) => o.driverId === idB && o.intento === intento3);
-    assert(deA?.response === 'revoked', `a 101, ahora a 1,2 km, se le retira (${deA?.response})`, d.offers);
-    assert(deB?.response === 'pending', `a 102, a 600 m, se le conserva (${deB?.response})`, d.offers);
-    assert(d.status === 'NOTIFIED' && d.intentoDespacho === intento3, 'y la carrera sigue en el mismo intento');
+    const viejas = d.offers.filter((o) => o.intento === intento3);
+    assert(viejas.length > 0 && viejas.every((o) => o.response === 'revoked'), 'las ofertas del punto viejo se retiran', d.offers);
+    assert(['PENDING', 'NOTIFIED'].includes(d.status) && d.intentoDespacho > intento3, `y se busca de nuevo con un intento nuevo (${intento3} → ${d.intentoDespacho})`);
 
+    const intento4 = d.intentoDespacho;
+    await esperarOfertas(tres, [idB]);
     const davi2 = await pagar(tres, 'daviplata');
     assert(davi2.status < 300, `el cliente pasa a Daviplata, que nadie recibe (HTTP ${davi2.status})`, davi2.body);
     d = await detalle(tres);
-    const deB2 = d.offers.find((o) => o.driverId === idB && o.intento === intento3);
-    assert(deB2?.response === 'revoked', `a 102 también se le retira (${deB2?.response})`, d.offers);
-    assert(d.intentoDespacho > intento3, `sin ofertas vivas se relanza desde la ronda 1 (${intento3} → ${d.intentoDespacho})`);
+    assert(
+      !d.offers.some((o) => o.response === 'pending' && o.intento <= intento4),
+      'a nadie le queda una oferta viva que no puede atender',
+      d.offers,
+    );
+    assert(d.intentoDespacho > intento4, `y se vuelve a buscar desde el principio (${intento4} → ${d.intentoDespacho})`);
 
     console.log('\nTODO BIEN');
   } finally {

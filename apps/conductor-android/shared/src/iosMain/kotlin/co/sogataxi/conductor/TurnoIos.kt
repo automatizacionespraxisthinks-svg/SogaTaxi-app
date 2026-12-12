@@ -16,8 +16,6 @@ import platform.CoreLocation.kCLAuthorizationStatusRestricted
 import platform.CoreLocation.kCLDistanceFilterNone
 import platform.CoreLocation.kCLLocationAccuracyBest
 import platform.CoreLocation.kCLLocationAccuracyHundredMeters
-import platform.UIKit.UIApplication
-import platform.UIKit.UIApplicationState
 import platform.darwin.NSObject
 
 /**
@@ -114,9 +112,6 @@ object TurnoIos : AnfitrionDeTurno {
         override fun detener() = gpsIos.detener()
     }
     override val tiempoReal: TiempoReal by lazy { puente.crearTiempoReal() }
-
-    override fun pantallaEncendida(): Boolean =
-        UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive
 
     override fun latido() {}
     override fun alDetener() {}

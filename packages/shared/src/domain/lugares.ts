@@ -1,4 +1,3 @@
-import { RONDAS_DE_DESPACHO, RONDAS_RURALES_DE_DESPACHO } from './ride';
 import { z } from 'zod';
 import { pointSchema } from './geo';
 import { AJUSTES_TURNOS_DE_FABRICA, ajustesTurnosSchema } from './turnos';
@@ -222,69 +221,29 @@ export const nuevaZonaSchema = z.object({
 });
 export type NuevaZona = z.infer<typeof nuevaZonaSchema>;
 
-const oleadaSchema = z.object({
-  wave: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-  // Desde 100 m (30/11/2026): en el centro, la primera ronda puede ser de una cuadra.
-  radiusKm: z.number().min(0.1, 'El rango mínimo es 0,1 km').max(40, 'El rango máximo es 40 km'),
-  // Tope de seguridad por ronda; 200 (`TODOS_EN_EL_RANGO`) es «todos los del rango».
-  candidates: z.number().int().min(1).max(500),
-  timeoutSeconds: z.number().int().min(5, 'La espera mínima es 5 s').max(300, 'La espera máxima es 300 s'),
-});
-
 /**
- * Los ajustes del despacho, una sola regla para toda la ciudad (26/11/2026).
- * Se guardan en la base y se cambian desde el panel, en *Zonas*; no dependen
- * de la zona ni de variables de entorno.
+ * Los ajustes generales del despacho, una sola regla para toda la ciudad.
+ * Se guardan en la base y se cambian desde el panel, en *Despacho y zonas*.
  *
- *  - `rondas`: las tres rondas por cercanía. Cada una avisa a todos los taxis
- *    disponibles dentro de su rango; si nadie acepta, se pasa a la siguiente.
- *  - `lejanos`: qué hacer cuando en las tres rondas no hubo NINGÚN taxi a
- *    quien avisar (una vereda, la madrugada): avisar a los más cercanos que
- *    haya, hasta `hastaKm`. No a cualquiera de los `candidatos` más cercanos:
- *    solo a los que estén a una distancia parecida a la del primero, hasta
- *    `margenKm` más lejos que él, para que no compita uno a 3 km con uno a
- *    12. En cada reintento el margen y el cupo crecen, y así entran los
- *    siguientes. Con 0 candidatos no se avisa lejos.
+ *  - `lejanos.candidatos`: si en la cercanía no hubo NINGÚN taxi a quien
+ *    avisar (una vereda, la madrugada), a cuántos de los más cercanos que
+ *    haya se les ofrece. Con 0 no se avisa lejos.
  *  - `posicionMaximaMin`: tope de seguridad. Un taxi que lleva más de estos
- *    minutos sin reportar su posición no recibe la oferta en ninguna ronda:
- *    no se sabe dónde está. Y se le cierra el turno (30/11/2026), salvo que
- *    vaya en una carrera.
+ *    minutos sin reportar su posición no recibe ofertas: no se sabe dónde
+ *    está. Y se le cierra el turno (30/11/2026), salvo que vaya en carrera.
+ *  - `turnos`: el despacho por turnos, el único desde el 12/12/2026.
  */
-const rondasSchema = z
-  .array(oleadaSchema)
-  .length(3)
-  .refine((w) => [1, 2, 3].every((n) => w.some((o) => o.wave === n)), 'Faltan rondas')
-  .refine((w) => {
-    const orden = [...w].sort((a, b) => a.wave - b.wave);
-    return orden[0]!.radiusKm <= orden[1]!.radiusKm && orden[1]!.radiusKm <= orden[2]!.radiusKm;
-  }, 'Cada ronda busca más lejos que la anterior');
-
 export const ajustesDespachoSchema = z.object({
-  /** Las rondas del casco urbano. */
-  rondas: rondasSchema,
-  /**
-   * Las rondas de las veredas (03/12/2026): todo lo que no es casco urbano.
-   * A quien no las mande (un panel viejo) se le ponen las de fábrica.
-   */
-  rondasRurales: rondasSchema.default(RONDAS_RURALES_DE_DESPACHO),
   lejanos: z.object({
     candidatos: z.number().int().min(0, 'No puede ser negativo').max(20, 'Máximo 20 taxis'),
-    hastaKm: z.number().min(3, 'Mínimo 3 km').max(100, 'Máximo 100 km'),
-    margenKm: z.number().min(0.2, 'El margen mínimo es 0,2 km').max(20, 'El margen máximo es 20 km'),
   }),
   posicionMaximaMin: z.number().int().min(2, 'Mínimo 2 minutos').max(240, 'Máximo 240 minutos'),
-  /**
-   * Turnos y asignación (etapa 2, 11/12/2026). A quien no lo mande (un panel
-   * viejo) se le conserva lo guardado: ver `cambiarAjustesDespacho`.
-   */
-  turnos: ajustesTurnosSchema.optional(),
+  turnos: ajustesTurnosSchema,
 });
 export type AjustesDespacho = z.infer<typeof ajustesDespachoSchema>;
 
 export const AJUSTES_DESPACHO_DE_FABRICA: AjustesDespacho = {
-  rondas: RONDAS_DE_DESPACHO,
-  rondasRurales: RONDAS_RURALES_DE_DESPACHO,
-  lejanos: { candidatos: 3, hastaKm: 40, margenKm: 1 },
+  lejanos: { candidatos: 3 },
   // 20 desde el 30/11/2026 (eran 30): pasado este tiempo, además, se le
   // cierra el turno.
   posicionMaximaMin: 20,

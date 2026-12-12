@@ -21,8 +21,6 @@ export const OUTBOX_EVENT_TYPES = [
 
 export type OutboxEventType = (typeof OUTBOX_EVENT_TYPES)[number];
 
-export type OutboxStatus = 'pending' | 'delivering' | 'delivered' | 'dead';
-
 /**
  * Espera antes del siguiente intento: 1, 2, 4… segundos y luego cada minuto
  * (03/12/2026). Antes subía hasta 15 minutos y al décimo intento se rendía, de

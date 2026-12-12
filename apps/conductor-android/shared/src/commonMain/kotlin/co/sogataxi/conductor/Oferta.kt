@@ -32,14 +32,11 @@ data class OfertaDeCarrera(
     val firma: String? = null,
     /** Como en la PWA (03/12/2026): la carrera ya dio una vuelta sin taxi. */
     val urgente: Boolean = false,
-    /** La ronda del despacho; la 4 es la final. */
+    /** La etapa del despacho: 1 al lado, 2 el turno, 3 la cercanía, 4 los más cercanos. */
     val ronda: Int = 1,
     /** Solo llegan al recuperar una oferta viva: el aviso de la oferta no las trae. */
     val notas: String? = null,
-    /**
-     * Del despacho por turnos (etapa 3): la pantalla cambia de textos. Una
-     * oficina sin turnos no lo manda y la oferta se ve como siempre.
-     */
+    /** Del despacho por turnos: el servidor lo manda en todas las ofertas. */
     val porTurnos: Boolean = false,
     /** El barrio del cliente: lo que dice la voz. */
     val barrio: String? = null,
@@ -242,12 +239,10 @@ object Ofertas {
     /**
      * La voz y el segundo aviso (etapa 3, pantalla 3): al llegar dice el
      * barrio y la distancia, para decidir sin mirar; a los 5 segundos el
-     * sonido se repite y lo dice otra vez. Solo en las ofertas del despacho
-     * por turnos: con la oficina de hoy suena como siempre.
+     * sonido se repite y lo dice otra vez.
      */
     private fun anunciar(oferta: OfertaDeCarrera) {
         anuncio?.cancel()
-        if (!oferta.porTurnos && !oferta.prueba) return
         val frase = fraseDeLaOferta(oferta)
         anuncio = escena.launch {
             // El sonido propio dura 3 s: la voz entra cuando termina.

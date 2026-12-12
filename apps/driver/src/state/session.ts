@@ -99,10 +99,7 @@ export interface OfferedRide {
   /** Fin de la ventana de la oferta, en milisegundos. */
   expiresAt: number;
   wave: Oleada;
-  /**
-   * Del despacho por turnos (etapa 3): la pantalla cambia de textos. Una
-   * oficina sin turnos no lo manda y la oferta se ve como siempre.
-   */
+  /** Del despacho por turnos: el servidor lo manda en todas las ofertas. */
   porTurnos?: boolean;
   /** El barrio del cliente: lo que dice la voz. */
   barrio?: string | null;
@@ -124,7 +121,6 @@ export interface LoDeTurnos {
 }
 
 export function loDeTurnos(de: LoDeTurnos): LoDeTurnos {
-  if (!de.porTurnos) return {};
   return {
     porTurnos: true,
     barrio: de.barrio ?? null,

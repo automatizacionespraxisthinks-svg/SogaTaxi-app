@@ -18,18 +18,8 @@ import { z } from 'zod';
  * carrera se cancela sola y se le avisa al cliente.
  */
 
-/** Con cuál se despacha: `actual` es el de las rondas, el de hoy. */
-export const MOTORES_DE_DESPACHO = ['actual', 'turnos'] as const;
-export type MotorDeDespacho = (typeof MOTORES_DE_DESPACHO)[number];
-
 /** Los mismos límites del dibujo aprobado de la pantalla de configuración. */
 export const ajustesTurnosSchema = z.object({
-  /**
-   * El regreso de emergencia (aprobado el 11/12/2026): solo el administrador
-   * lo cambia. En `actual` todo se despacha como hoy y nada de lo demás de
-   * este bloque se usa.
-   */
-  motor: z.enum(MOTORES_DE_DESPACHO),
   /** Paso 1: hasta qué distancia un taxi libre está «al lado» del cliente. */
   alLadoM: z.number().int().min(50, 'Mínimo 50 m').max(500, 'Máximo 500 m'),
   /** Paso 2 encendido o apagado. Apagado, de «al lado» se pasa a la cercanía. */
@@ -54,8 +44,6 @@ export const ajustesTurnosSchema = z.object({
 export type AjustesTurnos = z.infer<typeof ajustesTurnosSchema>;
 
 export const AJUSTES_TURNOS_DE_FABRICA: AjustesTurnos = {
-  // El motor nuevo se prende en la salida (etapa 5), cuando todos tengan la app nueva.
-  motor: 'actual',
   alLadoM: 150,
   turnos: true,
   turnoSeg: 10,
@@ -208,7 +196,6 @@ export interface SuspendidoPorTurno {
 
 export interface ColasDelPanel {
   activos: boolean;
-  motor: MotorDeDespacho;
   enturnados: number;
   libresSinEnturnarse: number;
   suspendidos: SuspendidoPorTurno[];

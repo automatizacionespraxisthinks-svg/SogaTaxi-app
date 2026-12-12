@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { Redis } from 'ioredis';
 import { uuidv7 } from 'uuidv7';
@@ -27,6 +28,9 @@ import { CENTRO } from './coordenadas';
 
 const BASE = process.env.API_BASE ?? 'http://localhost:3000';
 const KEY = process.argv[2];
+/** La asignación a mano es de la oficina: va con una sesión del panel. */
+const SESION = `token-e2e-criticos-${randomUUID()}`;
+const USUARIO = '01a20000-0000-7000-8000-0000000c0c01';
 const KEY_SIN_LISTA = process.argv[3];
 const PIN = 'SG4821';
 
@@ -44,12 +48,13 @@ function assert(condicion: boolean, mensaje: string, contexto?: unknown): void {
 type Json = Record<string, unknown>;
 async function call(
   path: string,
-  o: { method?: string; body?: unknown; token?: string; key?: string; headers?: Record<string, string> } = {},
+  o: { method?: string; body?: unknown; token?: string; key?: string; panel?: boolean; headers?: Record<string, string> } = {},
 ): Promise<{ status: number; body: Json }> {
   const headers: Record<string, string> = { ...(o.headers ?? {}) };
   if (o.body !== undefined) headers['content-type'] = 'application/json';
   if (o.token) headers.authorization = `Bearer ${o.token}`;
   if (o.key) headers['x-api-key'] = o.key;
+  if (o.panel) headers.cookie = `tax_session=${SESION}`;
   const r = await fetch(`${BASE}${path}`, {
     method: o.method ?? 'GET',
     headers,
@@ -78,6 +83,15 @@ async function main() {
   const redis = new Redis(process.env.REDIS_URL!, { keyPrefix: process.env.REDIS_PREFIX ?? 'tax:' });
   const idDe = async (code: string) => (await db.query('select id from drivers where code = $1', [code])).rows[0].id as string;
   const [d101, d102, d103] = [await idDe('101'), await idDe('102'), await idDe('103')];
+  await db.query(
+    `insert into users (id, email, name, password_hash, role, totp_enabled)
+     values ($1, 'e2e-criticos@sogataxi.local', 'Prueba Críticos', 'x', 'administrador', true) on conflict (id) do nothing`,
+    [USUARIO],
+  );
+  await db.query(`insert into sessions (id, user_id, token_hash, expires_at) values (gen_random_uuid(), $1, $2, now() + interval '1 hour')`, [
+    USUARIO,
+    createHash('sha256').update(SESION, 'utf8').digest('hex'),
+  ]);
   const todos = [d101, d102, d103];
   const rideIds: string[] = [];
 
@@ -122,25 +136,25 @@ async function main() {
     {
       const sinTurno = await pedir();
       await esperar(sinTurno.body.id as string, ['UNASSIGNED']);
-      const a = await call(`/v1/rides/${sinTurno.body.id}/assign`, { method: 'POST', key: KEY, body: { driverId: d102 } });
+      const a = await call(`/v1/admin/rides/${sinTurno.body.id}/assign`, { method: 'POST', panel: true, body: { driverId: d102 } });
       assert(codigo(a) === 'DRIVER_BUSY', `a un conductor sin turno: DRIVER_BUSY (${codigo(a)})`, a.body);
 
       await call('/v1/driver/shift/open', { method: 'POST', token: t101, body: { plate: 'UBP472' } });
-      const ok = await call(`/v1/rides/${sinTurno.body.id}/assign`, { method: 'POST', key: KEY, body: { driverId: d101 } });
+      const ok = await call(`/v1/admin/rides/${sinTurno.body.id}/assign`, { method: 'POST', panel: true, body: { driverId: d101 } });
       assert(ok.status < 400 && (await estado(sinTurno.body.id as string)) === 'ASSIGNED', `una carrera sin conductor se le asigna al 101 en turno (HTTP ${ok.status})`, ok.body);
 
-      const otra = await call(`/v1/rides/${sinTurno.body.id}/assign`, { method: 'POST', key: KEY, body: { driverId: d102 } });
+      const otra = await call(`/v1/admin/rides/${sinTurno.body.id}/assign`, { method: 'POST', panel: true, body: { driverId: d102 } });
       assert(codigo(otra) === 'INVALID_TRANSITION', `asignada ya no se le quita a nadie: INVALID_TRANSITION (${codigo(otra)})`, otra.body);
       const conductor = (await db.query('select driver_id from rides where id = $1', [sinTurno.body.id])).rows[0].driver_id;
       assert(conductor === d101, 'y sigue siendo del 101');
 
       const ocupado = await pedir();
       await esperar(ocupado.body.id as string, ['UNASSIGNED', 'NOTIFIED']);
-      const b = await call(`/v1/rides/${ocupado.body.id}/assign`, { method: 'POST', key: KEY, body: { driverId: d101 } });
+      const b = await call(`/v1/admin/rides/${ocupado.body.id}/assign`, { method: 'POST', panel: true, body: { driverId: d101 } });
       assert(codigo(b) === 'DRIVER_BUSY', `al 101, que ya va en carrera: DRIVER_BUSY (${codigo(b)})`, b.body);
 
       await call(`/v1/rides/${ocupado.body.id}/cancel`, { method: 'POST', key: KEY, body: { reason: 'Prueba' } });
-      const muerta = await call(`/v1/rides/${ocupado.body.id}/assign`, { method: 'POST', key: KEY, body: { driverId: d101 } });
+      const muerta = await call(`/v1/admin/rides/${ocupado.body.id}/assign`, { method: 'POST', panel: true, body: { driverId: d101 } });
       assert(codigo(muerta) === 'INVALID_TRANSITION' && (await estado(ocupado.body.id as string)) === 'CANCELLED',
         `una cancelada no revive (${codigo(muerta)})`, muerta.body);
 
@@ -260,6 +274,7 @@ async function main() {
       await db.query(`update rides set status = 'CANCELLED' where id = any($1) and status not in ('COMPLETED','CANCELLED')`, [rideIds]);
     }
     await db.query(`update driver_devices set revoked_at = now(), push_subscription = null where install_id like 'criticos-%' and revoked_at is null`);
+    await db.query('delete from sessions where user_id = $1', [USUARIO]);
     await limpiarAccesos();
     await db.end();
     redis.disconnect();

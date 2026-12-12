@@ -84,7 +84,7 @@ async function main() {
     zonaId = nueva.body.id;
 
     const zonas = await llamar('/v1/admin/zones', { panel: true });
-    const creada = (zonas.body as unknown as { id: string; kind: string; waves: { radiusKm: number }[]; polygon: { coordinates: number[][][] } }[]).find((z) => z.id === zonaId);
+    const creada = (zonas.body as unknown as { id: string; kind: string; polygon: { coordinates: number[][][] } }[]).find((z) => z.id === zonaId);
     assert(Boolean(creada), 'aparece en la lista de zonas al instante, sin reiniciar');
     assert(creada?.polygon.coordinates[0]?.length === 65, `como círculo de 64 lados (${creada?.polygon.coordinates[0]?.length} puntos)`);
 
@@ -97,40 +97,35 @@ async function main() {
 
     /*
      * Los ajustes del despacho: una sola regla para toda la ciudad
-     * (26/11/2026). Antes cada zona tenía sus oleadas.
+     * (26/11/2026). Desde la limpieza del 12/12/2026 son los del despacho
+     * por turnos, más el tope de los «más cercanos» y el de la posición.
      */
     const antes = await llamar('/v1/admin/dispatch', { panel: true });
-    assert(antes.status === 200 && Array.isArray(antes.body.rondas) && antes.body.rondas.length === 3, `los ajustes del despacho se leen (${antes.status})`, antes.body);
+    assert(
+      antes.status === 200 && typeof antes.body.turnos === 'object' && antes.body.rondas === undefined && antes.body.turnos?.motor === undefined,
+      `los ajustes del despacho se leen, sin rondas ni motor (${antes.status})`,
+      antes.body,
+    );
     const mal = await llamar('/v1/admin/dispatch', {
       method: 'PATCH',
       panel: true,
-      body: {
-        rondas: [
-          { wave: 1, radiusKm: 2, candidates: 200, timeoutSeconds: 25 },
-          { wave: 2, radiusKm: 1, candidates: 200, timeoutSeconds: 30 },
-          { wave: 3, radiusKm: 3, candidates: 200, timeoutSeconds: 40 },
-        ],
-        lejanos: { candidatos: 3, hastaKm: 40, margenKm: 1 },
-        posicionMaximaMin: 30,
-      },
+      body: { ...antes.body, lejanos: { candidatos: 50 } },
     });
-    assert(mal.status === 400, `rondas que buscan más cerca que la anterior se rechazan (${mal.status})`);
+    assert(mal.status === 400, `más de 20 taxis cercanos se rechaza (${mal.status})`);
+    const sinTurnos = await llamar('/v1/admin/dispatch', {
+      method: 'PATCH',
+      panel: true,
+      body: { lejanos: { candidatos: 2 }, posicionMaximaMin: 45 },
+    });
+    assert(sinTurnos.status === 400, `sin los ajustes de turnos se rechaza (${sinTurnos.status})`);
     const bien = await llamar('/v1/admin/dispatch', {
       method: 'PATCH',
       panel: true,
-      body: {
-        rondas: [
-          { wave: 1, radiusKm: 0.5, candidates: 200, timeoutSeconds: 20 },
-          { wave: 2, radiusKm: 1.5, candidates: 200, timeoutSeconds: 30 },
-          { wave: 3, radiusKm: 3, candidates: 200, timeoutSeconds: 40 },
-        ],
-        lejanos: { candidatos: 2, hastaKm: 25, margenKm: 2 },
-        posicionMaximaMin: 45,
-      },
+      body: { ...antes.body, lejanos: { candidatos: 2 }, posicionMaximaMin: 45 },
     });
-    assert(bien.status === 200 && bien.body.rondas?.[0]?.radiusKm === 0.5 && bien.body.lejanos?.candidatos === 2, `cambiar los ajustes guarda de verdad (${bien.status})`, bien.body);
+    assert(bien.status === 200 && bien.body.lejanos?.candidatos === 2 && bien.body.posicionMaximaMin === 45, `cambiar los ajustes guarda de verdad (${bien.status})`, bien.body);
     const leidos = await llamar('/v1/admin/dispatch', { panel: true });
-    assert(leidos.body.rondas?.[0]?.timeoutSeconds === 20 && leidos.body.lejanos?.hastaKm === 25, 'y se leen de vuelta');
+    assert(leidos.body.lejanos?.candidatos === 2 && leidos.body.posicionMaximaMin === 45, 'y se leen de vuelta');
     const restaurados = await llamar('/v1/admin/dispatch', { method: 'PATCH', panel: true, body: antes.body });
     assert(restaurados.status === 200, 'se dejan como estaban');
 

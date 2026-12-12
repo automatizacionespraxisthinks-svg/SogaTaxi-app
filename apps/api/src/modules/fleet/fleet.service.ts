@@ -16,7 +16,6 @@ import {
 } from '@tax/shared';
 import {
   ACTIVE_RIDE_STATUSES,
-  estimateEtaMinutes,
   haversineKm,
   ZONA_HORARIA_LOCAL,
   DIAS_DE_AVISO_POR_DEFECTO,
@@ -48,7 +47,6 @@ import {
 import { AppError } from '../../common/problem';
 import { loadEnv } from '../../config/env';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
-import { ZonesService } from '../pricing/zones.service';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { tocaGuardar } from './recorrido';
 import { MOVIMIENTO_PARA_RUMBO_M, POSICION_VIGENTE_MS, estadoEnElMapa, idDelDia, rumboEntre } from './mapa-de-taxis';
@@ -229,16 +227,6 @@ export interface LibreParaDespacho {
   edadSeg: number | null;
 }
 
-export interface Candidate {
-  driverId: string;
-  name: string;
-  code: string;
-  vehicleId: string;
-  plate: string;
-  distanceKm: number;
-  etaMinutes: number;
-}
-
 /**
  * Flota.
  *
@@ -291,7 +279,6 @@ export class FleetService {
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(REDIS) private readonly redis: Redis,
-    private readonly zonesService: ZonesService,
     private readonly realtime: RealtimeGateway,
     // Las colas de turnos (etapa 2). Opcional: las pruebas que arman la flota a mano no las traen.
     @Optional() private readonly turnos?: TurnosService,
@@ -542,13 +529,6 @@ export class FleetService {
   /** Si la empresa activó el bloqueo por documentos vencidos. */
   async bloqueoPorDocumentos(): Promise<boolean> {
     return (await this.reglasDeDocumentos()).bloqueo;
-  }
-
-  async fijarBloqueoPorDocumentos(activo: boolean): Promise<void> {
-    await this.db
-      .insert(reglasDeFlota)
-      .values({ id: 1, bloquearPorDocumentos: activo })
-      .onConflictDoUpdate({ target: reglasDeFlota.id, set: { bloquearPorDocumentos: activo, updatedAt: new Date() } });
   }
 
   /**
@@ -1399,165 +1379,6 @@ export class FleetService {
     return Math.round((Date.now() - Number(at)) / 1000);
   }
 
-  /* --------------------------------------------------------- candidatos */
-
-  /**
-   * Candidatos para una oleada (§5.2).
-   *
-   * Dos pasos a propósito: Redis responde «quién está cerca» en milisegundos,
-   * y Postgres decide «quién puede» con los datos que mandan (estado, tipo de
-   * vehículo, turno). Hacerlo al revés obligaría a recorrer toda la flota.
-   */
-  /**
-   * Con `exige`, solo los que reciben ese medio de pago y prestan ese
-   * servicio: es un filtro más, como el tipo de vehículo, y no cambia las
-   * oleadas ni sus radios por zona.
-   */
-  async findCandidates(
-    pickup: Point,
-    radiusKm: number,
-    vehicleType: VehicleType,
-    limit: number,
-    exclude: string[] = [],
-    exige: ExigenciasDeCarrera = {},
-    /**
-     * Deja fuera a quien lleva más de estos segundos sin reportar posición.
-     * Siempre viene: el tope de seguridad de los ajustes del despacho (30 min
-     * de fábrica) vale para todas las rondas, y la ronda 1 pide además el
-     * suyo, más corto (`POSITION_OLEADA1_MAX_AGE_SECONDS`), porque es la de
-     * «el que está a pocas cuadras».
-     */
-    edadMaximaSeg?: number,
-  ): Promise<Candidate[]> {
-    const nearby = (await this.redis.geosearch(
-      redisKeys.driverPositions,
-      'FROMLONLAT',
-      pickup.lng,
-      pickup.lat,
-      'BYRADIUS',
-      // Con diez metros de holgura: quién entra de verdad se decide abajo con
-      // las coordenadas exactas, no con el redondeo de Redis (02/12/2026).
-      radiusKm + 0.01,
-      'km',
-      'ASC',
-      'WITHDIST',
-      /*
-       * Se pide de sobra, y no poco: en el conjunto están TODOS los que
-       * tienen turno abierto, también los ocupados y los que están en pausa.
-       * Con «los 20 más cercanos», en hora pico esos veinte podían estar
-       * todos en carrera y la búsqueda decía «no hay nadie» habiendo taxis
-       * libres un poco más allá (26/11/2026). El filtro de Postgres decide
-       * después quién puede.
-       */
-      'COUNT',
-      Math.max(limit * 8, 1000),
-    )) as [string, string][];
-
-    const excluded = new Set(exclude);
-    const distanceByDriver = new Map<string, number>();
-    for (const entry of nearby) {
-      const [driverId, distance] = entry;
-      if (!excluded.has(driverId)) distanceByDriver.set(driverId, Number(distance));
-    }
-
-    if (distanceByDriver.size === 0) return [];
-
-    const ids = [...distanceByDriver.keys()];
-
-    const rows = await this.db
-      .select({
-        driverId: drivers.id,
-        name: drivers.name,
-        code: drivers.code,
-        vehicleId: vehicles.id,
-        plate: vehicles.plate,
-      })
-      .from(drivers)
-      .innerJoin(driverShifts, and(eq(driverShifts.driverId, drivers.id), isNull(driverShifts.endedAt)))
-      .innerJoin(vehicles, eq(vehicles.id, driverShifts.vehicleId))
-      .where(
-        and(
-          inArray(drivers.id, ids),
-          eq(drivers.status, 'AVAILABLE'),
-          eq(drivers.active, true),
-          noSuspendido,
-          sinEmergencia,
-          documentosAlDia,
-          ...cumpleLasExigencias(exige),
-          eq(vehicles.active, true),
-          inArray(vehicles.type, [...VEHICULOS_QUE_ATIENDEN[vehicleType]]),
-        ),
-      );
-
-    const zone = this.zonesService.masCercana(pickup)?.zona;
-    const tortuosity = zone?.tortuosity ?? 1.5;
-
-    /*
-     * Dos montones: posición reciente y posición vieja. Entran los dos.
-     *
-     * Una posición vieja sirve menos para prometer un ETA (§5.2), así que si
-     * el cupo de la oleada no alcanza para todos, los recientes van primero.
-     * Pero no se descarta a nadie que esté en el radio: la PWA no puede
-     * reportar con el teléfono bloqueado —Android congela la pestaña—, y un
-     * conductor en turno y disponible no puede quedarse sin la carrera por
-     * haber guardado el celular. El aviso le llega igual (Web Push funciona
-     * con la aplicación cerrada) y él decide si le sirve.
-     *
-     * Antes, habiendo un solo conductor con GPS reciente, los demás se
-     * descartaban. En la prueba de producción del 3 de noviembre, con cuatro
-     * taxis en el mismo punto, la oleada 2 avisó a uno solo y la 3 a los
-     * otros tres: los que tenían el teléfono bloqueado.
-     *
-     * La distancia sale del GEOSEARCH, o sea de esa última posición
-     * guardada: es la mejor que hay, no una inventada.
-     */
-    const candidates: Candidate[] = [];
-    const conPosicionVieja: Candidate[] = [];
-
-    for (const row of rows) {
-      // La distancia, con el punto exacto que mandó el teléfono. Si el
-      // conductor reportó antes de que se guardara (no trae lat/lng), vale
-      // la de Redis, como siempre.
-      const [latExacta, lngExacta] = await this.redis.hmget(redisKeys.driverMeta(row.driverId), 'lat', 'lng');
-      const exacta =
-        latExacta && lngExacta && Number.isFinite(Number(latExacta)) && Number.isFinite(Number(lngExacta))
-          ? haversineKm(pickup, { lat: Number(latExacta), lng: Number(lngExacta) })
-          : null;
-      const distanceKm = exacta ?? distanceByDriver.get(row.driverId) ?? 0;
-      if (distanceKm > radiusKm) continue;
-      const candidate: Candidate = {
-        driverId: row.driverId,
-        name: row.name,
-        code: row.code,
-        vehicleId: row.vehicleId,
-        plate: row.plate,
-        distanceKm: Math.round(distanceKm * 100) / 100,
-        etaMinutes: estimateEtaMinutes(distanceKm, tortuosity),
-      };
-
-      const age = await this.positionAgeSeconds(row.driverId);
-      const reciente = age !== null && age <= this.env.POSITION_MAX_AGE_SECONDS;
-      if (!reciente && edadMaximaSeg !== undefined && (age === null || age > edadMaximaSeg)) continue;
-      (reciente ? candidates : conPosicionVieja).push(candidate);
-    }
-
-    if (conPosicionVieja.length > 0) {
-      // Queda en el registro: el ETA de esos conductores vale menos de lo normal.
-      this.logger.log(
-        {
-          conPosicionVieja: conPosicionVieja.length,
-          maxEdadSegundos: this.env.POSITION_MAX_AGE_SECONDS,
-        },
-        'Candidatos con la última posición conocida',
-      );
-    }
-
-    // Se ordena por ETA, no por distancia: en vereda, dos kilómetros de
-    // destapado pesan más que tres de pavimento.
-    const porEta = (a: Candidate, b: Candidate) => a.etaMinutes - b.etaMinutes;
-    return [...candidates.sort(porEta), ...conPosicionVieja.sort(porEta)].slice(0, limit);
-  }
-
   /**
    * Los taxis conectados, para el mapa de la aplicación del conductor
    * (12/12/2026). Todos los que tienen turno abierto, libres u ocupados; los
@@ -1774,9 +1595,6 @@ export class FleetService {
     });
   }
 
-  async setStatus(driverId: string, status: 'AVAILABLE' | 'ON_RIDE' | 'PAUSED'): Promise<void> {
-    await this.db.update(drivers).set({ status }).where(eq(drivers.id, driverId));
-  }
 }
 
 /** Por qué se cerró un turno; queda en `driver_shifts.cierre`. */

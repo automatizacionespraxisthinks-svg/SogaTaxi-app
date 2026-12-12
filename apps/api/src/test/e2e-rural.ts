@@ -2,7 +2,6 @@ import 'dotenv/config';
 import { readFileSync } from 'node:fs';
 import { Pool } from 'pg';
 import { uuidv7 } from 'uuidv7';
-import { AJUSTES_DESPACHO_DE_FABRICA } from '@tax/shared';
 import { hashSecret, randomHex, randomToken } from '../common/crypto';
 import { CENTRO } from './coordenadas';
 
@@ -11,7 +10,6 @@ import { CENTRO } from './coordenadas';
  *
  *  - toda carrera queda en uno de los dos, y en uno solo: con ubicación
  *    compartida, con la vereda escrita por su nombre y sin ubicar;
- *  - a cada una se le busca taxi con las rondas de su lado;
  *  - lo que cae fuera de Sogamoso se sigue rechazando;
  *  - en los informes, las de vereda cuentan como vereda aunque no tengan
  *    zona dibujada.
@@ -55,11 +53,6 @@ async function call(path: string, o: { method?: string; body?: unknown } = {}) {
   return { status: r.status, body: json };
 }
 
-interface Ronda {
-  wave: number;
-  radiusKm: number | null;
-}
-
 async function main(): Promise<void> {
   const prefix = randomHex(4);
   const secret = randomToken(32);
@@ -79,13 +72,6 @@ async function main(): Promise<void> {
   const morca = veredas.features.find((f) => f.properties.nombre === 'Vereda Morcá')!;
   const EN_MORCA = { lat: morca.geometry.coordinates[1], lng: morca.geometry.coordinates[0] };
 
-  const { rows: ajustes } = await pool.query<{ rondas: Ronda[]; rondas_rurales: Ronda[] | null }>(
-    'select rondas, rondas_rurales from dispatch_settings limit 1',
-  );
-  const primera = (rondas: Ronda[]) => [...rondas].sort((a, b) => a.wave - b.wave)[0]!.radiusKm;
-  const rangoUrbano = primera(ajustes[0]?.rondas ?? AJUSTES_DESPACHO_DE_FABRICA.rondas);
-  const rangoRural = primera(ajustes[0]?.rondas_rurales ?? AJUSTES_DESPACHO_DE_FABRICA.rondasRurales);
-
   const carreras: string[] = [];
   let n = 0;
   const pedir = async (pickup: Record<string, unknown>) => {
@@ -98,32 +84,18 @@ async function main(): Promise<void> {
   };
   const ambitoDe = async (id: string) =>
     (await pool.query<{ ambito: string; zone_id: string | null }>('select ambito, zone_id from rides where id = $1', [id])).rows[0]!;
-  /** El rango con que salió la primera ronda. */
-  const rangoDe = async (id: string): Promise<number | null> => {
-    for (let i = 0; i < 40; i++) {
-      const d = (await call(`/v1/rides/${id}`)).body as { waveLog?: Ronda[] };
-      const una = d.waveLog?.find((w) => w.wave === 1);
-      if (una) return una.radiusKm;
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    return null;
-  };
 
   try {
-    assert(rangoRural !== rangoUrbano, `las veredas tienen su propio rango (${rangoRural} km) distinto del casco (${rangoUrbano} km)`);
-
     console.log('\n1. Ubicación compartida en el casco urbano');
     const urbana = await pedir({ text: 'Carrera 11 # 15-20', point: CENTRO });
     assert(urbana.status === 201, `se crea (HTTP ${urbana.status})`, urbana.body);
     assert((await ambitoDe(urbana.body.id as string)).ambito === 'urbano', 'queda como casco urbano');
-    assert((await rangoDe(urbana.body.id as string)) === rangoUrbano, `se le busca taxi con la ronda del casco (${rangoUrbano} km)`);
 
     console.log('\n2. Ubicación compartida en una vereda, sin zona dibujada');
     const rural = await pedir({ text: 'Finca El Recuerdo', point: EN_MORCA });
     assert(rural.status === 201, `se crea (HTTP ${rural.status})`, rural.body);
     const filaRural = await ambitoDe(rural.body.id as string);
     assert(filaRural.ambito === 'rural', 'queda como vereda', filaRural);
-    assert((await rangoDe(rural.body.id as string)) === rangoRural, `se le busca taxi con la ronda de las veredas (${rangoRural} km)`);
 
     console.log('\n3. La vereda escrita por su nombre');
     const escrita = await pedir({ text: 'Vereda Morcá, frente a la escuela' });
@@ -135,7 +107,6 @@ async function main(): Promise<void> {
       [escrita.body.pickupLat, escrita.body.pickupLng],
     );
     assert((await ambitoDe(escrita.body.id as string)).ambito === 'rural', 'queda como vereda');
-    assert((await rangoDe(escrita.body.id as string)) === rangoRural, 'y se despacha con la ronda de las veredas');
 
     // Decisión del 03/12/2026: una vereda que no se encuentra no sale desde la
     // plaza (antes se creaba «sin ubicar» y se le ofrecía a media flota): se
@@ -179,7 +150,7 @@ async function main(): Promise<void> {
       assert(r.status === 201, `${pueblo}: la carrera se crea (HTTP ${r.status} ${String(r.body.code ?? '')})`, r.body);
       if (r.status === 201) {
         assert(r.body.pickupLat === point.lat && r.body.pickupLng === point.lng, `${pueblo}: con el punto del cliente`);
-        assert((await ambitoDe(r.body.id as string)).ambito === 'rural', `${pueblo}: se despacha con el rango de fuera del casco`);
+        assert((await ambitoDe(r.body.id as string)).ambito === 'rural', `${pueblo}: queda como fuera del casco`);
       }
     }
     // Escrita y sin punto: la «calle 5 # 3-20» de Nobsa no puede acabar en la de Sogamoso.

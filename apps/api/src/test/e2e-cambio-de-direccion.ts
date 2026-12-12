@@ -115,8 +115,13 @@ async function main(): Promise<void> {
   const carreras: string[] = [];
   try {
     console.log('\n0. Preparación: un solo conductor en turno, en el centro');
-    const activas = await call('/v1/rides?status=PENDING,NOTIFIED,ASSIGNED,DRIVER_ARRIVED,IN_PROGRESS,UNASSIGNED', { apiKey: true });
-    for (const v of Array.isArray(activas.body) ? (activas.body as unknown as { id: string }[]) : []) {
+    // Las que dejaron otras pruebas siguen buscando taxi unos minutos: le
+    // ofrecerían al único conductor en turno. Se leen de la base porque esta
+    // clave no puede listar carreras.
+    const { rows: activas } = await pool.query<{ id: string }>(
+      `select id from rides where status in ('PENDING','NOTIFIED','ASSIGNED','DRIVER_ARRIVED','IN_PROGRESS','UNASSIGNED')`,
+    );
+    for (const v of activas) {
       await call(`/v1/rides/${v.id}/cancel`, { apiKey: true, body: { reason: 'Limpieza de la prueba' } });
     }
     for (const otro of APARTADOS) await call('/v1/driver/shift/close', { method: 'POST', token: await entrar(otro) });
@@ -210,8 +215,7 @@ async function main(): Promise<void> {
       const r = await call(`/v1/driver/rides/${segunda.id}/accept`, { method: 'POST', token });
       aceptada = r.status < 400;
       if (!aceptada) {
-        // Sin oferta todavía: se relanza y se vuelve a intentar.
-        if (i % 10 === 0) await call(`/v1/rides/${segunda.id}/redispatch`, { apiKey: true, body: {} });
+        // Sin oferta todavía: la búsqueda sigue sola; se vuelve a intentar.
         await new Promise((r2) => setTimeout(r2, 500));
       }
     }

@@ -86,52 +86,12 @@ const envSchema = z.object({
    */
   GOOGLE_GEOCODING_API_KEY: z.string().min(20).optional(),
 
-  /**
-   * Ubicación híbrida (11/12/2026, método aprobado el 10/12): una dirección
-   * con nomenclatura se ubica con las direcciones del DANE y el mapa de
-   * calles, y Google queda solo para los sitios con nombre. Viene encendida;
-   * en `false` las direcciones vuelven a ubicarse como antes (mapa de calles
-   * y Google), por si hay que regresar de emergencia.
-   */
-  UBICACION_HIBRIDA: z
-    .enum(['true', 'false'])
-    .default('true')
-    .transform((valor) => valor === 'true'),
-
   /*
-   * Carreras sin conductor (19/11/2026). Agotadas las oleadas, el sistema la
-   * relanza solo tantas veces como diga RELANZAMIENTOS_AUTOMATICOS, esperando
-   * RELANZAMIENTO_ESPERA_SEG para que antes le llegue al cliente «Estamos
-   * buscando un vehículo». Si tampoco así la toma nadie, la cierra y le pide
-   * al cliente que vuelva a intentarlo. Con 0 no relanza: la cierra al agotar
-   * las oleadas.
-   *
-   * CADUCIDAD_SIN_CONDUCTOR_MIN es la red de seguridad: una carrera que se
-   * queda sin asignar más de esos minutos (la dejó así la oficina, o se
-   * perdió un temporizador) se cierra por inactividad.
+   * Red de seguridad (19/11/2026): una carrera que se queda «sin asignar» más
+   * de estos minutos (la dejó así la oficina, o se perdió un paso) se vuelve
+   * a buscar sola. La búsqueda solo la corta una cancelación.
    */
-  RELANZAMIENTOS_AUTOMATICOS: z.coerce.number().int().min(0).max(5).default(1),
-  RELANZAMIENTO_ESPERA_SEG: z.coerce.number().int().min(5).max(600).default(20),
   CADUCIDAD_SIN_CONDUCTOR_MIN: z.coerce.number().int().min(2).max(240).default(10),
-
-  /*
-   * Buscar hasta que el cliente cancele (21/11/2026, decisión de la empresa).
-   * Encendido, las dos salidas de arriba dejan de cerrar la carrera: agotadas
-   * las oleadas se relanza siempre, y una que se quedó quieta sin asignar se
-   * relanza en vez de caducar. Solo la cierra el cliente (por el chat), la
-   * oficina o el conductor. Desde el segundo intento el aviso a los
-   * conductores sale como urgente.
-   *
-   * Entre un intento y el siguiente se espera RELANZAMIENTO_ESPERA_SEG la
-   * primera vez y REINTENTO_URGENTE_ESPERA_SEG las demás: sin conductores en
-   * turno, las oleadas vacías se agotan al instante y sin esa pausa la
-   * carrera daría vueltas sin parar.
-   */
-  BUSCAR_HASTA_CANCELAR: z
-    .enum(['true', 'false'])
-    .default('true')
-    .transform((valor) => valor === 'true'),
-  REINTENTO_URGENTE_ESPERA_SEG: z.coerce.number().int().min(5).max(900).default(45),
 
   /*
    * Avisos que no se confirman (21/11/2026). El teléfono confirma cada aviso
@@ -165,27 +125,6 @@ const envSchema = z.object({
     // «https://panel.ejemplo/» en la variable no casaba con nada (ni en CORS).
     .transform((value) => value.split(',').map((origin) => origin.trim().replace(/\/+$/, '')).filter(Boolean)),
 
-  /**
-   * Posición: hasta qué antigüedad cuenta como «reciente» (§5.2).
-   *
-   * No es un descarte. Los de posición reciente se ofrecen primero, y solo
-   * si no hay ninguno se ofrece con la última posición conocida: mejor eso
-   * que dejar la carrera sin nadie.
-   */
-  POSITION_MAX_AGE_SECONDS: z.coerce.number().int().min(10).max(600).default(60),
-  /*
-   * La oleada 1 es la de «el taxi que está a pocas cuadras» (26/11/2026). Una
-   * posición de hace más de esto no prueba que el taxi siga ahí, así que ese
-   * conductor no entra en la oleada 1: la recibe desde la 2.
-   *
-   * No se usa POSITION_MAX_AGE_SECONDS (1 min) a propósito: un teléfono
-   * bloqueado deja de reportar —sobre todo la PWA en iPhone— y la empresa
-   * decidió el 3/11/2026 que guardar el celular no puede dejar a un conductor
-   * sin la carrera. Diez minutos deja pasar ese caso y saca al que lleva
-   * media hora sin reportar. Cuando todos usen la app de Android, que reporta
-   * en segundo plano, se puede bajar.
-   */
-  POSITION_OLEADA1_MAX_AGE_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
   /*
    * Turnos (etapa 2, 11/12/2026): pasado este rato sin que llegue una
    * ubicación, el enturnado cuenta como «sin señal»: no se le llama, no se le
@@ -266,20 +205,18 @@ const envSchema = z.object({
   PURGE_TIMEZONE: z.string().default('America/Bogota'),
 
   /**
-   * La app Android del conductor se instala desde un APK que entrega la
-   * empresa, sin tienda: la versión publicada se declara aquí y la app la
-   * consulta (`GET /v1/app/conductor-android`). Al subir un APK nuevo se
-   * cambian el número y, si hace falta, el enlace.
+   * La app Android del conductor se instala desde Play Store: la versión
+   * publicada se declara aquí y la app la consulta
+   * (`GET /v1/app/conductor-android`). Al publicar una versión nueva se
+   * cambian el número y el nombre.
    *
    * Cada versión publicada es obligatoria (decisión del 03/12/2026): por
    * debajo de ella la app no deja ABRIR turno hasta actualizar; la carrera o
-   * el turno en curso no se cortan. `APP_ANDROID_MIN_VERSION_CODE` solo sirve
-   * para dar margen con una mínima más baja.
+   * el turno en curso no se cortan.
    */
   APP_ANDROID_VERSION_CODE: z.coerce.number().int().min(1).optional(),
   APP_ANDROID_VERSION_NAME: z.string().max(40).optional(),
   APP_ANDROID_URL: z.string().url().max(500).optional(),
-  APP_ANDROID_MIN_VERSION_CODE: z.coerce.number().int().min(1).optional(),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 }).superRefine((env, ctx) => {

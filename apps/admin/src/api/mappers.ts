@@ -64,7 +64,6 @@ export interface ApiRide {
   pickupNivel?: Ride['pickupNivel'] | null;
   driverId: string | null;
   line: string | null;
-  chatwootConversationId: number | null;
   etaMinutes: number | null;
   notes: string | null;
   wave: number | null;
@@ -158,7 +157,6 @@ export interface ApiZone {
   name: string;
   kind: 'urbano' | 'rural';
   tortuosity: number;
-  waves: Zone['waves'];
   polygon: { type: 'Polygon'; coordinates: [number, number][][] };
   esReferencia?: boolean;
 }
@@ -223,7 +221,6 @@ export function toRide(row: ApiRide): Ride {
     pickupNivel: row.pickupNivel ?? undefined,
     driverId: row.driverId ?? undefined,
     line: row.line ?? '—',
-    chatwootConversationId: row.chatwootConversationId ?? undefined,
     etaMinutes: row.etaMinutes ?? undefined,
     notes: row.notes ?? undefined,
     wave: (row.wave ?? undefined) as Ride['wave'],
@@ -327,7 +324,6 @@ export function toZone(row: ApiZone): Zone {
     // GeoJSON viene en [lng, lat]; el lienzo del mapa trabaja con puntos.
     polygon: (row.polygon.coordinates[0] ?? []).map(([lng, lat]) => ({ lat, lng })),
     tortuosity: row.tortuosity,
-    waves: row.waves,
     esReferencia: row.esReferencia ?? false,
   };
 }

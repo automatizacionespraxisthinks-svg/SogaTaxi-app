@@ -393,7 +393,7 @@ export class GeocodingService implements OnModuleInit {
      */
     // Los barrios son los de Sogamoso: en una dirección de Nobsa o Firavitoba no se buscan.
     const dichos =
-      this.env.UBICACION_HIBRIDA && !puebloNombrado(direccion) ? (this.barrios?.nombrados([direccion, opciones.contexto].filter(Boolean).join('. ')) ?? []) : [];
+      !puebloNombrado(direccion) ? (this.barrios?.nombrados([direccion, opciones.contexto].filter(Boolean).join('. ')) ?? []) : [];
     const confiables = dichos.filter((d) => d.confiable);
     const enElBarrio = confiables.length ? (p: Point) => confiables.some((d) => this.barrios!.dentroDe(p, d.nombre)) : undefined;
     // El centro del barrio dicho es una pista más para el mapa de calles, cuando lo escrito sirve para dos sitios.
@@ -709,7 +709,7 @@ export class GeocodingService implements OnModuleInit {
      * Lo que no nombra el tipo de vía («la 13 con 10») sigue abajo, igual que
      * antes: solo el callejero sabe cuál de las dos lecturas existe.
      */
-    if (leida && this.dane && this.env.UBICACION_HIBRIDA) {
+    if (leida && this.dane) {
       let delDane = this.dane.ubicar(leida, enElBarrio);
       let delMapa = delCallejero;
       /*

@@ -26,7 +26,7 @@ import {
 } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { isUniqueViolation } from '../../common/pg-errors';
-import { decryptColumn, documentHash, encryptColumn, generarCodigoDeAcceso, hashSecret } from '../../common/crypto';
+import { documentHash, encryptColumn, generarCodigoDeAcceso, hashSecret } from '../../common/crypto';
 import { loadEnv } from '../../config/env';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { esperarTurnoDeVinculos } from './turno-de-vinculos';
@@ -456,8 +456,8 @@ export class FleetAdminService {
     /*
      * Desactivar no interrumpe una carrera en curso, y es deliberado: dejar a
      * un pasajero a mitad de camino sería peor que el motivo por el que se
-     * desactiva. Lo que sí hace, de inmediato, es sacarlo de las oleadas,
-     * porque `findCandidates` exige `active = true`.
+     * desactiva. Lo que sí hace, de inmediato, es dejarlo sin ofertas,
+     * porque el despacho solo busca entre los activos (`libresParaDespacho`).
      */
   }
 
@@ -1632,42 +1632,6 @@ export class FleetAdminService {
       porVehiculo.set(vehicleId, [...(porVehiculo.get(vehicleId) ?? []), quien]);
     }
     return filas.map((fila) => ({ ...fila, quienes: porVehiculo.get(fila.id) ?? [] }));
-  }
-
-  /**
-   * La cédula de un conductor, descifrada, o nula si no la tiene. Los
-   * cargados con el script SQL tienen la huella pero no la cédula cifrada:
-   * para esos también es nula, y hay que volver a escribirla.
-   */
-  async cedulaDe(driverId: string, actor: AdminActor): Promise<string | null> {
-    const [fila] = await this.db
-      .select({ documentEncrypted: drivers.documentEncrypted, code: drivers.code })
-      .from(drivers)
-      .where(eq(drivers.id, driverId))
-      .limit(1);
-    if (!fila) throw new AppError('NOT_FOUND', 'Ese conductor no existe.');
-    if (!fila.documentEncrypted) return null;
-    let cedula: string;
-    try {
-      cedula = decryptColumn(loadEnv().ENCRYPTION_KEY, fila.documentEncrypted);
-    } catch {
-      // Cifrada con otra clave (una base copiada de otra instalación): no se
-      // puede leer, pero la ficha no tiene por qué romperse.
-      this.logger.warn({ driverId }, 'No se pudo descifrar la cédula');
-      return null;
-    }
-    // Quién vio la cédula y cuándo (03/12/2026): es un dato personal (Ley 1581).
-    // Si la bitácora falla, la cédula no se entrega.
-    await this.audit.record({
-      actorId: actor.id,
-      actorName: actor.name,
-      role: actor.role,
-      action: 'Vio la cédula de un conductor',
-      entity: 'drivers',
-      entityId: fila.code,
-      ip: actor.ip,
-    });
-    return cedula;
   }
 
   /**

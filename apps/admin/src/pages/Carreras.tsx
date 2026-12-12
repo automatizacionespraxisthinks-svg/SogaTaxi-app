@@ -12,6 +12,7 @@ import {
   formatRelative,
   formatTime,
   resumenDeExigencias,
+  ETAPA_DE_BUSQUEDA_LABEL,
 } from '@tax/shared';
 import { BANDA_DE_ESTADO, Button, Card, EmptyState, Input, Segmented, Sheet, StatusPill, cn } from '@tax/ui';
 import { api } from '../api/client';
@@ -489,7 +490,7 @@ function Fila({
         ? 'Nadie la tomó'
         : `${QUIEN_CANCELO[ride.cancelledBy ?? ''] ?? 'Cancelada'}${ride.cancelReason ? `: «${ride.cancelReason}»` : ''}`
       : ride.status === 'UNASSIGNED'
-        ? `${ride.waveLog?.length ?? 0} ${ride.waveLog?.length === 1 ? 'ronda' : 'rondas'}, nadie aceptó`
+        ? 'Nadie la aceptó'
         : ride.status === 'SCHEDULED' && ride.scheduledFor
           ? `Para ${cuandoEs(ride.scheduledFor).toLowerCase()}`
         : [ride.dropoff?.text ? `→ ${ride.dropoff.text}` : '', exige, ride.pickup.reference ?? ''].filter(Boolean).join(' · ');
@@ -560,7 +561,7 @@ function Fila({
             {ride.driverName ? <span className="mt-0.5 block truncate text-micro text-ink-muted">{ride.driverName}</span> : null}
           </>
         ) : ride.status === 'NOTIFIED' || ride.status === 'PENDING' ? (
-          <span className="text-micro text-ink-muted">{ride.wave ? `Ronda ${ride.wave}` : 'Buscando'}</span>
+          <span className="text-micro text-ink-muted">{ride.waveLog?.at(-1)?.etapa ? ETAPA_DE_BUSQUEDA_LABEL[ride.waveLog.at(-1)!.etapa!] : 'Buscando'}</span>
         ) : (
           <span className="text-ink-muted">—</span>
         )}

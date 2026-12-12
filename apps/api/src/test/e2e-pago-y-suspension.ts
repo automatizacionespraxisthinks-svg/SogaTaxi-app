@@ -124,15 +124,19 @@ async function pedir(etiqueta: string, pagoElectronico?: boolean): Promise<strin
   return creada.body.id as string;
 }
 
-/** Espera a que la carrera tenga ofertas o quede sin asignar. */
+/**
+ * Espera a que la carrera tenga ofertas, o a que dé una vuelta entera sin
+ * ofrecerle a nadie (con el despacho por turnos sigue buscando unos minutos).
+ */
 async function esperar(rideId: string): Promise<{ status: string; offers: { driverId: string }[]; history: { note: string | null }[] }> {
+  let cuerpo = { status: '', offers: [], history: [] } as { status: string; offers: { driverId: string }[]; history: { note: string | null }[] };
   for (let i = 0; i < 40; i++) {
     const detalle = await call(`/v1/rides/${rideId}`, { apiKey: true });
-    const cuerpo = detalle.body as unknown as { status: string; offers: { driverId: string }[]; history: { note: string | null }[] };
-    if (cuerpo.offers?.length > 0 || cuerpo.status === 'UNASSIGNED') return cuerpo;
+    cuerpo = detalle.body as unknown as typeof cuerpo;
+    if (cuerpo.offers?.length > 0) return cuerpo;
     await new Promise((r) => setTimeout(r, 250));
   }
-  throw new Error(`La carrera ${rideId} no salió de Pendiente`);
+  return cuerpo;
 }
 
 async function cancelar(rideId: string): Promise<void> {
@@ -239,12 +243,7 @@ async function main(): Promise<void> {
     const sinNadie = await pedir('Paga con Nequi', true);
     const r1 = await esperar(sinNadie);
     assert(r1.offers.length === 0, 'no se le ofrece a quien solo recibe efectivo', r1.offers);
-    assert(r1.status === 'UNASSIGNED', 'y queda sin asignar en vez de abrirse a los demás', r1.status);
-    assert(
-      r1.history.some((h) => h.note?.includes('pago electrónico')),
-      'la bitácora dice que faltaron conductores con pago electrónico',
-      r1.history,
-    );
+    assert(r1.status === 'PENDING', 'y sigue buscando, sin abrirse a quien no lo recibe', r1.status);
 
     const manual = await admin(`/v1/admin/rides/${sinNadie}/assign`, { method: 'POST', body: { driverId: idDe(EFECTIVO) } });
     assert(manual.status === 409 && codigo(manual.body) === 'DRIVER_NO_ELECTRONIC_PAYMENT', 'la asignación manual tampoco se lo da', manual.body);
@@ -252,14 +251,12 @@ async function main(): Promise<void> {
     console.log('\n2. El cliente acepta pagar en efectivo');
     const cambio = await call(`/v1/rides/${sinNadie}/payment`, { method: 'PATCH', apiKey: true, body: { pagoElectronico: false } });
     assert(cambio.status < 400 && cambio.body.pagoElectronico === false, 'n8n la cambia a efectivo', cambio.body);
-    const relanzar = await call(`/v1/rides/${sinNadie}/redispatch`, { method: 'POST', apiKey: true });
-    assert(relanzar.status < 400, 'y la relanza', relanzar.body);
     const r2 = await esperar(sinNadie);
     assert(r2.offers.some((o) => o.driverId === idDe(EFECTIVO)), 'ahora sí le llega a 101', r2.offers);
     await cancelar(sinNadie);
 
     const tarde = await call(`/v1/rides/${sinNadie}/payment`, { method: 'PATCH', apiKey: true, body: { pagoElectronico: true } });
-    assert(tarde.status === 409 && codigo(tarde.body) === 'INVALID_TRANSITION', 'fuera de «sin asignar» no se cambia', tarde.body);
+    assert(tarde.status === 409 && codigo(tarde.body) === 'INVALID_TRANSITION', 'cancelada ya no se cambia', tarde.body);
 
     console.log('\n3. Con alguien que sí lo recibe');
     const habilitar = await admin(`/v1/admin/drivers/${idDe(ELECTRONICO)}`, { method: 'PATCH', body: { aceptaPagoElectronico: true } });

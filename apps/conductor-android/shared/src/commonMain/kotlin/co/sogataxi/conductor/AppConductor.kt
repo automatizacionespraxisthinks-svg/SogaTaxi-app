@@ -374,14 +374,9 @@ fun PantallaOferta(oferta: OfertaDeCarrera, alAceptar: () -> Unit, alRechazar: (
     // (antes salía un «0» rojo un instante al abrir).
     fun quedan() = ((oferta.venceEn - ahoraMs() + 500) / 1000).coerceAtLeast(0)
     val restante = remember { mutableLongStateOf(quedan()) }
-    // El aro se mide contra lo que quedaba al llegar, y se vuelve a llenar
-    // cuando la ronda siguiente alarga el plazo (como en la PWA, 03/12/2026).
-    val total = remember(oferta.venceEn) { ((oferta.venceEn - ahoraMs()) / 1000).coerceAtLeast(1) }
     val aceptando by Ofertas.aceptando.collectAsState()
     val ocupada = aceptando == oferta.rideId
-    // Del despacho por turnos: la pantalla aprobada (etapa 3, pantalla 3).
-    val porTurnos = oferta.porTurnos
-    // Con el vencimiento como clave: cuando la ronda siguiente alarga el plazo,
+    // Con el vencimiento como clave: cuando la etapa siguiente alarga el plazo,
     // la cuenta sigue contra el nuevo y no se queda en 0 con la oferta viva.
     LaunchedEffect(oferta.rideId, oferta.venceEn) {
         while (true) {
@@ -390,95 +385,7 @@ fun PantallaOferta(oferta: OfertaDeCarrera, alAceptar: () -> Unit, alRechazar: (
         }
     }
 
-    if (porTurnos) {
-        OfertaPorTurnos(oferta, restante.longValue, ocupada, alAceptar, alRechazar)
-        return
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Marca.tinta)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        when {
-                            oferta.urgente -> "🚨 Urgente · el cliente lleva rato esperando"
-                            oferta.ronda >= 4 -> "Ronda final · nueva carrera"
-                            else -> "Ronda ${oferta.ronda} · nueva carrera"
-                        },
-                        color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .background(if (oferta.urgente) Marca.rojoRelleno else Marca.buscando, RoundedCornerShape(50))
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(oferta.codigo, color = Marca.sobreTinta.copy(alpha = 0.6f), fontSize = 14.sp)
-                }
-                Spacer(Modifier.width(12.dp))
-                AroDeCuentaAtras(restante.longValue, total)
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "${oferta.etaMin} min · ${unDecimal(oferta.distanciaKm)} km",
-                color = Marca.sobreTinta, fontSize = 40.sp, fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(20.dp))
-            Text(oferta.recogida, color = Marca.sobreTinta, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
-            oferta.referencia?.let {
-                Spacer(Modifier.height(8.dp))
-                Text(it, color = Marca.sobreTinta.copy(alpha = 0.8f), fontSize = 20.sp)
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                buildString {
-                    append("${oferta.pasajeros} pasajero${if (oferta.pasajeros == 1) "" else "s"}")
-                    if (oferta.pagoElectronico) append(" · ${textoDelPago(true, oferta.medioPago)}")
-                    textoDelServicio(oferta.servicio)?.let { append(" · $it") }
-                },
-                color = Marca.sobreTinta.copy(alpha = 0.75f), fontSize = 16.sp,
-            )
-            oferta.notas?.let {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    it,
-                    color = Marca.sobreTinta, fontSize = 18.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, Marca.sobreTinta.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "El teléfono del cliente aparece solo cuando aceptas.",
-                color = Marca.sobreTinta.copy(alpha = 0.6f), fontSize = 14.sp,
-            )
-        }
-
-        Column {
-            Button(
-                onClick = alAceptar,
-                enabled = !ocupada,
-                modifier = Modifier.fillMaxWidth().height(96.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Marca.buscando, contentColor = Color.White,
-                    disabledContainerColor = Marca.buscando.copy(alpha = 0.6f), disabledContentColor = Color.White,
-                ),
-            ) { Text(if (ocupada) "Aceptando…" else "ACEPTAR", fontSize = 30.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.height(4.dp))
-            // Rechazar va pequeño: el botón grande es para aceptar.
-            TextButton(
-                onClick = alRechazar,
-                enabled = !ocupada,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-            ) { Text("Rechazar", color = Marca.sobreTinta.copy(alpha = 0.75f), fontSize = 16.sp) }
-        }
-    }
+    OfertaPorTurnos(oferta, restante.longValue, ocupada, alAceptar, alRechazar)
 }
 
 /**
@@ -581,20 +488,4 @@ private fun Nota(texto: String) {
         texto, color = Marca.tinta, fontSize = 18.sp, lineHeight = 23.sp,
         modifier = Modifier.fillMaxWidth().background(Marca.fondo, RoundedCornerShape(14.dp)).padding(14.dp),
     )
-}
-
-/** La cuenta atrás de la oferta: aro y segundos; en rojo los últimos 10 s, como en la PWA. */
-@Composable
-private fun AroDeCuentaAtras(restante: Long, total: Long) {
-    val urgente = restante <= 10
-    val color = if (urgente) Marca.rojoRelleno else Marca.amarillo
-    val fraccion = (restante.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val trazo = Stroke(width = 5.dp.toPx())
-            drawArc(Marca.sobreTinta.copy(alpha = 0.2f), 0f, 360f, false, style = trazo)
-            drawArc(color, -90f, 360f * fraccion, false, style = trazo)
-        }
-        Text("$restante", color = if (urgente) color else Marca.sobreTinta, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    }
 }

@@ -40,6 +40,7 @@ import {
   resumenDeExigencias,
   telefonoColombiano,
   tieneNomenclatura,
+  ETAPA_DE_BUSQUEDA_LABEL,
 } from '@tax/shared';
 import { Button, Input, Select, StatusPill, Textarea, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
@@ -1710,7 +1711,7 @@ function FilaPendiente({
         ) : (
           <p className="flex items-center gap-1.5 text-base text-ink-muted">
             <Radar className="size-4 shrink-0 animate-pulse" />
-            Buscando taxi · {segundos} s{ronda ? ` · ${ronda.wave === 4 ? 'los más cercanos que hay' : `ronda ${ronda.wave}`}` : ''}
+            Buscando taxi · {segundos} s{ronda?.etapa ? ` · ${ETAPA_DE_BUSQUEDA_LABEL[ronda.etapa].toLowerCase()}` : ''}
           </p>
         )}
       </div>

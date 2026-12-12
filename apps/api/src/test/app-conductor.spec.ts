@@ -29,23 +29,6 @@ describe('versión publicada de la app del conductor', () => {
     });
   });
 
-  it('se puede dar margen con una mínima más baja', () => {
-    const v = versionPublicada({
-      APP_ANDROID_VERSION_CODE: 7,
-      APP_ANDROID_URL: 'https://x.co/app.apk',
-      APP_ANDROID_MIN_VERSION_CODE: 5,
-    });
-    expect(v.minVersionCode).toBe(5);
-  });
-
-  it('la mínima obligatoria nunca pasa de la publicada', () => {
-    const v = versionPublicada({
-      APP_ANDROID_VERSION_CODE: 7,
-      APP_ANDROID_URL: 'https://x.co/app.apk',
-      APP_ANDROID_MIN_VERSION_CODE: 9,
-    });
-    expect(v.minVersionCode).toBe(7);
-  });
 });
 
 describe('el enlace de descarga en el entorno', () => {

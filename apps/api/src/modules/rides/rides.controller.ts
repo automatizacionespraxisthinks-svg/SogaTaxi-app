@@ -193,7 +193,7 @@ export class RidesController {
     // Solo se relanza la que está sin asignar (03/12/2026): con la carrera
     // buscando o asignada, el cambio ya decidió si sigue o vuelve a buscar.
     if (!body.relanzar || ride.status !== 'UNASSIGNED') return ride;
-    // Relanzar es un acto de operador (§5.3), como en `/redispatch`.
+    // Relanzar es un acto de operador (§5.3).
     await this.dispatch.redispatch(rideId, actorFrom(request, 'operator'));
     return { ...(await this.rides.byId(rideId)), relanzada: true };
   }
@@ -207,16 +207,6 @@ export class RidesController {
     @Body(zodBody(cancelSchema)) body: z.infer<typeof cancelSchema>,
   ) {
     return this.rides.cancel(rideId, body.reason, actorFrom(request, 'customer'));
-  }
-
-  /** Relanzar el despacho de una carrera sin asignar (§5.3, operador). */
-  @Post(':rideId/redispatch')
-  @Scopes('rides:write')
-  async redispatch(@Req() request: FastifyRequest, @Param('rideId', ParseUUIDPipe) rideId: string) {
-    // Relanzar es un acto de operador (§5.3); por esta via lo hace una
-    // integracion en su nombre, y la bitacora dira cual.
-    await this.dispatch.redispatch(rideId, actorFrom(request, 'operator'));
-    return { ok: true };
   }
 
   /**
@@ -241,18 +231,6 @@ export class RidesController {
 
     this.realtime.rideChanged(ride);
     return { ok: true, code: ride.code, pickupPhotoAt: ride.pickupPhotoAt };
-  }
-
-  /** Asignación manual (RF-41). */
-  @Post(':rideId/assign')
-  @Scopes('rides:write')
-  assign(
-    @Req() request: FastifyRequest,
-    @Param('rideId', ParseUUIDPipe) rideId: string,
-    @Body(zodBody(z.object({ driverId: z.string().uuid() })))
-    body: { driverId: string },
-  ) {
-    return this.dispatch.assignManually(rideId, body.driverId, actorFrom(request, 'operator'));
   }
 }
 

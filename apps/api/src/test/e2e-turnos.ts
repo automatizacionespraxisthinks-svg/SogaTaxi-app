@@ -305,9 +305,7 @@ async function main(): Promise<void> {
     };
     const guardar = await llamar('/v1/admin/dispatch', { method: 'PATCH', panel: true, body: { ...ajustesDeAntes, turnos: { ...ajustesDeAntes.turnos, ...turnos } } });
     assert(guardar.status === 200, `los ajustes de turnos se guardan (${guardar.status})`, guardar.body);
-    assert(guardar.body.turnos?.motor === (ajustesDeAntes.turnos?.motor ?? 'actual'), 'y guardarlos no cambia el motor del despacho', guardar.body.turnos);
-    const prender = await llamar('/v1/admin/dispatch/motor', { method: 'PATCH', panel: true, body: { motor: 'turnos' } });
-    assert(prender.status === 200 && prender.body.turnos?.motor === 'turnos', `el administrador prende el despacho por turnos (${prender.status})`, prender.body);
+    assert(guardar.body.turnos?.motor === undefined, 'y ya no existe el motor: el despacho por turnos es el único', guardar.body.turnos);
 
     /* ---------------------------------------------------------------- 1 */
     console.log(`\n1. Enturnarse (${uno.cola.nombre})`);
@@ -562,30 +560,35 @@ async function main(): Promise<void> {
     await llamar(`/v1/rides/${lejos}/cancel`, { body: { reason: 'Fin del caso' } });
 
     /* --------------------------------------------------------------- 11 */
-    console.log('\n11. El regreso de emergencia');
+    console.log('\n11. Apagar los turnos del barrio');
     await alistar(a, uno.centro);
     await entrar(a);
-    const noAdmin = await llamar('/v1/admin/dispatch/motor', { method: 'PATCH', body: { motor: 'actual' } });
-    assert(noAdmin.status === 401 || noAdmin.status === 403, `sin sesión de administrador no se toca (${noAdmin.status})`);
-    const volver = await llamar('/v1/admin/dispatch/motor', { method: 'PATCH', panel: true, body: { motor: 'actual' } });
-    assert(volver.status === 200 && volver.body.turnos?.motor === 'actual', `el administrador vuelve al despacho de siempre (${volver.status})`);
+    const sinTurnos = { ...ajustesDeAntes, turnos: { ...ajustesDeAntes.turnos, ...turnos, turnos: false } };
+    const noAdmin = await llamar('/v1/admin/dispatch', { method: 'PATCH', body: sinTurnos });
+    assert(noAdmin.status === 401 || noAdmin.status === 403, `sin sesión de la oficina no se toca (${noAdmin.status})`);
+    const volver = await llamar('/v1/admin/dispatch', { method: 'PATCH', panel: true, body: sinTurnos });
+    assert(volver.status === 200 && volver.body.turnos?.turnos === false, `la oficina apaga los turnos del barrio (${volver.status})`, volver.body);
     const apagado = await turnoDe(a);
     assert(apagado.activos === false, 'los conductores dejan de ver los turnos');
     const noEntra = await entrar(a);
     assert(noEntra.status === 409, `y no se pueden enturnar (${noEntra.status})`);
     const r8 = await pedir(uno.cliente);
-    const oa8 = await ofertaViva(r8, a);
+    // A quien esté más cerca, el que sea: lo que importa es que no pase por la cola.
+    const oa8 = await hasta(8, async () => (await ofertasDe(r8)).find((o) => o.response === 'pending'));
     const deSiempre = await carrera(r8);
-    assert(Boolean(oa8) && oa8!.wave === 1 && deSiempre.despacho_turnos === null && !deSiempre.wave_log.some((x) => x.etapa), 'la carrera nueva sale con las rondas de siempre', deSiempre.wave_log);
+    assert(
+      Boolean(oa8) && deSiempre.despacho_turnos !== null && !deSiempre.wave_log.some((x) => x.etapa === 'turno'),
+      'la carrera nueva se busca al lado y por cercanía, sin llamar a los turnos',
+      deSiempre.wave_log,
+    );
     await llamar(`/v1/rides/${r8}/cancel`, { body: { reason: 'Fin del caso' } });
     const vacia = await hasta(25, async () => ((await db.query(`select 1 from turnos`)).rowCount === 0 ? true : null));
     assert(vacia === true, 'y las colas quedan vacías');
   } finally {
     clearInterval(sostener);
     console.log('\nLimpieza');
-    const motor = await llamar('/v1/admin/dispatch/motor', { method: 'PATCH', panel: true, body: { motor: ajustesDeAntes.turnos?.motor ?? 'actual' } }).catch(() => null);
     const ajustes = await llamar('/v1/admin/dispatch', { method: 'PATCH', panel: true, body: ajustesDeAntes }).catch(() => null);
-    if (motor?.status === 200 && ajustes?.status === 200) await redis.del(RESPALDO).catch(() => undefined);
+    if (ajustes?.status === 200) await redis.del(RESPALDO).catch(() => undefined);
     else console.error('  ✗ No se pudieron restaurar los ajustes del despacho: la próxima corrida lo intenta de nuevo.');
     for (const id of carreras) await llamar(`/v1/rides/${id}/cancel`, { body: { reason: 'Fin de la prueba' } }).catch(() => undefined);
     // La que quedó con el cliente a bordo se cierra a mano: es de un conductor de prueba.

@@ -46,7 +46,6 @@ interface OyenteTiempoReal {
 interface AnfitrionDeTurno {
     val gps: Gps
     val tiempoReal: TiempoReal
-    fun pantallaEncendida(): Boolean
 
     /** Cada 20 s con el turno vivo (Android renueva aquí su candado de CPU). */
     fun latido()
@@ -186,7 +185,7 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
             avisoSinGps = false
             plataforma.quitarAviso(Avisos.SIN_GPS)
         }
-        Diagnostico.lectura(punto.precisionM, anfitrion.pantallaEncendida(), contarHueco)
+        Diagnostico.lectura(contarHueco)
         Posicion.ultima = punto.lat to punto.lng
 
         // Distancia a la recogida mientras va por el cliente: la pantalla
@@ -227,8 +226,7 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         escena.launch {
             // Una posición perdida no se reintenta: la siguiente llega en
             // segundos y vale más (igual que la PWA).
-            val ok = runCatching { Api.post("/v1/driver/position", cuerpo) }.isSuccess
-            Diagnostico.envio(ok)
+            runCatching { Api.post("/v1/driver/position", cuerpo) }
         }
     }
 

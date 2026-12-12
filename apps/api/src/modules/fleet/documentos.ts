@@ -634,12 +634,6 @@ export class DocumentosController {
     await this.servicio.cambiarTipo(id, body, quienDe(request));
   }
 
-  @Get('reglas')
-  @RequierePermiso('documentos.ver')
-  reglas() {
-    return this.servicio.reglas();
-  }
-
   @Put('reglas')
   @RequierePermiso('documentos.configurar')
   cambiarReglas(@Req() request: FastifyRequest, @Body(zodBody(reglasSchema)) body: z.infer<typeof reglasSchema>) {

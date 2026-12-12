@@ -1,10 +1,7 @@
 import { Body, Controller, Delete, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
-import { z } from 'zod';
 import {
-  MOTORES_DE_DESPACHO,
-  ROL_ADMINISTRADOR,
   ajustesDespachoSchema,
   cambiosLugarSchema,
   cambiosZonaSchema,
@@ -19,12 +16,10 @@ import {
 import { DB, type Database } from '../../db/db.module';
 import { places } from '../../db/schema';
 import { zodBody } from '../../common/zod.pipe';
-import { AppError } from '../../common/problem';
 import { RequierePermiso, SessionGuard } from '../identity/guards';
 import { ZonesService } from './zones.service';
 import { CatalogoService, type ActorDelPanel } from './catalogo.service';
 
-const motorSchema = z.object({ motor: z.enum(MOTORES_DE_DESPACHO) });
 
 function actorDe(request: FastifyRequest): ActorDelPanel {
   const user = request.user!;
@@ -94,7 +89,6 @@ export class AdminPricingController {
       name: zone.name,
       kind: zone.kind,
       tortuosity: zone.tortuosity,
-      waves: zone.waves,
       polygon: zone.polygon,
       esReferencia: zone.esReferencia,
     }));
@@ -118,19 +112,6 @@ export class AdminPricingController {
     @Body(zodBody(ajustesDespachoSchema)) body: AjustesDespacho,
   ) {
     return this.catalogo.cambiarAjustesDespacho(body, actorDe(request));
-  }
-
-  /**
-   * El regreso de emergencia: volver al despacho de rondas, o prender el de
-   * turnos. Solo el administrador (aprobado el 11/12/2026).
-   */
-  @Patch('dispatch/motor')
-  @RequierePermiso('zonas.gestionar')
-  cambiarMotor(@Req() request: FastifyRequest, @Body(zodBody(motorSchema)) body: z.infer<typeof motorSchema>) {
-    if (request.user!.role !== ROL_ADMINISTRADOR) {
-      throw new AppError('FORBIDDEN', 'Solo el administrador puede cambiar con qué se despacha.');
-    }
-    return this.catalogo.cambiarMotor(body.motor, actorDe(request));
   }
 
   /** Catálogo de lugares, ordenado por uso: los más resueltos arriba. */

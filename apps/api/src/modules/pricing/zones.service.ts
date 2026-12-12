@@ -12,7 +12,6 @@ import {
   centroYRadioDe,
   haversineKm,
   type Point,
-  type WaveConfig,
 } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
 import { dispatchSettings, zones } from '../../db/schema';
@@ -24,7 +23,6 @@ export interface LoadedZone {
   name: string;
   kind: 'urbano' | 'rural';
   tortuosity: number;
-  waves: WaveConfig[];
   polygon: GeoJsonPolygon;
   /** El punto de partida de las carreras que no se pudieron ubicar. */
   esReferencia: boolean;
@@ -65,7 +63,6 @@ export class ZonesService implements OnModuleInit {
         name: row.name,
         kind: row.kind as 'urbano' | 'rural',
         tortuosity: row.tortuosity,
-        waves: row.waves,
         polygon: row.polygon,
         esReferencia: row.esReferencia,
         ...centroYRadioDe((row.polygon.coordinates[0] ?? []).map(([lng, lat]) => ({ lat, lng }))),
@@ -77,11 +74,7 @@ export class ZonesService implements OnModuleInit {
     const [fila] = await this.db.select().from(dispatchSettings).limit(1);
     this.ajustes = fila
       ? {
-          rondas: [...fila.rondas].sort((a, b) => a.wave - b.wave) as AjustesDespacho['rondas'],
-          rondasRurales: [...(fila.rondasRurales ?? AJUSTES_DESPACHO_DE_FABRICA.rondasRurales)].sort(
-            (a, b) => a.wave - b.wave,
-          ) as AjustesDespacho['rondasRurales'],
-          lejanos: { candidatos: fila.lejanosCandidatos, hastaKm: fila.lejanosKm, margenKm: fila.lejanosMargenKm },
+          lejanos: { candidatos: fila.lejanosCandidatos },
           posicionMaximaMin: fila.posicionMaximaMin,
           // Lo que falte (un ajuste nuevo que la fila guardada no trae) vale lo de fábrica.
           turnos: { ...AJUSTES_TURNOS_DE_FABRICA, ...(fila.turnos ?? {}) },
@@ -205,15 +198,9 @@ export class ZonesService implements OnModuleInit {
     return this.ajustes;
   }
 
-  /** Turnos y asignación (etapa 2): con qué motor se despacha y sus números. */
+  /** Los números del despacho por turnos. */
   ajustesTurnos(): AjustesTurnos {
     return this.ajustes.turnos ?? AJUSTES_TURNOS_DE_FABRICA;
-  }
-
-  /** Los parámetros de la ronda N: los del casco urbano o los de las veredas. */
-  waveConfig(wave: 1 | 2 | 3, ambito: Ambito = 'urbano'): WaveConfig {
-    const clave = ambito === 'rural' ? 'rondasRurales' : 'rondas';
-    return this.ajustes[clave].find((r) => r.wave === wave) ?? AJUSTES_DESPACHO_DE_FABRICA[clave][wave - 1]!;
   }
 
   /**

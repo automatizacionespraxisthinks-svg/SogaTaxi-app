@@ -516,7 +516,7 @@ function CifrasDelGrupo({ tablero }: { tablero: TableroInforme }) {
           tone={c.sinAsignar > 0 ? 'critical' : 'positive'}
           icon={<AlertTriangle className="size-3.5" />}
           iconTone="critical"
-          hint={c.creadas ? `${pct(c.sinAsignar / c.creadas)} de las carreras se quedaron sin taxi` : 'Agotaron las rondas'}
+          hint={c.creadas ? `${pct(c.sinAsignar / c.creadas)} de las carreras se quedaron sin taxi` : 'Nadie las aceptó'}
         />,
         <Stat
           key="canceladas"

@@ -120,25 +120,26 @@ async function main(): Promise<void> {
     assert(compartida.body.pickupSource === 'compartida', 'al compartir la ubicación después pasa a compartida', compartida.body.pickupSource);
     assert(compartida.body.pickupLink === 'https://www.google.com/maps?q=5.6996234,-72.9438234', 'con su enlace', compartida.body.pickupLink);
 
-    console.log('\n4. Cambiar a efectivo y relanzar en una sola llamada');
+    console.log('\n4. Cambiar a efectivo mientras busca: vuelve a buscar');
     const tres = await call('/v1/rides', 'POST', {
       customerPhone: telefono(),
       pickup: { text: 'Calle 10 # 20-15', point: { lat: LUGAR.lat, lng: LUGAR.lng } },
       pagoElectronico: true,
     });
     creadas.push(tres.body.id as string);
-    let estado = '';
-    for (let i = 0; i < 40 && estado !== 'UNASSIGNED'; i++) {
-      estado = String((await call(`/v1/rides/${tres.body.id as string}`)).body.status);
-      if (estado !== 'UNASSIGNED') await new Promise((r) => setTimeout(r, 250));
-    }
-    assert(estado === 'UNASSIGNED', 'sin taxis con pago electrónico queda sin asignar', estado);
+    await new Promise((r) => setTimeout(r, 1500));
+    const estado = String((await call(`/v1/rides/${tres.body.id as string}`)).body.status);
+    assert(estado === 'PENDING', 'sin taxis con pago electrónico sigue buscando', estado);
     const intentoAntes = (await db.select({ i: schema.rides.intentoDespacho }).from(schema.rides).where(eq(schema.rides.id, tres.body.id as string)))[0]!.i;
     const pago = await call(`/v1/rides/${tres.body.id as string}/payment`, 'PATCH', { pagoElectronico: false, relanzar: true });
-    assert(pago.status < 400 && pago.body.relanzada === true, 'cambia y relanza', pago.body);
+    assert(pago.status < 400, 'cambia (buscando, sin «relanzada»: la búsqueda vuelve a empezar sola)', pago.body);
     assert(pago.body.pagoElectronico === false, 'queda en efectivo', pago.body.pagoElectronico);
-    const intentoDespues = (await db.select({ i: schema.rides.intentoDespacho }).from(schema.rides).where(eq(schema.rides.id, tres.body.id as string)))[0]!.i;
-    assert(intentoDespues === intentoAntes + 1, 'y el despacho arrancó otro intento', [intentoAntes, intentoDespues]);
+    let intentoDespues = intentoAntes;
+    for (let i = 0; i < 20 && intentoDespues === intentoAntes; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      intentoDespues = (await db.select({ i: schema.rides.intentoDespacho }).from(schema.rides).where(eq(schema.rides.id, tres.body.id as string)))[0]!.i;
+    }
+    assert(intentoDespues > intentoAntes, 'y el despacho arrancó otro intento', [intentoAntes, intentoDespues]);
 
     console.log('\n✓ Enlace de ubicación y pago, de extremo a extremo\n');
   } finally {

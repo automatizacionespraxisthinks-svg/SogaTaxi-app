@@ -17,19 +17,8 @@ export interface Zone {
   polygon: Point[];
   /** Factor de tortuosidad usado para el ETA: distancia recta × factor (ADR-08). */
   tortuosity: number;
-  /** Parámetros de despacho por oleada, editables desde el panel (§5.2). */
-  waves: WaveConfig[];
   /** El punto de partida de las carreras que no se pudieron ubicar. */
   esReferencia?: boolean;
-}
-
-export interface WaveConfig {
-  wave: 1 | 2 | 3;
-  radiusKm: number;
-  /** Número de conductores a los que se ofrece simultáneamente. */
-  candidates: number;
-  /** Segundos antes de vencer la oleada. */
-  timeoutSeconds: number;
 }
 
 export interface Place {

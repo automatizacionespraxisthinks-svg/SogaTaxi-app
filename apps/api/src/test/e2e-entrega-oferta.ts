@@ -128,19 +128,22 @@ async function main(): Promise<void> {
     assert(anotadaA?.recibida_at === null, 'y todavía sin confirmar');
 
     /*
-     * 1b. El reenvío también va por el socket (04/12/2026): a la aplicación
-     * de Android, que no tiene avisos web, antes no le llegaba nada. Sale a
-     * los AVISO_REENVIO_SEG (15 s), antes de la ronda 2 (25 s): una segunda
-     * oferta de la misma ronda antes de los 24 s solo puede ser el reenvío.
+     * 1b. Sin confirmar, le vuelve a llegar por el socket (04/12/2026: a la
+     * aplicación de Android, sin avisos web, antes no le llegaba nada). Con
+     * el despacho por turnos (12/12/2026) la vuelve a recibir en el paso
+     * siguiente: como recordatorio de la misma oferta, o como oferta nueva.
      */
-    console.log('1b. Sin confirmar: el reenvío llega también por el socket');
+    console.log('1b. Sin confirmar: le vuelve a llegar por el socket');
     const lanzada = Date.now();
     const reenviada = await hasta(
-      async () => (ofertas.filter((o) => o.rideId === rideA && o.offerId === porSocket!.offerId).length >= 2 ? true : undefined),
-      96,
+      async () => (ofertas.filter((o) => o.rideId === rideA).length >= 2 ? true : undefined),
+      150,
     );
     const segundos = (Date.now() - lanzada) / 1000;
-    assert(Boolean(reenviada) && segundos < 24, `la misma oferta vuelve a llegar por el socket (${segundos.toFixed(1)} s)`);
+    assert(Boolean(reenviada), `la carrera vuelve a llegar por el socket (${segundos.toFixed(1)} s)`);
+    const ultima = ofertas.filter((o) => o.rideId === rideA).at(-1)!;
+    porSocket!.offerId = ultima.offerId;
+    porSocket!.firma = ultima.firma;
 
     console.log('2. La aplicación confirma el recibido');
     const mala = await call('/v1/driver/push/recibido', { body: { offerId: porSocket!.offerId, firma: 'x'.repeat(32) } });

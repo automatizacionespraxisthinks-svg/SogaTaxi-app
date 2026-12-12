@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AJUSTES_DESPACHO_DE_FABRICA,
-  ajustesDespachoSchema,
   ambitoDelPunto,
   ambitoDelTexto,
   poligonoCircular,
@@ -75,16 +73,4 @@ describe('casco urbano o vereda', () => {
     expect(ambitoDelTexto('Edificio Kmart, calle 12')).toBe('urbano');
   });
 
-  it('las veredas traen sus propias rondas, más anchas que las del casco', () => {
-    const f = AJUSTES_DESPACHO_DE_FABRICA;
-    expect(f.rondasRurales).toHaveLength(3);
-    expect(f.rondasRurales[0]!.radiusKm).toBeGreaterThan(f.rondas[0]!.radiusKm);
-    expect(f.rondasRurales[2]!.radiusKm).toBeGreaterThan(f.rondas[2]!.radiusKm);
-  });
-
-  it('un panel viejo que no manda las rondas rurales no las rompe', () => {
-    const { rondasRurales: _fuera, ...viejo } = AJUSTES_DESPACHO_DE_FABRICA;
-    const leido = ajustesDespachoSchema.parse(viejo);
-    expect(leido.rondasRurales).toEqual(AJUSTES_DESPACHO_DE_FABRICA.rondasRurales);
-  });
 });

@@ -109,7 +109,7 @@ export function Operacion() {
           tone={live.some((r) => r.status === 'UNASSIGNED') ? 'critical' : 'positive'}
           icon={<TriangleAlert className="size-3.5" />}
           iconTone="critical"
-          hint="Sin taxi tras todas las rondas"
+          hint="Nadie las aceptó"
         />
         <Stat
           label="Conductores libres"

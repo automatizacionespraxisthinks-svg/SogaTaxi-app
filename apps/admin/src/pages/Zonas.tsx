@@ -7,7 +7,7 @@ import { Button, Card, EmptyState, Input, StatusPill, Tabs } from '@tax/ui';
 import { usePlaces, usePuede } from '../api/queries';
 import { useLive } from '../live/store';
 import { FormularioLugar, FormularioZona } from '../components/FormulariosCatalogo';
-import { DespachoConMotor } from '../components/zonas/Turnos';
+import { DespachoPorTurnos } from '../components/zonas/Turnos';
 import { Colas, useColas } from '../components/zonas/Colas';
 import { ZonasDeEstadistica } from '../components/zonas/ZonasDeEstadistica';
 import { Direcciones, useDireccionesPorRevisar } from '../components/zonas/Direcciones';
@@ -18,14 +18,14 @@ type Tab = 'despacho' | 'colas' | 'zonas' | 'lugares' | 'direcciones';
  * Despacho y zonas (reorganizada el 29/11/2026), por pestañas:
  *
  *  - Colas (etapa 2, 11/12/2026): quién está enturnado en cada barrio.
- *  - Despacho, la principal: las tres rondas por cercanía que deciden a quién
- *    se le ofrece cada carrera. Es lo que se modifica.
+ *  - Despacho, la principal: al lado, los turnos del barrio y la cercanía,
+ *    que deciden a quién se le ofrece cada carrera. Es lo que se modifica.
  *  - Zonas de estadística: los barrios y las veredas. No deciden a quién se
  *    le avisa; dicen dónde hay más movimiento.
  *  - Lugares: los sitios que los clientes nombran sin dirección («la
  *    terminal»), con las palabras con que el asistente los reconoce.
  *
- * Cambiar el despacho o las zonas pide «Gestionar zonas y rondas»; los
+ * Cambiar el despacho o las zonas pide «Gestionar zonas y despacho»; los
  * lugares, «Gestionar lugares». Sin ellos se ve todo pero no se toca.
  */
 export function Zonas() {
@@ -63,7 +63,7 @@ export function Zonas() {
         ) : null}
       </div>
 
-      {tab === 'despacho' ? <DespachoConMotor editable={zonasEditables} /> : null}
+      {tab === 'despacho' ? <DespachoPorTurnos editable={zonasEditables} /> : null}
       {tab === 'colas' ? <Colas /> : null}
       {tab === 'zonas' ? (
         <ZonasDeEstadistica editable={zonasEditables} verCifras={puede('reportes.ver')} onNueva={() => setZonaNueva(true)} />

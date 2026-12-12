@@ -74,7 +74,9 @@ async function main(): Promise<void> {
   }
 
   console.log('\n0. Limpieza: liberar carreras activas de ejecuciones previas');
-  const active = await call('/v1/rides?status=ASSIGNED,DRIVER_ARRIVED,IN_PROGRESS', {
+  // También las que siguen buscando taxi: con el despacho por turnos buscan
+  // varios minutos, y cada taxi tiene una sola oferta a la vez.
+  const active = await call('/v1/rides?status=PENDING,NOTIFIED,UNASSIGNED,ASSIGNED,DRIVER_ARRIVED,IN_PROGRESS', {
     apiKey: true,
   });
   const stale = Array.isArray(active.body) ? (active.body as { id: string }[]) : [];
@@ -124,12 +126,13 @@ async function main(): Promise<void> {
     });
     assert(shift.status < 400, `conductor ${driver.code} abre turno`, shift);
 
-    // Todos a pocos metros del centro, dentro del radio de la oleada 1.
+    // Todos a pocos metros del centro (menos de 100 m), dentro de «al lado»:
+    // la primera etapa les llega a los tres a la vez.
     const position = await call('/v1/driver/position', {
       method: 'POST',
       token,
       body: {
-        point: { lat: CENTRO.lat + Math.random() * 0.002, lng: CENTRO.lng + Math.random() * 0.002 },
+        point: { lat: CENTRO.lat + tokens.length * 0.0002, lng: CENTRO.lng + Math.random() * 0.0002 },
       },
     });
     assert(position.status < 400, `conductor ${driver.code} reporta posición`, position);
@@ -150,10 +153,10 @@ async function main(): Promise<void> {
   });
 
   assert(created.status < 400, `carrera creada (HTTP ${created.status})`, created);
-  const ride = created.body as { id: string; code: string; fareEstimate: number | null };
+  const ride = created.body as { id: string; code: string };
   assert(Boolean(ride.id), `tiene identificador: ${ride.code}`);
   // La empresa no maneja tarifas desde el sistema: no se calcula ninguna.
-  assert(ride.fareEstimate === null, 'sin tarifa: el sistema ya no calcula precios');
+  assert(!('fareEstimate' in ride), 'sin tarifa: el sistema ya no calcula precios');
 
   console.log('\n3. Esperando a que salga la oleada 1');
   let offers: unknown[] = [];
