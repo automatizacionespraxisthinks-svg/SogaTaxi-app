@@ -53,7 +53,6 @@ import {
   type Phase,
 } from './state/session';
 
-/** Cómo se llama cada etapa para el conductor, para avisarle si una no se registró. */
 /**
  * Las carreras que el conductor rechazó en esta apertura de la app. Sin señal
  * el rechazo no llega a la oficina, y al volver la oferta reaparecía con la
@@ -62,6 +61,7 @@ import {
  */
 const ofertasRechazadas = new Set<string>();
 
+/** Cómo se llama cada etapa para el conductor, para avisarle si una no se registró. */
 const NOMBRE_DE_ETAPA: Record<string, string> = {
   arrived: 'Llegué',
   board: 'Pasajero a bordo',
@@ -471,6 +471,12 @@ export function App() {
         // repregunta `/me` y daba otro 401; el aviso salía otra vez igual.
         const yaEnAcceso = sesionViva.current.phase === 'login';
         dispatch({ type: 'logged_out' });
+        // Si entra otro conductor, no ve el nombre ni los avisos de este (13/12/2026).
+        setConductor(undefined);
+        setPlacaDelTurno(undefined);
+        setDocumentos([]);
+        setExcepciones([]);
+        setTurnos(null);
         setSuspendidoHasta(null);
         // Al volver a entrar se registra de nuevo la suscripción de avisos.
         avisosRegistradosPara.current = null;
@@ -506,6 +512,20 @@ export function App() {
          */
         if (!callarSinSenal) {
           setNotice('Sin señal: se muestra lo último que se sabía. Se actualiza solo al volver.');
+        }
+        reintento.current ??= window.setTimeout(() => {
+          reintento.current = undefined;
+          void restore(motivoDeCierre, callarSinSenal);
+        }, 15_000);
+      } else {
+        /*
+         * Cualquier otro fallo (una respuesta rara del servidor, un 4xx que no
+         * es de sesión) antes se callaba y la pantalla quedaba con lo viejo
+         * (13/12/2026). Ahora avisa y reintenta como sin señal.
+         */
+        console.error('No se pudo leer /me', error);
+        if (!callarSinSenal) {
+          setNotice('No se pudo actualizar tu información. Se vuelve a intentar sola.');
         }
         reintento.current ??= window.setTimeout(() => {
           reintento.current = undefined;
@@ -1140,6 +1160,10 @@ export function App() {
     setQueueOwner(undefined);
     setConductor(undefined);
     setPlacaDelTurno(undefined);
+    // Lo del que sale no queda a la vista mientras entra el otro (13/12/2026).
+    setDocumentos([]);
+    setExcepciones([]);
+    setTurnos(null);
     dispatch({ type: 'logged_out' });
     setNotice('Sesión cerrada. Ahora entra el otro conductor con su cédula y su código.');
     return null;
@@ -1213,7 +1237,7 @@ export function App() {
         <FranjaDeMensaje mensaje={mensajes.pendiente} puedeResponder={mensajes.puedeEscribir} onAbrir={() => setVerMensajes(true)} />
       ) : null}
       {verMensajes && !enOferta ? (
-        <div className="absolute inset-x-0 bottom-0 top-12 z-40 flex flex-col">
+        <div className="absolute inset-x-0 bottom-0 top-[calc(3rem+env(safe-area-inset-top))] z-40 flex flex-col">
           <Mensajes onVolver={() => setVerMensajes(false)} />
         </div>
       ) : null}
@@ -1424,7 +1448,7 @@ export function App() {
                     await new Promise((listo) => window.setTimeout(listo, 200));
                   }
                   if (enVuelo()) {
-                    return 'Hay etapas de esta carrera guardadas sin enviar. Espera a tener señal y vuelve a intentarlo.';
+                    return 'Todavía se está enviando una etapa de esta carrera. Espera unos segundos y vuelve a intentarlo.';
                   }
                   await flush();
                   if (hayPendientesDe(`/v1/driver/rides/${rideId}/`)) {

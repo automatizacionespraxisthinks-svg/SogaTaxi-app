@@ -52,7 +52,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -152,12 +151,7 @@ fun FranjaDeMensaje(mensaje: Mensaje, puedeResponder: Boolean, alAbrir: () -> Un
                 Mensajes.enviar(rapida = rapida)
             }
         }
-        Text(
-            "Abrir mensajes",
-            color = Marca.tinta, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-            modifier = Modifier.align(Alignment.CenterHorizontally).clickable(onClick = alAbrir).padding(horizontal = 16.dp, vertical = 6.dp),
-        )
+        BotonPequeno("Abrir mensajes", modifier = Modifier.fillMaxWidth(), alPulsar = alAbrir)
     }
 }
 
@@ -273,12 +267,7 @@ private fun Globo(m: Mensaje) {
                     "No se envió: $motivo",
                     color = Marca.rojo, fontSize = 15.sp, fontWeight = FontWeight.Medium,
                 )
-                Text(
-                    "Quitar",
-                    color = Marca.rojo, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier.clickable { Mensajes.descartarFallido(m.id) }.padding(vertical = 6.dp),
-                )
+                BotonPequeno("Quitar", gris = true) { Mensajes.descartarFallido(m.id) }
             }
         }
     }

@@ -13,6 +13,8 @@ object Marca {
     val fondo = Color(0xFFF1F0EB)
     val superficie = Color.White
     val apagado = Color(0xFF545A60)
+    /** El borde de lo que se toca y pesa poco (13/12/2026); el mismo gris fuerte del mapa. */
+    val linea = Color(0xFFBDBAAE)
     val verdeRelleno = Color(0xFF028E33)
     val rojo = Color(0xFFB52D0B)
     val rojoRelleno = Color(0xFFDB3810)

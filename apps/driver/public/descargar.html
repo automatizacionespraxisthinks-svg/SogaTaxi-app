@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="only light">
 <meta name="theme-color" content="#141414">
 <meta name="robots" content="noindex">
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
@@ -41,6 +41,25 @@
   .otro { text-align:center; font-size:15px; }
   .otro a { color:var(--ink); }
   kbd { font: inherit; font-weight:700; }
+  /* Instalación guiada (13/12/2026): pasos según dónde se abrió y la marca. */
+  .alerta { border:2px solid var(--red); }
+  .alerta h2 { color:var(--red); }
+  .btn.tinta { background:var(--ink); color:#fff; margin-top:12px; }
+  .chip { display:inline-block; background:var(--ink); color:#fff; border-radius:20px; padding:4px 12px; font-size:14px; font-weight:700; }
+  .marca { margin:0 0 14px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:14px; }
+  .marca select { font:inherit; padding:4px 6px; border-radius:8px; border:1px solid var(--line); background:#fff; color:var(--ink); }
+  .pasos { list-style:none; padding:0; margin:16px 0 0; counter-reset:p; }
+  .pasos > li { counter-increment:p; position:relative; padding-left:40px; margin:0 0 18px; }
+  .pasos > li::before { content:counter(p); position:absolute; left:0; top:0; width:28px; height:28px; border-radius:50%;
+    background:var(--ink); color:#fff; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center; }
+  .pantalla { margin-top:8px; background:#2b2b2b; color:#eee; border-radius:12px; padding:10px 12px; font-size:14px; }
+  .pantalla .t { font-weight:700; margin-bottom:6px; }
+  .pantalla .fila { display:flex; justify-content:space-between; align-items:center; gap:10px; background:#3a3a3a; border-radius:8px; padding:8px 10px; margin-top:6px; }
+  .pantalla .op { border:1px solid #777; border-radius:18px; padding:7px; text-align:center; margin-top:6px; font-weight:600; }
+  .pantalla .azul { color:#8ab4f8; font-weight:700; }
+  .marcado { outline:3px solid var(--brand); outline-offset:2px; }
+  .interruptor { flex:0 0 34px; height:20px; border-radius:10px; background:#7aa7ff; position:relative; }
+  .interruptor::after { content:""; position:absolute; right:3px; top:3px; width:14px; height:14px; border-radius:50%; background:#fff; }
 </style>
 </head>
 <body>
@@ -52,17 +71,50 @@
 </header>
 
 <main>
+  <!-- Abierta dentro de WhatsApp, Facebook o Instagram: ahí la descarga se
+       pierde o no deja instalar. El botón abre esta misma página en Chrome. -->
+  <section id="dentro-de-app" class="card alerta oculto">
+    <h2>Ábrela en Chrome</h2>
+    <p style="margin:0">Desde WhatsApp, Facebook o Instagram la descarga se pierde o no deja instalar.</p>
+    <a class="btn tinta" id="abrir-en-chrome" href="#">Abrir en Chrome</a>
+    <p class="nota">Si no funciona: toca los tres puntos <b>⋮</b> de arriba a la derecha y elige <b>«Abrir en el navegador»</b> o <b>«Abrir en Chrome»</b>.</p>
+  </section>
+
   <section id="android" class="card">
     <h2>📱 Android</h2>
-    <a class="btn" href="/sogataxi-conductor.apk" download>⬇ Descargar la aplicación</a>
-    <ol>
-      <li>Abre el archivo descargado <kbd>sogataxi-conductor.apk</kbd>.</li>
-      <li>Si el teléfono lo pide, permite <kbd>Instalar apps desconocidas</kbd> para el navegador o para Archivos.</li>
-      <li>Toca <kbd>Instalar</kbd> y luego <kbd>Abrir</kbd>.</li>
-      <li>Al entrar, permite la ubicación y elige <b>«Permitir todo el tiempo»</b> con <b>«Ubicación precisa»</b> activada. Permite también las <b>notificaciones</b> y resuelve lo que aparezca en «Falta permitir»: sin eso no llegan las carreras.</li>
+    <p class="marca"><span class="chip" id="marca-chip">Tu celular</span>
+      <label>¿No es tu marca?
+        <select id="marca-elegir">
+          <option value="general">Otra marca</option>
+          <option value="samsung">Samsung</option>
+          <option value="xiaomi">Xiaomi, Redmi o POCO</option>
+          <option value="motorola">Motorola</option>
+          <option value="huawei">Huawei u Honor</option>
+          <option value="oppo">Oppo, Realme u OnePlus</option>
+          <option value="tecno">Tecno, Infinix o itel</option>
+        </select>
+      </label>
+    </p>
+    <a class="btn" href="/sogataxi-conductor.apk" download>⬇ 1. Descargar la aplicación</a>
+    <ol class="pasos" start="2">
+      <li style="counter-increment:p 2">Toca <kbd>Abrir</kbd> en el aviso de la descarga, o abre <kbd>sogataxi-conductor.apk</kbd> desde <kbd>Descargas</kbd>.</li>
+      <li>Si sale <b>«No se permite instalar»</b> o <b>«apps desconocidas»</b>, toca <kbd>Configuración</kbd> y activa:
+        <div class="pantalla"><div class="t">Instalar apps desconocidas</div>
+          <div class="fila marcado"><span id="texto-fuente">Permitir de esta fuente</span><span class="interruptor"></span></div>
+          <div style="margin-top:8px" class="azul">← Vuelve atrás</div></div>
+        <p class="nota" id="extra-marca"></p>
+      </li>
+      <li>Toca <kbd>Instalar</kbd>. Si sale el aviso de <b>Play Protect</b>, toca <kbd>Más detalles</kbd> y luego <kbd>Instalar de todas formas</kbd>:
+        <div class="pantalla"><div class="t">App no verificada</div>
+          <div style="font-size:13px;opacity:.85">Play Protect no reconoce al desarrollador de esta app…</div>
+          <div style="text-align:right;margin-top:6px" class="azul">Más detalles ⌄</div>
+          <div class="op marcado">Instalar de todas formas</div>
+          <div class="op">Aceptar</div></div>
+        <p class="nota">Sale porque la aplicación aún no está en Play Store. Es la aplicación de SOGATAXI.</p>
+      </li>
+      <li>Toca <kbd>Abrir</kbd> y entra con tu cédula y tu código. La aplicación te va guiando, uno por uno, por los permisos que necesita: toca lo que te indique en cada paso.</li>
     </ol>
     <p class="nota">El GPS solo se envía con el turno abierto: al cerrarlo deja de enviarse.</p>
-    <p class="nota">Si Play Protect muestra un aviso, toca «Más detalles» → «Instalar de todas formas». La aplicación es de SOGATAXI y no está en la tienda.</p>
   </section>
 
   <section id="iphone" class="card">
@@ -99,10 +151,56 @@
       i.classList.add('oculto');
       otro.innerHTML = '<a href="#" id="mostrar">¿Tienes iPhone? Ver instrucciones</a>';
     }
+    if (android) guiarAndroid(ua);
     var m = document.getElementById('mostrar');
     if (m) m.addEventListener('click', function (e) {
       e.preventDefault(); a.classList.remove('oculto'); i.classList.remove('oculto'); otro.innerHTML = '';
     });
+
+    /* Instalación guiada (13/12/2026). */
+    function guiarAndroid(ua) {
+      // Dentro de otra app (WhatsApp, Facebook, Instagram…): a Chrome.
+      if (/FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|; wv\)/.test(ua)) {
+        document.getElementById('dentro-de-app').classList.remove('oculto');
+        document.getElementById('abrir-en-chrome').href = 'intent://' + location.host + location.pathname +
+          '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' +
+          encodeURIComponent(location.href) + ';end';
+      }
+      var EXTRA = {
+        samsung: 'En Samsung, si no deja ni con eso: Ajustes › Seguridad y privacidad › <b>Bloqueador automático</b> › desactívalo mientras instalas.',
+        xiaomi: 'En Xiaomi puede salir un análisis de seguridad con cuenta regresiva: espera y toca <b>«Instalar de todos modos»</b>.',
+        motorola: 'En Motorola la opción está en Configuración › Apps › Acceso especial › <b>Instalar apps desconocidas</b> › Chrome.',
+        huawei: 'En Huawei u Honor, si pide confirmar, toca <b>«Instalar de todas formas»</b>; la opción también está en Ajustes › Seguridad › Más ajustes › <b>Instalar apps de fuentes externas</b>.',
+        oppo: 'En Oppo o Realme, si pide la contraseña de tu cuenta para verificar, toca <b>«Instalar sin verificar»</b> o escríbela.',
+        tecno: 'En Tecno o Infinix, si sale «Instalación bloqueada», toca <b>Ajustes</b> y activa <b>«Permitir de esta fuente»</b>.',
+        general: '',
+      };
+      var NOMBRE = { samsung:'Samsung', xiaomi:'Xiaomi', motorola:'Motorola', huawei:'Huawei / Honor', oppo:'Oppo / Realme', tecno:'Tecno / Infinix' };
+      var elegir = document.getElementById('marca-elegir');
+      function mostrar(marca) {
+        document.getElementById('marca-chip').textContent = NOMBRE[marca] ? 'Tu celular: ' + NOMBRE[marca] : 'Tu celular';
+        document.getElementById('extra-marca').innerHTML = EXTRA[marca] || '';
+        elegir.value = marca;
+      }
+      function deModelo(m) {
+        if (/SAMSUNG|^SM-|Galaxy/i.test(m)) return 'samsung';
+        if (/Redmi|POCO|Xiaomi|^MI[ \d]|^M\d{4}[A-Z]|^2\d{3}[0-9A-Z]{4,}$/i.test(m)) return 'xiaomi';
+        if (/moto|motorola|^XT\d{4}/i.test(m)) return 'motorola';
+        if (/HUAWEI|HONOR|^[A-Z]{3}-[A-Z]{1,2}\d{2}/.test(m)) return 'huawei';
+        if (/OPPO|realme|OnePlus|^CPH\d|^RMX\d/i.test(m)) return 'oppo';
+        if (/TECNO|Infinix|itel/i.test(m)) return 'tecno';
+        return 'general';
+      }
+      elegir.addEventListener('change', function () { mostrar(elegir.value); });
+      mostrar(deModelo(ua));
+      // Chrome ya no pone el modelo en el user agent: se pide aparte.
+      if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+        navigator.userAgentData.getHighEntropyValues(['model']).then(function (d) {
+          var marca = deModelo(d.model || '');
+          if (marca !== 'general') mostrar(marca);
+        }).catch(function () {});
+      }
+    }
   })();
 </script>
 </body>

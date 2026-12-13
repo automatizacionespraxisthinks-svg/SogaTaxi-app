@@ -62,7 +62,8 @@ export function CancelarCarrera({
         type="button"
         onClick={() => setAbierta(true)}
         // Pequeño y al final (29/11/2026): es para emergencias y tiene sanción.
-        className="flex h-10 w-full items-center justify-center gap-1.5 text-base font-medium text-ink-muted underline-offset-2 active:underline"
+        // Gris, pero con borde (13/12/2026): que se encuentre cuando hace falta.
+        className="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg border-[1.5px] border-line-strong px-3 py-2 text-base font-medium text-ink-muted active:bg-surface-sunk"
       >
         <Ban className="size-4" />
         {yaLlego ? 'El cliente no aparece · tengo un problema' : 'No puedo ir · tengo un problema'}

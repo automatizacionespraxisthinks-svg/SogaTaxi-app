@@ -2,8 +2,6 @@ package co.sogataxi.conductor
 
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -30,12 +28,6 @@ fun ahoraMs(): Long = Clock.System.now().toEpochMilliseconds()
 /** Una fecha de la API («2026-11-25T14:03:00.000Z») en milisegundos; nulo si no se entiende. */
 fun instanteMs(iso: String?): Long? =
     iso?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() }
-
-/** HH:mm:ss, en la hora del teléfono. */
-fun horaDelDia(): String {
-    val t = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-    return "${dosDigitos(t.hour.toLong())}:${dosDigitos(t.minute.toLong())}:${dosDigitos(t.second.toLong())}"
-}
 
 /* ----------------------------------------------------------------- formato */
 

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
@@ -292,7 +293,16 @@ object Sesion {
         turno?.texto("plate")?.let { Prefs.placa = it }
         yo.objeto("driver")?.let { conductor ->
             conductor.texto("name")?.let { Prefs.conductor = it }
-            conductor.texto("code")?.let { Prefs.codigo = it }
+            conductor.texto("code")?.let { nuevo ->
+                // La oficina le cambió el código (13/12/2026): lo guardado sin
+                // enviar pasa al código nuevo; si no, quedaba huérfano para siempre.
+                val viejo = Prefs.codigo
+                if (viejo != null && viejo != nuevo) {
+                    Cola.cambiarDueno(viejo, nuevo)
+                    Campana.cambiarDueno(viejo, nuevo)
+                }
+                Prefs.codigo = nuevo
+            }
         }
 
         val fase = when {
@@ -652,12 +662,14 @@ object Sesion {
                         estadoCarrera = EstadoCarrera.ASSIGNED,
                         suspendidoHasta = hasta,
                         tituloDelAviso = "Estás suspendido",
-                        aviso = "Quedaste suspendido $minutos minutos por cancelar la carrera ${carrera.codigo} que ya habías aceptado. " +
+                        aviso = "Quedaste suspendido $minutos ${if (minutos == 1) "minuto" else "minutos"} por cancelar la carrera ${carrera.codigo} que ya habías aceptado. " +
                             "A las ${horaDelMensaje(hasta)} vuelves a recibir carreras solo.",
                     )
                 }
                 esperarFinDeSancion(hasta)
-                refrescar()
+                // Con el cambio de fase se desmonta la pantalla de la carrera y
+                // se cancelaba esta consulta: corre en la escena de la sesión.
+                refrescarLuego()
                 return null
             }
             cambiar { it.copy(fase = Fase.DISPONIBLE, carrera = null, estadoCarrera = EstadoCarrera.ASSIGNED) }
@@ -666,7 +678,7 @@ object Sesion {
                 if (motivo == "cliente_no_aparece") "Cancelaste la carrera ${carrera.codigo}. La oficina ya tiene el motivo."
                 else "Soltaste la carrera ${carrera.codigo}. Al cliente ya le estamos buscando otro taxi.",
             )
-            refrescar()
+            refrescarLuego()
             null
         } catch (e: Exception) {
             e.message
@@ -691,7 +703,12 @@ object Sesion {
      * Cambiar de conductor: no se puede con etapas sin enviar, porque
      * quedarían a nombre de quien sale.
      */
-    suspend fun salir(): String? {
+    suspend fun salir(): String? =
+        // Corre en la escena de la sesión (13/12/2026): desde el Menú, cerrar el
+        // turno desmonta la pantalla y cancelaba el cierre de sesión a medias.
+        escena.async { salirYa() }.await()
+
+    private suspend fun salirYa(): String? {
         Cola.vaciar()
         // Solo las etapas frenan el cambio (03/12/2026), como en la PWA: los
         // mensajes que el que sale no pudo enviar se borran más abajo.

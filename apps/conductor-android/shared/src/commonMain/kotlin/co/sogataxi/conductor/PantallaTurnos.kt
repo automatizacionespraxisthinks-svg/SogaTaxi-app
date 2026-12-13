@@ -1,5 +1,6 @@
 package co.sogataxi.conductor
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,7 +10,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,7 +24,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -104,7 +106,20 @@ private fun BotonDeLinea(texto: String, habilitado: Boolean = true, modifier: Mo
         enabled = habilitado,
         modifier = modifier.height(56.dp),
         shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.5.dp, if (habilitado) Marca.tinta else Marca.linea),
     ) { Text(texto, color = Marca.tinta, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2) }
+}
+
+/** «‹ Volver» y «✕ Cerrar» (13/12/2026): una pastilla con borde, siempre arriba. */
+@Composable
+private fun BotonDeSalida(texto: String, alPulsar: () -> Unit) {
+    OutlinedButton(
+        onClick = alPulsar,
+        modifier = Modifier.heightIn(min = 44.dp),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.5.dp, Marca.tinta),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+    ) { Text(texto, color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
 }
 
 /** El aviso en tinta que va arriba del puesto: «Estás de 2 en la cola». */
@@ -120,11 +135,11 @@ private fun AvisoEnTinta(titulo: String, texto: String) {
 @Composable
 internal fun Encabezado(titulo: String, alVolver: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(Marca.superficie).padding(horizontal = 6.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().background(Marca.superficie).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = alVolver) { Text("‹ Volver", color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-        Spacer(Modifier.width(4.dp))
+        BotonDeSalida("‹ Volver", alVolver)
+        Spacer(Modifier.width(10.dp))
         Text(titulo, color = Marca.tinta, fontSize = 19.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -237,11 +252,9 @@ fun MenuDelConductor(alCerrarTurno: () -> Unit) {
     var cambiarConductor by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(Marca.superficie).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Menú", color = Marca.tinta, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { Navegacion.ir(Vista.PRINCIPAL) }) {
-                Text("✕ Cerrar", color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            }
+            BotonDeSalida("✕ Cerrar") { Navegacion.ir(Vista.PRINCIPAL) }
         }
         error?.let { Text(it, color = Marca.rojo, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         OpcionDelMenu("🗺", "Taxis en el mapa") { Navegacion.ir(Vista.MAPA) }

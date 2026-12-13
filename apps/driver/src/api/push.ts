@@ -108,7 +108,15 @@ export async function enablePush(permiso?: Promise<NotificationPermission>): Pro
   // El servidor no tiene claves VAPID configuradas: no hay avisos que dar.
   if (!enabled || !publicKey) return 'no-soportado';
 
-  const registration = await navigator.serviceWorker.ready;
+  // Si el service worker no se registró (navegador dentro de otra app, modo
+  // privado), `ready` no termina nunca: con el plazo sale «error» y
+  // «Reintentar» en vez de «Activando los avisos…» para siempre (13/12/2026).
+  const registration = await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<never>((_, rechazar) =>
+      window.setTimeout(() => rechazar(new Error('El service worker no está listo')), 10_000),
+    ),
+  ]);
 
   // Si ya había una suscripción se reutiliza: volver a suscribirse genera un
   // endpoint nuevo y deja el anterior muerto en la base.

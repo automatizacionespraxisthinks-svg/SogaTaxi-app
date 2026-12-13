@@ -113,7 +113,11 @@ export function Encima({ titulo, onVolver, children }: { titulo: string; onVolve
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-canvas">
       <div className="flex items-center gap-2 bg-surface px-2 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] shadow-sm">
-        <button type="button" onClick={onVolver} className="rounded-md px-3 py-2 text-base font-bold text-ink">
+        <button
+          type="button"
+          onClick={onVolver}
+          className="rounded-full border-[1.5px] border-ink px-4 py-1.5 text-base font-bold text-ink active:bg-surface-sunk"
+        >
           ‹ Volver
         </button>
         <b className="text-lg text-ink">{titulo}</b>

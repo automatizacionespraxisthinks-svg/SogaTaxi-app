@@ -154,6 +154,14 @@ class TurnoService : Service(), AnfitrionDeTurno {
             return START_NOT_STICKY
         }
         if (Prefs.token == null) {
+            // Android exige entrar en primer plano tras `startForegroundService`,
+            // aunque sea para irse enseguida (13/12/2026); si no, cierra la app.
+            if (!motor.activo) runCatching {
+                ServiceCompat.startForeground(
+                    this, NOTIFICACION, notificacionDeTurno(),
+                    if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0,
+                )
+            }
             stopSelf()
             return START_NOT_STICKY
         }

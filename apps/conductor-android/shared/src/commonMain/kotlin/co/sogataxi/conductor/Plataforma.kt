@@ -23,9 +23,6 @@ interface Plataforma {
     /** «OPPO CPH2591», «iPhone 13»: queda registrado en la cuenta al entrar. */
     val dispositivo: String
 
-    /** «Android 14», «iOS 17.5». */
-    val sistema: String
-
     /**
      * El número de versión instalado, para avisar si hay una más nueva.
      * Nulo donde la app no se actualiza descargando un archivo.
@@ -115,9 +112,9 @@ interface Plataforma {
     fun abrirEnlace(enlace: String)
 
     /**
-     * Lleva a instalar la versión nueva. En Android es la ficha de SOGATAXI
-     * en Play Store (11/12/2026): la app ya no descarga el archivo de un
-     * enlace. Por defecto, el enlace que dice la oficina.
+     * Lleva a instalar la versión nueva. En Android, por donde se instaló
+     * (13/12/2026): la ficha de SOGATAXI en Play Store si vino de ahí, o el
+     * enlace de la descarga directa. Por defecto, el enlace que dice la oficina.
      */
     fun actualizar(enlace: String) = abrirEnlace(enlace)
     fun llamar(telefono: String)
@@ -153,6 +150,14 @@ class Requisito(
     val listo: Boolean,
     val detalle: String? = null,
     val accion: String = "Permitir",
+    /** Para el asistente de la primera vez (13/12/2026): un dibujo y qué tocar. */
+    val icono: String = "✅",
+    val instruccion: String? = null,
+    /** Lo que Android no deja comprobar (el inicio automático): el conductor confirma. */
+    val confirmarAMano: Boolean = false,
+    /** Se arregla solo, sin preguntar (el volumen de alarma): no es un paso del asistente. */
+    val automatico: Boolean = false,
+    /** Va al final: los permisos lo pasan como lambda tras el paréntesis. */
     val arreglar: (() -> Unit)? = null,
 )
 

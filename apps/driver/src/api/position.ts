@@ -69,7 +69,6 @@ export function watchPosition(options: {
   onError?: (message: string) => void;
   /** Cada cambio de estado de la ubicación, una vez por cambio. */
   onEstado?: (estado: EstadoDeUbicacion) => void;
-  onSent?: () => void;
   /** Cada lectura del GPS, también las que no toca enviar. */
   onPosition?: (point: { lat: number; lng: number }) => void;
   /**
@@ -115,7 +114,6 @@ export function watchPosition(options: {
         accuracyMeters: accuracyMeters ? Math.min(5000, Math.round(accuracyMeters)) : undefined,
         rideId,
       })
-      .then(() => options.onSent?.())
       .catch(() => {
         // Una posición perdida no se reintenta: la siguiente llega en
         // segundos y vale más que la vieja. Encolarlas llenaría la cola de

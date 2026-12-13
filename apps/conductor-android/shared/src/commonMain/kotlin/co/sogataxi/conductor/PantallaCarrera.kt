@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -256,13 +255,14 @@ fun PantallaCarrera(sesion: EstadoSesion) {
             }
             // Pequeño y al final (29/11/2026): es para emergencias y tiene sanción.
             if (estado != EstadoCarrera.IN_PROGRESS) {
-                TextButton(onClick = { cancelando = true }, modifier = Modifier.fillMaxWidth().height(44.dp)) {
-                    Text(
-                        if (estado == EstadoCarrera.DRIVER_ARRIVED) "El cliente no aparece · tengo un problema"
-                        else "No puedo ir · tengo un problema",
-                        color = Marca.apagado, fontSize = 15.sp,
-                    )
-                }
+                // Pequeño y gris, pero con borde (13/12/2026): que se encuentre cuando hace falta.
+                BotonPequeno(
+                    if (estado == EstadoCarrera.DRIVER_ARRIVED) "El cliente no aparece · tengo un problema"
+                    else "No puedo ir · tengo un problema",
+                    gris = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    alPulsar = { cancelando = true },
+                )
             }
         }
     }
@@ -312,7 +312,7 @@ private fun BotonDeEtapa(sesion: EstadoSesion, carrera: Carrera) {
     if (faltaMs > 0) {
         val s = faltaMs / 1000
         Text(
-            "Una carrera dura al menos ${sesion.minutosMinimos} minutos desde que sube el pasajero.",
+            "Una carrera dura al menos ${sesion.minutosMinimos} ${if (sesion.minutosMinimos == 1) "minuto" else "minutos"} desde que sube el pasajero.",
             color = Marca.apagado, fontSize = 14.sp,
         )
         Spacer(Modifier.height(8.dp))

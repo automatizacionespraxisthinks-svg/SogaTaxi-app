@@ -139,9 +139,9 @@ export function PrepararTelefono({
     detalle:
       ubicacion === 'negado'
         ? esIOS()
-          ? 'Está bloqueada. Abre Ajustes › Privacidad y seguridad › Localización, busca «SOGATAXI» o «Sitios web de Safari» y elige «Al usar la app».'
+          ? 'Está bloqueada. Abre Ajustes › Privacidad y seguridad › Localización, busca «Conductor» (de SOGATAXI) o «Sitios web de Safari» y elige «Al usar la app».'
           : instalada()
-            ? 'Está bloqueada. Mantén presionado el ícono de SOGATAXI › Información de la app › Permisos › Ubicación › Permitir.'
+            ? 'Está bloqueada. Mantén presionado el ícono «Conductor» de SOGATAXI › Información de la app › Permisos › Ubicación › Permitir.'
             : 'Está bloqueada. Toca el candado junto a la dirección de la página › Permisos › Ubicación › Permitir.'
         : 'Para ofrecerte las carreras que te quedan cerca.',
     accion:
@@ -161,7 +161,7 @@ export function PrepararTelefono({
       detalle:
         push === 'denegado'
           ? esIOS() && instalada()
-            ? 'Están bloqueados. Actívalos en Ajustes › Notificaciones › SOGATAXI.'
+            ? 'Están bloqueados. Actívalos en Ajustes › Notificaciones › Conductor.'
             : 'Están bloqueados. Actívalos en los ajustes del navegador para este sitio.'
           : push === 'requiere-instalar'
             ? 'En iPhone solo llegan con la aplicación instalada: haz primero el paso de instalar.'

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -56,7 +57,6 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
     override val apiEditable: Boolean = BuildConfig.API_EDITABLE
     override val depuracion: Boolean = BuildConfig.DEBUG
     override val dispositivo: String = "${Build.MANUFACTURER} ${Build.MODEL}"
-    override val sistema: String = "Android ${Build.VERSION.RELEASE}"
     override val versionDeLaApp: Int = BuildConfig.VERSION_CODE
 
     /* ---------------------------------------------------- almacenamiento */
@@ -181,18 +181,28 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             // Sin «arreglar», el botón pide el permiso; si Android ya no
             // muestra el diálogo (dos negativas), `rememberPedirPermisos` abre
             // los ajustes de la app.
-            Requisito("Ubicación", tienePermisoDeUbicacion(), detalle = "Para ofrecerte las carreras que te quedan cerca."),
+            Requisito(
+                "Ubicación", tienePermisoDeUbicacion(), detalle = "Para ofrecerte las carreras que te quedan cerca.",
+                icono = "📍", instruccion = "Va a salir un aviso de Android. Toca «Mientras la app está en uso».",
+            ),
             Requisito(
                 "Ubicación todo el tiempo", tieneUbicacionSiempre(),
                 detalle = "Elige «Permitir todo el tiempo»: así el GPS sigue con la app cerrada.",
+                icono = "🛰️",
+                instruccion = "Se abre la ubicación de SOGATAXI. Elige «Permitir todo el tiempo», deja activa " +
+                    "«Usar ubicación precisa» y vuelve con la flecha ← atrás.",
             ),
-            Requisito("GPS encendido", gps, detalle = "Enciende la ubicación del teléfono.", accion = "Encender") {
+            Requisito(
+                "GPS encendido", gps, detalle = "Enciende la ubicación del teléfono.", accion = "Encender",
+                icono = "📡", instruccion = "Se abre Ubicación. Activa «Usar ubicación» y vuelve con ← atrás.",
+            ) {
                 abrirAjuste(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
             },
             Requisito(
                 "Notificaciones",
                 NotificationManagerCompat.from(app).areNotificationsEnabled() && canalOfertas,
                 detalle = "Para que las ofertas suenen y se vean.",
+                icono = "🔔", instruccion = "Se abren las notificaciones de SOGATAXI. Activa «Permitir notificaciones» y vuelve con ← atrás.",
             ) {
                 abrirAjuste(
                     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -205,6 +215,7 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             Requisito(
                 "Volumen de alarma", volumenAlarma,
                 detalle = "Las ofertas suenan por la alarma: está en silencio.", accion = "Subir",
+                icono = "🔊", automatico = true,
             ) {
                 runCatching {
                     val audio = app.getSystemService(AudioManager::class.java)
@@ -218,6 +229,7 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             Requisito(
                 "Ofertas a pantalla completa", pantallaCompleta,
                 detalle = "La oferta aparece aunque el teléfono esté bloqueado.",
+                icono = "📲", instruccion = "Se abre Ajustes. Activa «Permitir notificaciones de pantalla completa» y vuelve con ← atrás.",
             ) {
                 if (Build.VERSION.SDK_INT >= 34) {
                     abrirAjuste(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, paquete))
@@ -231,8 +243,10 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
              */
             Requisito(
                 "Sin límite de batería", bateria,
-                detalle = "Busca SOGATAXI en la lista y elige «No optimizar» o «Sin restricciones».",
-                accion = "Abrir",
+                detalle = "Para que el teléfono no apague SOGATAXI cuando lo bloqueas. En la lista, elige «Sin restricciones».",
+                accion = "Abrir", icono = "🔋",
+                instruccion = "Se abre la lista de batería. Busca SOGATAXI, elige «Sin restricciones» o «No optimizar» " +
+                    "y vuelve con ← atrás. Si no aparece, toca «Todas las apps».",
             ) {
                 abrirAjuste(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), respaldo = ajustesDeLaApp)
             },
@@ -240,10 +254,35 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             Requisito(
                 "Botón flotante", flotante,
                 detalle = "Para ver tu puesto y volver a SOGATAXI desde cualquier aplicación.",
+                icono = "🟡", instruccion = "Se abre «Mostrar sobre otras apps». Activa SOGATAXI y vuelve con ← atrás.",
             ) {
                 abrirAjuste(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, paquete), respaldo = ajustesDeLaApp)
             },
-        )
+        ) + listOfNotNull(inicioAutomatico())
+    }
+
+    /**
+     * Inicio automático (13/12/2026): Xiaomi, Huawei, Oppo y Vivo cierran las
+     * apps que no lo tienen, aunque la batería esté sin límite. Cada marca lo
+     * tiene en un sitio propio y Android no deja saber si está activo: el
+     * conductor lo confirma. En las demás marcas no aparece.
+     */
+    private fun inicioAutomatico(): Requisito? {
+        val pantalla = PANTALLAS_DE_INICIO_AUTOMATICO.firstNotNullOfOrNull { (paquete, clase) ->
+            Intent().setComponent(ComponentName(paquete, clase))
+                .takeIf { app.packageManager.resolveActivity(it, 0) != null }
+        } ?: return null
+        return Requisito(
+            "Inicio automático", leer(INICIO_AUTOMATICO) != null,
+            detalle = "Para que el teléfono no cierre SOGATAXI por su cuenta.",
+            accion = "Abrir", icono = "🚀",
+            instruccion = "Se abre «Inicio automático». Activa SOGATAXI y vuelve con ← atrás. " +
+                "El teléfono no nos deja comprobarlo: al volver, toca «Ya lo activé».",
+            confirmarAMano = true,
+        ) {
+            abrirAjuste(pantalla)
+            guardar(INICIO_AUTOMATICO, "1")
+        }
     }
 
     private fun abrirAjuste(intent: Intent, respaldo: Intent? = null) {
@@ -413,21 +452,34 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
     }
 
     /**
-     * La versión nueva se instala desde Play Store (11/12/2026): se abre la
-     * ficha de la app en la tienda y, si el teléfono no la tiene, en el
-     * navegador. La de pruebas no está en la tienda: usa el enlace de la oficina.
+     * Lleva a instalar la versión nueva por donde se instaló esta (13/12/2026).
+     * Si vino de Play Store, a su ficha en la tienda (y, si el teléfono no
+     * tiene la tienda, en el navegador). Si se instaló con el APK de la
+     * descarga directa, al enlace que dice la oficina: mientras la app no esté
+     * en Play, mandar a la tienda dejaba al conductor sin cómo actualizar.
      */
     override fun actualizar(enlace: String) {
-        if (BuildConfig.DEBUG) return abrirEnlace(enlace)
+        if (BuildConfig.DEBUG || !instaladaDesdePlay()) return abrirEnlace(enlace)
         val ficha = "details?id=${app.packageName}"
         runCatching {
             app.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse("market://$ficha"))
-                    .setPackage("com.android.vending")
+                    .setPackage(PLAY_STORE)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }.onFailure { abrirEnlace("https://play.google.com/store/apps/$ficha") }
     }
+
+    /** Quién instaló la app; sin dato (instalada a mano o por adb), no es Play. */
+    private fun instaladaDesdePlay(): Boolean = runCatching {
+        val instalador = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            app.packageManager.getInstallerPackageName(app.packageName)
+        }
+        instalador == PLAY_STORE
+    }.getOrDefault(false)
 
     /** Llamar al cliente: abre el marcador con el número, sin pedir permiso de llamadas. */
     override fun llamar(telefono: String) {
@@ -462,6 +514,22 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
     companion object {
         /** El 1 es el turno; el 3 y el 4, los avisos (`Avisos` en el código común). */
         private const val NOTIFICACION_OFERTA = 2
+        /** La tienda de Google: quien la instaló desde ahí, se actualiza por ahí. */
+        private const val PLAY_STORE = "com.android.vending"
+        /** Ya abrió el inicio automático (no se puede comprobar si lo activó). */
+        private const val INICIO_AUTOMATICO = "inicioAutomaticoAbierto"
+        /** Dónde tiene cada marca el inicio automático; los paquetes van en `<queries>` del manifiesto. */
+        private val PANTALLAS_DE_INICIO_AUTOMATICO = listOf(
+            "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+            "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            "com.huawei.systemmanager" to "com.huawei.systemmanager.optimize.process.ProtectActivity",
+            "com.hihonor.systemmanager" to "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+            "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+            "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
+            "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+            "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+        )
     }
 }
 

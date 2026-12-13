@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Colores de packages/ui/src/styles/tokens.css: tinta #141414 y
          amarillo #FBD31A. -->
     <style name="Theme.SogaTaxi" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">#141414</item>
         <item name="android:navigationBarColor">#141414</item>
         <item name="android:windowBackground">@android:color/white</item>
+        <!-- Tema claro siempre (13/12/2026): Xiaomi, Samsung y otros oscurecen
+             las apps por su cuenta con el «modo oscuro» del teléfono y los
+             botones y letras se pierden. -->
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
     </style>
 </resources>

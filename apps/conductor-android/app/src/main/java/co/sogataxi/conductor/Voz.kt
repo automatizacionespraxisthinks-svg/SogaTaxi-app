@@ -33,32 +33,44 @@ object Voz {
         if (motor != null) return
         val app = context.applicationContext
         runCatching {
-            motor = TextToSpeech(app) { estado ->
-                val tts = motor
-                if (estado != TextToSpeech.SUCCESS || tts == null) {
-                    Diagnostico.evento("El teléfono no tiene voz para las ofertas")
-                    soltar()
-                    return@TextToSpeech
-                }
-                // Español de Colombia; si no está, el de Estados Unidos o el que haya.
-                val idioma = listOf(Locale("es", "CO"), Locale("es", "US"), Locale("es", "MX"), Locale("es", "ES"), Locale("es"))
-                    .firstOrNull { tts.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
-                if (idioma == null) {
-                    Diagnostico.evento("El teléfono no tiene voz en español")
-                    soltar()
-                    return@TextToSpeech
-                }
-                tts.language = idioma
-                tts.setAudioAttributes(comoAlarma)
-                tts.setSpeechRate(0.95f)
-                lista = true
-                pendiente?.let { decirAhora(it) }
-                pendiente = null
+            // Algunos teléfonos avisan el resultado dentro del mismo constructor,
+            // cuando `motor` todavía no tiene la instancia (13/12/2026): antes eso
+            // dejaba guardado un motor muerto y la voz no volvía en todo el turno.
+            var enEspera: Int? = null
+            var creado: TextToSpeech? = null
+            creado = TextToSpeech(app) { estado ->
+                val tts = creado
+                if (tts == null) enEspera = estado else alIniciar(tts, estado)
             }
+            motor = creado
+            enEspera?.let { alIniciar(creado, it) }
         }.onFailure {
             Diagnostico.evento("No arrancó la voz: ${it.javaClass.simpleName}")
             soltar()
         }
+    }
+
+    private fun alIniciar(tts: TextToSpeech, estado: Int) {
+        if (motor !== tts) return
+        if (estado != TextToSpeech.SUCCESS) {
+            Diagnostico.evento("El teléfono no tiene voz para las ofertas")
+            soltar()
+            return
+        }
+        // Español de Colombia; si no está, el de Estados Unidos o el que haya.
+        val idioma = listOf("es-CO", "es-US", "es-MX", "es-ES", "es").map(Locale::forLanguageTag)
+            .firstOrNull { tts.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
+        if (idioma == null) {
+            Diagnostico.evento("El teléfono no tiene voz en español")
+            soltar()
+            return
+        }
+        tts.language = idioma
+        tts.setAudioAttributes(comoAlarma)
+        tts.setSpeechRate(0.95f)
+        lista = true
+        pendiente?.let { decirAhora(it) }
+        pendiente = null
     }
 
     fun decir(context: Context, frase: String) {

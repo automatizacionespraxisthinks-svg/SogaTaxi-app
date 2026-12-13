@@ -41,7 +41,8 @@ private class Archivos(private val contexto: Context) : WebViewClient() {
         val url = pedido.url
         if (url.host != ORIGEN) return WebResourceResponse("text/plain", "utf-8", 403, "Prohibido", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         val ruta = android.net.Uri.decode(url.path.orEmpty()).trimStart('/')
-        if (ruta.contains("..")) return null
+        // Con null el WebView la buscaba en la red (13/12/2026): se niega aquí.
+        if (ruta.contains("..")) return WebResourceResponse("text/plain", "utf-8", 403, "Prohibido", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         val tipo = TIPOS[ruta.substringAfterLast('.', "")] ?: "application/octet-stream"
         val archivo = "mapa/$ruta"
         return try {

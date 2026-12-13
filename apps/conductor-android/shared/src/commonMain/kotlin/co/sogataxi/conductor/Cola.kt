@@ -167,6 +167,13 @@ object Cola {
     fun etapasDelConductor(acciones: List<Accion> = pendientes()): Int =
         acciones.count { (it.dueno == null || it.dueno == Prefs.codigo) && it.ruta != Mensajes.RUTA }
 
+    /** La oficina le cambió el código al conductor: lo suyo sigue siendo suyo. */
+    fun cambiarDueno(viejo: String, nuevo: String) {
+        val todas = pendientes()
+        if (todas.none { it.dueno == viejo }) return
+        guardar(todas.map { if (it.dueno == viejo) it.copy(dueno = nuevo) else it })
+    }
+
     /** Al cambiar de conductor: lo que dejó el que sale, igual que `clearQueueOf` en la PWA. */
     fun olvidarDe(codigo: String) {
         val todas = pendientes()

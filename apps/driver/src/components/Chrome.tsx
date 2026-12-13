@@ -60,7 +60,9 @@ export function TopStatus({
   return (
     <header
       className={cn(
-        'flex h-12 shrink-0 items-center justify-between gap-3 border-b border-transparent px-4 transition-colors duration-300',
+        // En la app instalada de iPhone la página empieza bajo el reloj y la muesca
+        // (13/12/2026): el relleno de arriba deja ese espacio. En Android vale 0.
+        'flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-3 border-b border-transparent px-4 pt-[env(safe-area-inset-top)] transition-colors duration-300',
         franja ?? 'franja-marca bg-ink',
       )}
     >
@@ -94,7 +96,7 @@ export function TopStatus({
 
       {/* La franja de la red y el aviso van apilados, no uno encima del otro:
           antes el aviso tapaba «Sin conexión». */}
-      <div className="pointer-events-none absolute inset-x-0 top-12 z-30 flex flex-col">
+      <div className="pointer-events-none absolute inset-x-0 top-[calc(3rem+env(safe-area-inset-top))] z-30 flex flex-col">
         <AnimatePresence>
           {franjaDeRed ? (
             <motion.div
@@ -228,8 +230,10 @@ export function Screen({ children, className }: { children: ReactNode; className
  * Es un panel blanco con las esquinas de arriba redondeadas a 22 px.
  */
 export function ActionBar({ children }: { children: ReactNode }) {
+  // Tope de 60 % del alto (13/12/2026): en celulares pequeños o con la letra
+  // grande, la barra tapaba toda la pantalla. Si no cabe, se desliza por dentro.
   return (
-    <div className="shrink-0 space-y-2.5 rounded-t-[22px] border-t border-transparent bg-surface px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4">
+    <div className="max-h-[60dvh] shrink-0 space-y-2.5 overflow-y-auto overscroll-contain rounded-t-[22px] border-t border-transparent bg-surface px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4">
       {children}
     </div>
   );

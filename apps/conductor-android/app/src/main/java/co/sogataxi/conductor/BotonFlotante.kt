@@ -336,11 +336,16 @@ class BotonFlotante(private val contexto: Context) {
         private val logo: Bitmap? = runCatching { BitmapFactory.decodeResource(resources, R.drawable.ic_launcher_logo) }.getOrNull()
         private val pintura = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val recorte = Path()
+        // Se reusan en cada dibujo: crear objetos en onDraw hace trabajar de más al recolector.
+        private val origen = Rect()
+        private val destino = RectF()
+        private val pastilla = RectF()
         private val letras = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
-            textSize = 13f * context.resources.displayMetrics.scaledDensity
+            // 13 sp, respetando el tamaño de letra del teléfono.
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13f, context.resources.displayMetrics)
         }
         private var estado = Estado("Disponible", VERDE)
         val anchoPx = (84 * d).toInt()
@@ -377,7 +382,9 @@ class BotonFlotante(private val contexto: Context) {
                 recorte.addCircle(cx, cy, r, Path.Direction.CW)
                 canvas.save()
                 canvas.clipPath(recorte)
-                canvas.drawBitmap(it, Rect(0, 0, it.width, it.height), RectF(cx - mitad, cy - mitad, cx + mitad, cy + mitad), pintura)
+                origen.set(0, 0, it.width, it.height)
+                destino.set(cx - mitad, cy - mitad, cx + mitad, cy + mitad)
+                canvas.drawBitmap(it, origen, destino, pintura)
                 canvas.restore()
             }
             // La pastilla con el texto, montada sobre el borde de abajo.
@@ -386,7 +393,8 @@ class BotonFlotante(private val contexto: Context) {
             val arriba = cy + radio - 8 * d
             val abajo = arriba + 20 * d
             pintura.color = estado.color
-            canvas.drawRoundRect(RectF(cx - medio, arriba, cx + medio, abajo), 10 * d, 10 * d, pintura)
+            pastilla.set(cx - medio, arriba, cx + medio, abajo)
+            canvas.drawRoundRect(pastilla, 10 * d, 10 * d, pintura)
             canvas.drawText(estado.texto, cx, abajo - 6 * d, letras)
         }
     }

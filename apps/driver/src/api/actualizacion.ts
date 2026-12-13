@@ -15,10 +15,16 @@ export function vigilarActualizaciones(alHaberVersionNueva: () => void): () => v
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return () => {};
 
   // La primera instalación también cambia de controlador; eso no es una
-  // versión nueva y recargar ahí sería un parpadeo sin sentido.
-  const habiaControlador = Boolean(navigator.serviceWorker.controller);
+  // versión nueva y recargar ahí sería un parpadeo sin sentido. Solo se salta
+  // ese primer cambio (13/12/2026): antes, si la app abría sin service worker,
+  // ninguna versión nueva llegaba en toda la sesión.
+  let primeraInstalacion = !navigator.serviceWorker.controller;
   const alCambiar = () => {
-    if (habiaControlador) alHaberVersionNueva();
+    if (primeraInstalacion) {
+      primeraInstalacion = false;
+      return;
+    }
+    alHaberVersionNueva();
   };
   navigator.serviceWorker.addEventListener('controllerchange', alCambiar);
 

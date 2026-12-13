@@ -28,7 +28,10 @@
 @import '@fontsource/atkinson-hyperlegible/700.css';
 
 :root {
-  color-scheme: light;
+  /* «only light» (13/12/2026): Chrome y Samsung Internet no oscurecen la
+     página por su cuenta cuando el celular está en tema oscuro; antes
+     cambiaban el color de botones y letras y se perdían. */
+  color-scheme: only light;
 
   /* ------------------------------------------------- 1. Paleta de marca
      Muestreada del logo de SogaTaxi. Contraste según WCAG 2.1: 4,5:1 para

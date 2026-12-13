@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, MapPin, Users, X } from 'lucide-react';
 import { formatDistance } from '@tax/shared';
@@ -62,16 +62,19 @@ export function Oferta({
   useEffect(() => {
     const frase = fraseDeLaOferta(offer);
     let callar: (() => void) | undefined;
+    let segunda: number | undefined;
     const primera = window.setTimeout(() => decir(frase), 1_200);
     const repetir = window.setTimeout(() => {
       if (offer.expiresAt - Date.now() < 2_000) return;
       navigator.vibrate?.([160, 100, 300]);
       callar = sonarOferta();
-      window.setTimeout(() => decir(frase), 1_200);
+      segunda = window.setTimeout(() => decir(frase), 1_200);
     }, 5_000);
     return () => {
       window.clearTimeout(primera);
       window.clearTimeout(repetir);
+      // Si se contestó entre los 5 y los 6,2 s, la voz no dice la oferta ya contestada.
+      window.clearTimeout(segunda);
       callar?.();
       try {
         window.speechSynthesis?.cancel();
@@ -83,17 +86,21 @@ export function Oferta({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offer.code]);
 
+  // `onExpire` cambia en cada repintado de App: va en una referencia para no
+  // reiniciar el contador cada vez (13/12/2026).
+  const alVencer = useRef(onExpire);
+  alVencer.current = onExpire;
   useEffect(() => {
     const id = window.setInterval(() => {
       const next = Math.max(0, Math.round((offer.expiresAt - Date.now()) / 1000));
       setRemaining(next);
       if (next === 0) {
         window.clearInterval(id);
-        onExpire();
+        alVencer.current();
       }
     }, 250);
     return () => window.clearInterval(id);
-  }, [offer.expiresAt, onExpire]);
+  }, [offer.expiresAt]);
 
   const urgent = remaining <= 10;
 
@@ -142,7 +149,7 @@ export function Oferta({
         <p className="text-lg text-ink">
           {offer.turno
             ? `${remaining} ${remaining === 1 ? 'segundo' : 'segundos'} para aceptar`
-            : `${remaining} segundos. Gana el primero que acepte`}
+            : `${remaining} ${remaining === 1 ? 'segundo' : 'segundos'}. Gana el primero que acepte`}
         </p>
 
         <AddressBlock
@@ -158,8 +165,6 @@ export function Oferta({
           <Chip icon={<Users className="size-3.5" />}>
             {offer.passengers} {offer.passengers === 1 ? 'pasajero' : 'pasajeros'}
           </Chip>
-          {/* La oferta del socket no trae la zona: sin ella, un chip vacío. */}
-          {offer.zoneName ? <Chip>{offer.zoneName}</Chip> : null}
           {offer.barrio ? <Chip>Barrio {offer.barrio}</Chip> : null}
         </div>
 
@@ -203,7 +208,8 @@ export function Oferta({
         <button
           type="button"
           onClick={onReject}
-          className="flex h-10 w-full items-center justify-center gap-1.5 text-base font-medium text-ink-muted underline-offset-2 active:underline"
+          // Con borde (13/12/2026): se reconoce como botón, y «Aceptar» sigue resaltando más.
+          className="flex h-12 w-full items-center justify-center gap-1.5 rounded-lg border-[1.5px] border-ink bg-surface text-base font-bold text-ink active:bg-surface-sunk"
         >
           <X className="size-4" />
           Rechazar

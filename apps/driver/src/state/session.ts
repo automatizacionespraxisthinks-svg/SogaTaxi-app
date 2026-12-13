@@ -74,7 +74,6 @@ export interface OfferedRide {
   passengers: number;
   vehicleType: VehicleType;
   notes?: string;
-  zoneName?: string;
   /** La carrera ya dio una vuelta completa sin conductor (21/11/2026). */
   urgente?: boolean;
   /**

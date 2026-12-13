@@ -1,10 +1,12 @@
 package co.sogataxi.conductor
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -27,7 +30,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -44,6 +46,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -110,7 +114,7 @@ private fun CasillasDelCodigo(valor: String, alCambiar: (String) -> Unit) {
  * en el mismo campo. No se deja nada escrito de la vez anterior, como la PWA.
  */
 @Composable
-fun PantallaAcceso(sesion: EstadoSesion) {
+fun PantallaAcceso() {
     val escena = rememberCoroutineScope()
     var api by remember { mutableStateOf(Prefs.apiBase) }
     var codigo by remember { mutableStateOf("") }
@@ -173,6 +177,16 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
     val versionNueva by Actualizacion.flujo.collectAsState()
     val hayQueActualizar = versionNueva?.obligatoria == true
 
+    // La primera vez, los permisos uno por uno a pantalla completa (13/12/2026).
+    var conAsistente by remember { mutableStateOf(asistentePendiente()) }
+    if (conAsistente) {
+        AsistenteDePermisos {
+            conAsistente = false
+            refresco++
+        }
+        return
+    }
+
     Columna {
         Text("Fuera de turno", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Marca.tinta)
         Text("Abre el turno para empezar a recibir carreras.", color = Marca.apagado, fontSize = 18.sp)
@@ -186,7 +200,7 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
         )
         error?.let { Text(it, color = Marca.rojo) }
         if (hayQueActualizar) {
-            Text("Esta versión de la app ya no sirve. Toca «Actualizar» arriba, actualízala en Play Store y vuelve a entrar.", color = Marca.rojo)
+            Text("Esta versión de la app ya no sirve. Toca «Actualizar» arriba, instala la versión nueva y vuelve a entrar.", color = Marca.rojo)
         }
         // Fuera de turno llegan los papeles de todos sus carros; el servidor solo mira el elegido.
         val bloqueado = sesion.documentos.any { it.bloquea && (it.placa == null || it.placa.equals(placa, ignoreCase = true)) }
@@ -212,10 +226,15 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
             "El GPS solo se registra con el turno abierto. Al cerrarlo deja de enviarse tu posición.",
             color = Marca.apagado, fontSize = 14.sp,
         )
-        CambiarConductor()
-        TextButton(onClick = { plataforma.abrirEnlace(ENLACE_DE_PRIVACIDAD) }) {
-            Text("Política de privacidad", color = Marca.apagado)
+        // Lo que se toca y no es la acción principal va con borde (13/12/2026).
+        Column(
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("OTRAS OPCIONES", color = Marca.apagado, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            CambiarConductor()
         }
+        EnlaceSubrayado("Política de privacidad") { plataforma.abrirEnlace(ENLACE_DE_PRIVACIDAD) }
     }
 }
 
@@ -262,9 +281,33 @@ fun PlacasPermitidas(elegida: String, alElegir: (String) -> Unit) {
 private fun CambiarConductor() {
     val escena = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
+    var preguntando by remember { mutableStateOf(false) }
+    var enviando by remember { mutableStateOf(false) }
     error?.let { Text(it, color = Marca.rojo) }
-    TextButton(onClick = { escena.launch { error = Sesion.salir() } }) {
-        Text("Cambiar de conductor en este celular", color = Marca.apagado)
+    if (!preguntando) {
+        BotonSecundario("👤  Cambiar de conductor") { preguntando = true }
+        return
+    }
+    // Antes cerraba la sesión de una vez; ahora pregunta, como en el menú ☰.
+    Column(
+        Modifier.fillMaxWidth().background(Marca.superficie, RoundedCornerShape(14.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("¿Cambiar de conductor?", color = Marca.tinta, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Se cierra tu sesión en este celular. El otro conductor entra con su cédula y su código de acceso.",
+            color = Marca.tinta, fontSize = 16.sp,
+        )
+        BotonTinta("Sí, cambiar", habilitado = !enviando) {
+            enviando = true
+            error = null
+            escena.launch {
+                error = Sesion.salir()
+                enviando = false
+                if (error != null) preguntando = false
+            }
+        }
+        BotonSecundario("No, volver", habilitado = !enviando) { preguntando = false }
     }
 }
 
@@ -415,9 +458,7 @@ private fun PrincipalEnTurno(sesion: EstadoSesion) {
                 if (sinPermiso && !rojoCerrado) {
                     BotonGrande("Permitir ubicación") { pedirPermisos() }
                 } else if (sinPermiso) {
-                    TextButton(onClick = { rojoCerrado = false }) {
-                        Text("Ver cómo activarla", color = Marca.tinta, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
+                    BotonSecundario("Ver cómo activarla") { rojoCerrado = false }
                 }
                 DuracionDelTurno(sesion.turnoDesde)
             }
@@ -565,11 +606,52 @@ fun BotonGrande(texto: String, habilitado: Boolean = true, verde: Boolean = fals
     ) { Text(texto, fontSize = if (verde) 24.sp else 20.sp, fontWeight = FontWeight.Bold) }
 }
 
+/**
+ * Un enlace para leer algo fuera de la app (la política de privacidad):
+ * subrayado, para que no se confunda con un botón ni con texto suelto.
+ */
+@Composable
+fun EnlaceSubrayado(texto: String, alPulsar: () -> Unit) {
+    Text(
+        texto,
+        color = Marca.apagado, fontSize = 15.sp,
+        textDecoration = TextDecoration.Underline,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = alPulsar).padding(vertical = 10.dp),
+    )
+}
+
+/**
+ * Lo que se puede tocar pero pesa poco (13/12/2026): con borde, siempre
+ * reconocible como botón. Gris para lo que no debe llamar la atención.
+ */
+@Composable
+fun BotonPequeno(texto: String, gris: Boolean = false, habilitado: Boolean = true, modifier: Modifier = Modifier, alPulsar: () -> Unit) {
+    OutlinedButton(
+        onClick = alPulsar,
+        enabled = habilitado,
+        modifier = modifier.heightIn(min = 44.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.5.dp, if (gris) Marca.linea else Marca.tinta),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(
+            texto,
+            color = if (gris) Marca.apagado else Marca.tinta,
+            fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+        )
+    }
+}
+
 @Composable
 fun BotonSecundario(texto: String, habilitado: Boolean = true, alPulsar: () -> Unit) {
+    // Esquinas de 12 y borde de tinta, como «Tomar una pausa» (13/12/2026):
+    // antes unos eran redondos y otros cuadrados en la misma pantalla.
     OutlinedButton(
         onClick = alPulsar,
         enabled = habilitado,
         modifier = Modifier.fillMaxWidth().height(56.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.5.dp, if (habilitado) Marca.tinta else Marca.linea),
     ) { Text(texto, color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
 }

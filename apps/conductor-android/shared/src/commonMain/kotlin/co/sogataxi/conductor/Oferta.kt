@@ -195,7 +195,9 @@ object Ofertas {
      */
     fun mostrar(oferta: OfertaDeCarrera): Boolean {
         if (contestada(oferta)) return false
-        val antes = actual.value
+        // Una carrera de verdad reemplaza a la de prueba de «Revisar mi teléfono»
+        // (13/12/2026): antes se descartaba y el conductor la perdía.
+        val antes = actual.value?.takeUnless { it.prueba && !oferta.prueba }
         // Otra carrera mientras hay una en pantalla: se queda la primera, como
         // en la PWA. Antes la segunda la tapaba sin que el conductor la viera irse.
         if (antes != null && antes.rideId != oferta.rideId) return false

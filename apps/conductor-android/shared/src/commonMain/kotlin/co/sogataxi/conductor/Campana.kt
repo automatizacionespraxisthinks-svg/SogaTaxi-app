@@ -84,6 +84,13 @@ object Campana {
         enviar()
     }
 
+    /** La oficina le cambió el código al conductor: el aviso guardado sigue siendo suyo. */
+    fun cambiarDueno(viejo: String, nuevo: String) {
+        val partes = Prefs.campana?.split("|") ?: return
+        if (partes.getOrNull(2) != viejo) return
+        Prefs.campana = listOf(partes[0], partes[1], nuevo).joinToString("|")
+    }
+
     /** Al cerrar la sesión deja de verse; lo pendiente sale cuando su dueño vuelva a entrar. */
     fun olvidar() {
         envio?.cancel()

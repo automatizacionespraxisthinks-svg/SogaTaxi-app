@@ -41,7 +41,11 @@ export function FranjaDeMensaje({ mensaje, puedeResponder, onAbrir }: { mensaje:
       <p className="text-caption font-medium text-[var(--tone-ink)]">Mensaje de la oficina · {hora(mensaje.enviadoEn)}</p>
       <p className="whitespace-pre-wrap break-words text-lg leading-snug text-ink">{mensaje.texto}</p>
       {puedeResponder ? <RespuestasRapidas onElegir={responder} /> : null}
-      <button type="button" onClick={onAbrir} className="block w-full py-1 text-center text-base font-semibold text-[var(--tone-ink)] underline">
+      <button
+        type="button"
+        onClick={onAbrir}
+        className="block w-full rounded-lg border-[1.5px] border-[var(--tone-ink)] py-2.5 text-center text-base font-semibold text-[var(--tone-ink)]"
+      >
         Abrir mensajes
       </button>
     </section>
@@ -176,7 +180,11 @@ function Globo({ m }: { m: MensajeEnPantalla }) {
         {m.estado === 'fallido' ? (
           <p className="mt-1 text-caption font-medium text-danger">
             No se envió: {m.motivo}{' '}
-            <button type="button" className="underline" onClick={() => m.clientId && descartarFallido(m.clientId)}>
+            <button
+              type="button"
+              className="ml-1 rounded-md border border-line-strong px-2 py-0.5 text-ink-muted"
+              onClick={() => m.clientId && descartarFallido(m.clientId)}
+            >
               Quitar
             </button>
           </p>

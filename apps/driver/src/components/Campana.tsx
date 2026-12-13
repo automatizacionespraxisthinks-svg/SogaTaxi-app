@@ -57,7 +57,7 @@ export function BotonDeCampana() {
         {marcada ? <span className="absolute right-1 top-1 size-1.5 rounded-full bg-on-ink" /> : null}
       </button>
       {aviso ? (
-        <div role="status" className="fixed inset-x-0 top-16 z-50 mx-auto w-fit rounded-full bg-ink px-4 py-2 text-small font-semibold text-on-ink shadow-lg">
+        <div role="status" className="fixed inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-50 mx-auto w-fit rounded-full bg-ink px-4 py-2 text-sm font-semibold text-on-ink shadow-lg">
           {SIN_AVISOS}
         </div>
       ) : null}

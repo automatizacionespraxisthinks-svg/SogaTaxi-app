@@ -90,7 +90,6 @@ class PlataformaIos(
     private val enPantalla = AvisosEnPantalla()
 
     override val dispositivo: String = "Apple ${UIDevice.currentDevice.model}"
-    override val sistema: String = "iOS ${UIDevice.currentDevice.systemVersion}"
 
     /** En iPhone no hay archivo que descargar: no se avisa de versiones. */
     override val versionDeLaApp: Int? = null

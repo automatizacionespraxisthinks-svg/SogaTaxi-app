@@ -94,7 +94,6 @@ fun Letrero(
     texto: String? = null,
     accion: String? = null,
     alPulsar: () -> Unit = {},
-    contenido: (@Composable () -> Unit)? = null,
 ) {
     // Con un texto largo el botón va debajo: al lado le dejaba al texto media
     // tarjeta y el letrero crecía a ocho líneas.
@@ -112,7 +111,6 @@ fun Letrero(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(titulo, color = Marca.tinta, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp)
             texto?.let { Text(it, color = Marca.tinta.copy(alpha = 0.78f), fontSize = 14.sp, lineHeight = 19.sp) }
-            contenido?.invoke()
             if (accion != null && botonDebajo) {
                 Spacer(Modifier.height(6.dp))
                 BotonCorto(accion, alPulsar = alPulsar)

@@ -2,7 +2,7 @@ import { AvisosDeDocumentos, type AvisoDeDocumentos, type ExcepcionDeDocumentos 
 import { motion } from 'motion/react';
 import { BellOff, BellRing, Coffee, LogOut, Map as MapIcon, MapPin, MapPinOff, Play, Radar, X } from 'lucide-react';
 import { formatDuration, type TurnoDelConductor } from '@tax/shared';
-import { BloqueDeTurno, CorregirDireccion, OtrosBarrios, cambiarTurno, useTurnosAlDia } from '../components/Turnos';
+import { BloqueDeTurno, CorregirDireccion, Encima, OtrosBarrios, cambiarTurno, useTurnosAlDia } from '../components/Turnos';
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Button, Field, Input, StatusPill, cn, transition } from '@tax/ui';
 import { ActionBar, DataRow, Screen } from '../components/Chrome';
@@ -16,7 +16,26 @@ import { PlacasPermitidas } from '../components/PlacasPermitidas';
 import { PrepararTelefono, usePermisoDeUbicacion } from '../components/PrepararTelefono';
 
 // El mapa trae MapLibre (1 MB): se carga solo al abrirlo.
-const TaxisEnElMapa = lazy(() => import('../components/TaxisEnElMapa').then((m) => ({ default: m.TaxisEnElMapa })));
+// Si no carga (sin señal, o una versión nueva ya borró la vieja), sale un
+// aviso con «Recargar» en vez de tumbar toda la app (13/12/2026).
+const TaxisEnElMapa = lazy(() =>
+  import('../components/TaxisEnElMapa')
+    .then((m) => ({ default: m.TaxisEnElMapa }))
+    .catch(() => ({ default: MapaNoDisponible })),
+);
+
+function MapaNoDisponible({ onVolver }: { onVolver: () => void }) {
+  return (
+    <Encima titulo="Taxis conectados" onVolver={onVolver}>
+      <div className="flex flex-col gap-4 p-5 text-center">
+        <p className="text-lg text-ink">No se pudo abrir el mapa. Revisa la señal y recarga.</p>
+        <Button variant="outline" size="touch" onClick={() => window.location.reload()}>
+          Recargar
+        </Button>
+      </div>
+    </Encima>
+  );
+}
 
 /**
  * Tres estados de espera en una sola pantalla: fuera de turno, disponible y en
@@ -235,7 +254,7 @@ export function Turno({
           {sinPermiso && !avisoALaVista ? (
             <button
               type="button"
-              className="text-base font-semibold text-on-brand underline underline-offset-4"
+              className="rounded-lg border-[1.5px] border-current px-4 py-2 text-base font-semibold text-on-brand"
               onClick={() => setAvisoCerrado(null)}
             >
               Ver cómo activarla
@@ -444,7 +463,7 @@ function pasosParaActivar(): string[] {
       'Abre Ajustes del iPhone y entra a «Privacidad y seguridad» › «Localización».',
       'Revisa que «Localización» esté encendida.',
       instalada()
-        ? 'En la lista busca «SOGATAXI» (o «Sitios web de Safari») y elige «Al usar la app».'
+        ? 'En la lista busca «Conductor» (de SOGATAXI) (o «Sitios web de Safari») y elige «Al usar la app».'
         : 'En la lista busca «Sitios web de Safari» y elige «Al usar la app».',
       'Vuelve aquí y toca «Ya la activé».',
     ];
@@ -452,7 +471,7 @@ function pasosParaActivar(): string[] {
   return [
     'Revisa que la ubicación del teléfono esté encendida.',
     instalada()
-      ? 'Mantén presionado el ícono de SOGATAXI › «Información de la app» › «Permisos» › «Ubicación» › «Permitir».'
+      ? 'Mantén presionado el ícono «Conductor» de SOGATAXI › «Información de la app» › «Permisos» › «Ubicación» › «Permitir».'
       : 'Toca el candado junto a la dirección de la página › «Permisos» › «Ubicación» › «Permitir».',
     'Vuelve aquí y toca «Ya la activé».',
   ];
@@ -544,7 +563,7 @@ function AvisoPush({ estado, onActivar }: { estado: PushState; onActivar: () => 
        */
       texto:
         esIOS() && instalada()
-          ? 'Los avisos están bloqueados. Actívalos en Ajustes › Notificaciones › SOGATAXI.'
+          ? 'Los avisos están bloqueados. Actívalos en Ajustes › Notificaciones › Conductor.'
           : 'Los avisos están bloqueados en este teléfono. Actívalos en los ajustes del navegador para este sitio.',
     },
     'requiere-instalar': {

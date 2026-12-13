@@ -64,7 +64,8 @@ export function CambiosDelCelular({
 
   // Van en la barra de acciones, que es blanca también con el turno abierto.
   const boton = cn(
-    'flex h-12 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line-strong bg-surface px-2',
+    // Pueden partirse en dos renglones (13/12/2026): con letra grande se montaban.
+    'flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2 py-1.5 text-center leading-tight',
     'text-base font-semibold text-ink transition-colors duration-150 ease-[var(--ease-standard)] active:bg-surface-sunk',
   );
 
