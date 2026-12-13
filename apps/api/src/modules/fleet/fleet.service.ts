@@ -997,6 +997,23 @@ export class FleetService {
    * confunda con esta. La de la oficina (por días) cierra el turno y no entra
    * aquí.
    */
+  /**
+   * La versión de la app que trae cada llamada a `/me` (13/12/2026). Antes solo
+   * se guardaba al entrar, y quien actualizaba sin volver a entrar seguía
+   * contando como atrasado en el panel.
+   */
+  async anotarVersionDeLaApp(deviceId: string, version: number): Promise<void> {
+    await this.db
+      .update(driverDevices)
+      .set({ appVersion: version })
+      .where(
+        and(
+          eq(driverDevices.id, deviceId),
+          or(isNull(driverDevices.appVersion), sql`${driverDevices.appVersion} <> ${version}`),
+        ),
+      );
+  }
+
   async reactivarSancionesCumplidas(soloDe?: string): Promise<number> {
     // Con `soloDe`, solo ese conductor: lo usa `/me` (03/12/2026) para que la
     // app, que pregunta justo al cumplirse la hora, no lo vea todavía en

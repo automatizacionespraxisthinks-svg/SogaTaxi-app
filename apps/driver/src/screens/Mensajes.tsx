@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, Check, CloudOff, MessageSquare, Send, X } from 'lucide-react';
 import { MENSAJE_MAX, RESPUESTAS_RAPIDAS, formatDateTime, formatTime, type Mensaje, type RespuestaRapida } from '@tax/shared';
 import { cn } from '@tax/ui';
@@ -39,7 +39,7 @@ export function FranjaDeMensaje({ mensaje, puedeResponder, onAbrir }: { mensaje:
   return (
     <section className="tone-info shrink-0 space-y-3 border-b border-[var(--tone-line)] bg-[var(--tone-bg)] px-4 py-3" aria-live="polite">
       <p className="text-caption font-medium text-[var(--tone-ink)]">Mensaje de la oficina · {hora(mensaje.enviadoEn)}</p>
-      <p className="whitespace-pre-wrap break-words text-lg leading-snug text-ink">{mensaje.texto}</p>
+      <p className="whitespace-pre-wrap break-words text-lg leading-snug text-ink"><ConEnlaces texto={mensaje.texto} /></p>
       {puedeResponder ? <RespuestasRapidas onElegir={responder} /> : null}
       <button
         type="button"
@@ -164,7 +164,7 @@ function Globo({ m }: { m: MensajeEnPantalla }) {
   return (
     <div className={cn('flex', mio ? 'justify-end' : 'justify-start')}>
       <div className={cn('max-w-[85%] rounded-xl px-3 py-2', mio ? 'bg-[var(--brand-tint)]' : 'bg-surface shadow-sm')}>
-        <p className="whitespace-pre-wrap break-words text-lg leading-snug text-ink">{m.texto}</p>
+        <p className="whitespace-pre-wrap break-words text-lg leading-snug text-ink"><ConEnlaces texto={m.texto} /></p>
         <p className="tnum mt-0.5 flex flex-wrap items-center gap-1 text-caption text-ink-muted">
           {mio ? null : 'Oficina · '}
           {hora(m.enviadoEn)}
@@ -192,4 +192,37 @@ function Globo({ m }: { m: MensajeEnPantalla }) {
       </div>
     </div>
   );
+}
+
+/** Lo que en un mensaje es un enlace: desde http(s):// hasta el primer espacio. */
+const ENLACE = /https?:\/\/[^\s<>"]+/g;
+
+/**
+ * Los enlaces de un mensaje se pueden tocar (13/12/2026): la oficina mandaba
+ * el de la descarga de la app y el conductor lo veía, pero no podía abrirlo.
+ * React escapa el texto: aquí solo se arma un <a> con lo que ya es un enlace.
+ */
+function ConEnlaces({ texto }: { texto: string }) {
+  const partes: ReactNode[] = [];
+  let desde = 0;
+  for (const hallado of texto.matchAll(ENLACE)) {
+    // El punto o la coma que cierran la frase no son parte del enlace.
+    const enlace = hallado[0].replace(/[.,;:!?)»]+$/, '');
+    const inicio = hallado.index ?? 0;
+    partes.push(texto.slice(desde, inicio));
+    partes.push(
+      <a
+        key={inicio}
+        href={enlace}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-bold underline underline-offset-2"
+      >
+        {enlace}
+      </a>,
+    );
+    desde = inicio + enlace.length;
+  }
+  partes.push(texto.slice(desde));
+  return <>{partes}</>;
 }

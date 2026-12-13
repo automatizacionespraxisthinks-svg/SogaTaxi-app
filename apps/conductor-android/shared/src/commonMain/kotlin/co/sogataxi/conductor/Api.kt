@@ -49,6 +49,8 @@ object Api {
 
     private fun cabeceras(): MutableMap<String, String> = mutableMapOf("accept" to "application/json").apply {
         Prefs.token?.let { put("authorization", "Bearer $it") }
+        // Para que el panel sepa quién ya actualizó (13/12/2026).
+        plataforma.versionDeLaApp?.let { put("x-app-version", it.toString()) }
     }
 
     private suspend fun enviar(

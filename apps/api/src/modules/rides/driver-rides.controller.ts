@@ -128,6 +128,12 @@ export class DriverRidesController {
     // vencida con el turno todavía en pausa y se quedaba en «En pausa»
     // mientras el despacho ya le mandaba ofertas.
     await this.fleet.reactivarSancionesCumplidas(driver.id).catch(() => 0);
+    // La app Android dice su versión en cada vuelta (13/12/2026): así el panel
+    // sabe quién ya actualizó aunque no haya vuelto a entrar.
+    const version = Number(request.headers['x-app-version']);
+    if (Number.isInteger(version) && version > 0 && version < 1_000_000) {
+      await this.fleet.anotarVersionDeLaApp(driver.deviceId, version).catch(() => undefined);
+    }
 
     const [session, shift, totals, documentos, suspendidoHasta] = await Promise.all([
       this.rides.driverSession(driver.id),

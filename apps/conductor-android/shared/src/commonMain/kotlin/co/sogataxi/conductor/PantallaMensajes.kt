@@ -1,5 +1,12 @@
 package co.sogataxi.conductor
 
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -143,7 +150,7 @@ fun FranjaDeMensaje(mensaje: Mensaje, puedeResponder: Boolean, alAbrir: () -> Un
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Mensaje de la oficina · ${horaDelMensaje(mensaje.enviadoEn)}", color = Marca.tinta.copy(alpha = 0.75f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text(mensaje.texto, color = Marca.tinta, fontSize = 19.sp, lineHeight = 24.sp, maxLines = 6)
+        Text(conEnlaces(mensaje.texto), color = Marca.tinta, fontSize = 19.sp, lineHeight = 24.sp, maxLines = 6)
         if (puedeResponder) {
             RespuestasRapidas { rapida ->
                 // Contestar es haberlo leído.
@@ -251,7 +258,7 @@ private fun Globo(m: Mensaje) {
                 .background(if (m.deLaOficina) Marca.superficie else Marca.doradoClaro, RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text(m.texto, color = Marca.tinta, fontSize = 18.sp, lineHeight = 23.sp)
+            Text(conEnlaces(m.texto), color = Marca.tinta, fontSize = 18.sp, lineHeight = 23.sp)
             Text(
                 when {
                     m.deLaOficina -> "Oficina · ${horaDelMensaje(m.enviadoEn)}"
@@ -270,5 +277,34 @@ private fun Globo(m: Mensaje) {
                 BotonPequeno("Quitar", gris = true) { Mensajes.descartarFallido(m.id) }
             }
         }
+    }
+}
+
+/** Lo que en un mensaje es un enlace: desde http(s):// hasta el primer espacio. */
+private val ENLACE = Regex("""https?://[^\s<>"]+""")
+
+/**
+ * Los enlaces de un mensaje se pueden tocar (13/12/2026): la oficina mandaba
+ * el de la descarga de la app y el conductor lo veía, pero no podía abrirlo.
+ * Van subrayados, como los demás enlaces de la app, y abren el navegador.
+ */
+@Composable
+private fun conEnlaces(texto: String): AnnotatedString = remember(texto) {
+    buildAnnotatedString {
+        var desde = 0
+        for (hallado in ENLACE.findAll(texto)) {
+            // El punto o la coma que cierran la frase no son parte del enlace.
+            val enlace = hallado.value.trimEnd('.', ',', ';', ':', '!', '?', ')', '»')
+            val inicio = hallado.range.first
+            append(texto.substring(desde, inicio))
+            withLink(
+                LinkAnnotation.Clickable(
+                    tag = "enlace",
+                    styles = TextLinkStyles(SpanStyle(fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline)),
+                ) { plataforma.abrirEnlace(enlace) },
+            ) { append(enlace) }
+            desde = inicio + enlace.length
+        }
+        append(texto.substring(desde))
     }
 }

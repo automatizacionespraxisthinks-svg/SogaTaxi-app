@@ -16,11 +16,24 @@
   ul{padding-left:22px}
   .fecha{color:#545A60;font-size:15px}
   .caja{background:#fff;border-radius:14px;padding:14px 16px;margin:14px 0}
+  .actualizar{display:none;background:#FFF7D1;border:2px solid #141414;border-radius:14px;padding:16px;margin:4px 0 18px}
+  .actualizar b{display:block;font-size:19px;margin-bottom:4px}
+  .actualizar a{display:block;margin-top:12px;background:#FBD31A;color:#141414;text-align:center;font-weight:700;font-size:18px;padding:14px;border-radius:12px;text-decoration:none}
 </style>
 </head>
 <body>
 <header><b>SOGATAXI · Conductor</b></header>
 <main>
+  <!-- Para la app 0.9.0 (13/12/2026): su «Actualizar» abre Play Store, donde la
+       app todavía no está, y este es el único enlace de esa versión que abre
+       una página nuestra. Solo sale en Android. Quitarlo cuando ningún
+       conductor siga en la 0.9.0, y antes de publicar en Play Store. -->
+  <div class="actualizar" id="actualizar">
+    <b>¿La app de SOGATAXI no se deja actualizar?</b>
+    Baja aquí la versión nueva. Se instala encima de la que tienes, sin perder tu sesión.
+    <a href="/descargar.html">⬇ Descargar la versión nueva</a>
+  </div>
+
   <h1>Política de privacidad</h1>
   <p class="fecha">Vigente desde el 11 de diciembre de 2026.</p>
 
@@ -78,5 +91,8 @@
   <h2>9. Cambios a esta política</h2>
   <p>Si la política cambia, la nueva versión se publicará en esta misma página con su fecha.</p>
 </main>
+<script>
+  if (/Android/i.test(navigator.userAgent)) document.getElementById('actualizar').style.display = 'block';
+</script>
 </body>
 </html>

@@ -447,7 +447,7 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
         try {
             app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(enlace)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
-            mensajeBreve("No hay una app para abrir el mapa")
+            mensajeBreve("No hay una app para abrirlo")
         }
     }
 
