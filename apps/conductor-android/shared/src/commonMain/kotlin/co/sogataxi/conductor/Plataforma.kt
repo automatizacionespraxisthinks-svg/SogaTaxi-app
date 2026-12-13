@@ -117,6 +117,9 @@ interface Plataforma {
      * enlace de la descarga directa. Por defecto, el enlace que dice la oficina.
      */
     fun actualizar(enlace: String) = abrirEnlace(enlace)
+
+    /** Si la app ya tiene permiso para instalar su versión nueva (descarga directa). */
+    fun puedeInstalarActualizaciones(): Boolean = true
     fun llamar(telefono: String)
     fun mensajeBreve(texto: String)
 

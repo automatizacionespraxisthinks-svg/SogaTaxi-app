@@ -103,6 +103,11 @@
             android:name=".AccionOfertaReceiver"
             android:exported="false" />
 
+        <!-- El resultado del instalador de Android al actualizar la app (13/12/2026). -->
+        <receiver
+            android:name=".InstaladorReceiver"
+            android:exported="false" />
+
         <!-- Retoma el turno al prender el celular o al actualizar la app (04/12/2026). -->
         <receiver
             android:name=".ArranqueReceiver"

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Solo el APK de la descarga directa (13/12/2026): con este permiso la app
+  descarga su versión nueva y abre el instalador de Android. El paquete de
+  Play Store no lo lleva: allá las actualizaciones las da la tienda.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+</manifest>

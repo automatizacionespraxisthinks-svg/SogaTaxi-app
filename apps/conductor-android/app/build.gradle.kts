@@ -42,8 +42,29 @@ android {
         // Sube en cada APK que se entrega: es el número que la app compara
         // con el de la API (APP_ANDROID_VERSION_CODE) para avisar que hay
         // una versión nueva.
-        versionCode = 22
-        versionName = "0.9.1"
+        versionCode = 23
+        versionName = "0.9.2"
+    }
+
+    /*
+     * Dos tiendas, el mismo código (13/12/2026):
+     *  - «directa»: el APK de conductor.sogataxi.praxisia.org. Se actualiza sola
+     *    desde la app: descarga la versión nueva y abre el instalador de Android.
+     *  - «play»: el paquete para Play Store. Google no deja que una app de la
+     *    tienda se instale actualizaciones por fuera, así que esta no pide ese
+     *    permiso y su «Actualizar» lleva a la ficha de la tienda.
+     * El permiso de instalar va solo en `src/directa/AndroidManifest.xml`.
+     */
+    flavorDimensions += "tienda"
+    productFlavors {
+        create("directa") {
+            dimension = "tienda"
+            buildConfigField("boolean", "INSTALA_SOLA", "true")
+        }
+        create("play") {
+            dimension = "tienda"
+            buildConfigField("boolean", "INSTALA_SOLA", "false")
+        }
     }
 
     buildTypes {

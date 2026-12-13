@@ -146,23 +146,33 @@ volver a entrar.
 4. Compilar:
 
    ```powershell
-   cd apps\conductor-android; .\gradlew.bat :app:assembleRelease
+   cd apps\conductor-android; .\gradlew.bat :app:assembleDirectaRelease :app:bundlePlayRelease
    ```
 
-   Sale `app\build\outputs\apk\release\app-release.apk`, firmado. Sin
-   `keystore.properties` sale `app-release-unsigned.apk`, que no se instala.
+   Hay dos versiones de la app (13/12/2026), con el mismo código:
+
+   - **directa**: `app\build\outputs\apk\directa\release\app-directa-release.apk`,
+     el APK de la descarga directa. Se actualiza sola: al tocar «Actualizar»
+     descarga la versión nueva y abre el instalador de Android.
+   - **play**: `app\build\outputs\bundle\playRelease\app-play-release.aab`,
+     el paquete para Play Store. No pide permiso de instalar: allá las
+     actualizaciones las da la tienda.
+
+   Sin `keystore.properties` salen sin firmar y no se instalan.
 
 Antes de compilar la versión final hay que poner el dominio de producción en
 `API_BASE` de `release` (`app/build.gradle.kts`).
 
 ## Publicar una versión nueva
 
-La app no pasa por una tienda, así que ella misma avisa cuando hay versión
-nueva. El conductor ve una franja «Hay una versión nueva» con el botón
-**Actualizar**, que abre la descarga.
+La app avisa sola cuando hay versión nueva: pregunta al abrirse y cada cinco
+minutos con la app en pantalla. El conductor ve una franja «Hay una versión
+nueva» con el botón **Actualizar**. En la versión directa, la app la descarga y
+Android pregunta «¿Quieres actualizar?»; la primera vez pide permitir que
+SOGATAXI instale apps, y al volver sigue sola.
 
 1. Subir `versionCode` (y `versionName`) en `app/build.gradle.kts`.
-2. Compilar firmada (`:app:assembleRelease`).
+2. Compilar firmada (`:app:assembleDirectaRelease`; para Play, `:app:bundlePlayRelease`).
 3. Subir el APK a una dirección HTTPS. Lo más simple es dejarlo junto a la
    PWA del conductor.
 4. En el entorno de la API, poner el número y el enlace, y redesplegar:

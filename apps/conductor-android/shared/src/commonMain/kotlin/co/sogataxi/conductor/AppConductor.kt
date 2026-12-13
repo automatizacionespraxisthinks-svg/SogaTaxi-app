@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
@@ -104,6 +105,17 @@ private fun Raiz() {
             Mensajes.cargar()
             alinearTurno(Sesion.flujo.value.fase, Diagnostico.flujo.value.turnoDesde != null)
             Actualizacion.revisar()
+        }
+        Actualizacion.alVolver()
+    }
+
+    // Con la app en pantalla también se pregunta cada cinco minutos (13/12/2026):
+    // quien la deja abierta todo el turno se entera igual de una versión nueva.
+    val ciclo = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(Actualizacion.CON_LA_APP_ABIERTA_MS)
+            if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED)) Actualizacion.revisar()
         }
     }
 
@@ -316,6 +328,7 @@ private fun Cabecera(sesion: EstadoSesion, servicio: Boolean, sinLeer: Int?, alA
  */
 @Composable
 private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?) {
+    val descargaActual by Actualizacion.flujoDeDescarga.collectAsState()
     val enCarrera = sesion.fase == Fase.CARRERA
     val version = versionNueva?.takeIf { !enCarrera }
     // Con turno abierto solo cuentan los papeles del conductor y los del carro
@@ -348,14 +361,24 @@ private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?) {
             )
         }
         version?.let {
+            // Mientras baja e instala, el letrero dice cómo va y el botón no se
+            // repite (13/12/2026): antes no se sabía si el toque había servido.
+            val descarga = descargaActual
+            val ocupado = descarga is Descarga.Bajando || descarga == Descarga.Instalando
             Letrero(
                 if (it.obligatoria) Tono.CRITICO else Tono.EXITO,
                 titulo = if (it.obligatoria) "Actualiza la app para abrir turno" else "Hay una versión nueva",
-                texto = listOfNotNull(
-                    it.nombre?.let { nombre -> "Versión $nombre." },
-                    if (it.obligatoria) "La que tienes ya no funciona con la oficina." else "Instálala cuando estés sin carrera.",
-                ).joinToString(" "),
-                accion = "Actualizar",
+                texto = when (descarga) {
+                    is Descarga.Bajando -> "Descargando la versión nueva" + (descarga.porciento?.let { p -> "… $p %" } ?: "…")
+                    Descarga.Instalando -> "Android te pregunta si quieres actualizar: toca «Actualizar» o «Instalar»."
+                    Descarga.FaltaPermiso -> "Activa «Permitir de esta fuente» para SOGATAXI y vuelve: la instalación sigue sola."
+                    is Descarga.Fallo -> descarga.texto
+                    Descarga.Quieta -> listOfNotNull(
+                        it.nombre?.let { nombre -> "Versión $nombre." },
+                        if (it.obligatoria) "La que tienes ya no funciona con la oficina." else "Instálala cuando estés sin carrera.",
+                    ).joinToString(" ")
+                },
+                accion = if (ocupado) null else "Actualizar",
                 alPulsar = { plataforma.actualizar(it.enlace) },
             )
         }

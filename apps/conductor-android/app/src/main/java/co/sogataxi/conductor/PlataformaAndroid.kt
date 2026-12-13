@@ -459,6 +459,9 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
      * en Play, mandar a la tienda dejaba al conductor sin cómo actualizar.
      */
     override fun actualizar(enlace: String) {
+        // El APK de la descarga directa se instala solo (13/12/2026); el de Play
+        // Store, o una copia que vino de la tienda, va a la ficha de la tienda.
+        if (BuildConfig.INSTALA_SOLA && !instaladaDesdePlay()) return Instalador.instalar(app, enlace)
         if (BuildConfig.DEBUG || !instaladaDesdePlay()) return abrirEnlace(enlace)
         val ficha = "details?id=${app.packageName}"
         runCatching {
@@ -469,6 +472,8 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             )
         }.onFailure { abrirEnlace("https://play.google.com/store/apps/$ficha") }
     }
+
+    override fun puedeInstalarActualizaciones(): Boolean = Instalador.puedeInstalar(app)
 
     /** Quién instaló la app; sin dato (instalada a mano o por adb), no es Play. */
     private fun instaladaDesdePlay(): Boolean = runCatching {

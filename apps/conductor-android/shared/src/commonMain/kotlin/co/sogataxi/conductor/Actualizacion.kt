@@ -13,6 +13,18 @@ data class VersionNueva(
     val obligatoria: Boolean,
 )
 
+/** Cómo va la instalación que la app hace sola (descarga directa, 13/12/2026). */
+sealed interface Descarga {
+    data object Quieta : Descarga
+    /** Bajando el APK; de 0 a 100, o nulo si el servidor no dice el tamaño. */
+    data class Bajando(val porciento: Int?) : Descarga
+    /** Ya se abrió el instalador de Android: falta que el conductor toque «Actualizar». */
+    data object Instalando : Descarga
+    /** Android pide permitir que SOGATAXI instale actualizaciones. */
+    data object FaltaPermiso : Descarga
+    data class Fallo(val texto: String) : Descarga
+}
+
 /**
  * El aviso de versión nueva.
  *
@@ -28,8 +40,35 @@ object Actualizacion {
     private val estado = MutableStateFlow<VersionNueva?>(null)
     val flujo: StateFlow<VersionNueva?> = estado
 
-    /** Con cada vuelta a la app se pregunta, pero no más de una vez cada media hora. */
-    private const val CADA_MS = 30 * 60_000L
+    private val descarga = MutableStateFlow<Descarga>(Descarga.Quieta)
+    val flujoDeDescarga: StateFlow<Descarga> = descarga
+
+    /** Lo dice la plataforma mientras baja e instala. */
+    fun marcar(nueva: Descarga) {
+        descarga.value = nueva
+    }
+
+    /**
+     * Al volver a la app: si se fue a dar el permiso de instalar y ya lo dio,
+     * la instalación sigue sola, sin volver a tocar «Actualizar».
+     */
+    fun alVolver() {
+        val version = estado.value ?: return
+        if (descarga.value == Descarga.FaltaPermiso && plataforma.puedeInstalarActualizaciones()) {
+            plataforma.actualizar(version.enlace)
+        }
+        // Si cerró el instalador sin actualizar, el botón vuelve a servir.
+        if (descarga.value == Descarga.Instalando) descarga.value = Descarga.Quieta
+    }
+
+    /**
+     * Se pregunta cada vez que el conductor vuelve a la app y cada pocos minutos
+     * con ella en pantalla (13/12/2026): antes era una vez cada media hora y el
+     * aviso de una versión obligatoria tardaba en salir. El minuto de espera
+     * solo evita preguntar dos veces seguidas al entrar y salir rápido.
+     */
+    private const val CADA_MS = 60_000L
+    const val CON_LA_APP_ABIERTA_MS = 5 * 60_000L
     private var revisadoEn = 0L
 
     suspend fun revisar() {
