@@ -1,4 +1,4 @@
-import { Controller, Get, Header } from '@nestjs/common';
+import { Controller, Get, Header, Headers } from '@nestjs/common';
 import { loadEnv } from './config/env';
 
 /** Lo que la app del conductor necesita para saber si hay una versión más nueva. */
@@ -38,6 +38,25 @@ export function versionPublicada(env: {
 }
 
 /**
+ * La indicación para las apps de antes de la 0.9.3 (13/12/2026).
+ *
+ * En la 0.9.0, «Actualizar» abre Play Store, donde la app todavía no está, y
+ * se queda en «Reintentar». Esa versión no se puede cambiar, pero sí pinta en
+ * su aviso el nombre de la versión que le da el servidor: ahí va dónde tocar.
+ * Su único enlace a una página nuestra es «Política de privacidad», que ofrece
+ * la descarga en Android. Desde la 0.9.3 la app dice su versión
+ * (`x-app-version`) y recibe el nombre limpio. Quitar cuando nadie siga en la
+ * 0.9.0.
+ */
+export const INDICACION_PARA_APPS_VIEJAS =
+  'Si «Actualizar» abre Play Store y no deja, baja hasta el final de esta pantalla y toca «Política de privacidad»';
+
+export function versionParaLaApp(publicada: VersionDeLaApp, versionDeLaApp: string | undefined): VersionDeLaApp {
+  if (versionDeLaApp || !publicada.versionName) return publicada;
+  return { ...publicada, versionName: `${publicada.versionName}. ${INDICACION_PARA_APPS_VIEJAS}` };
+}
+
+/**
  * Pública a propósito: la app la consulta también antes de entrar, y no dice
  * nada que no se vea instalando el APK.
  */
@@ -47,7 +66,9 @@ export class AppConductorController {
 
   @Get('conductor-android')
   @Header('cache-control', 'public, max-age=300')
-  conductorAndroid(): VersionDeLaApp {
-    return this.version;
+  // La respuesta cambia según la versión que diga la app.
+  @Header('vary', 'x-app-version')
+  conductorAndroid(@Headers('x-app-version') versionDeLaApp?: string): VersionDeLaApp {
+    return versionParaLaApp(this.version, versionDeLaApp);
   }
 }

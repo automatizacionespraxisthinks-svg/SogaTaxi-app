@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { versionPublicada } from '../app-conductor.controller';
+import { INDICACION_PARA_APPS_VIEJAS, versionParaLaApp, versionPublicada } from '../app-conductor.controller';
 import { validarEnv } from '../config/env';
 
 const NADA = { versionCode: null, versionName: null, url: null, minVersionCode: null };
@@ -29,6 +29,16 @@ describe('versión publicada de la app del conductor', () => {
     });
   });
 
+  it('a las apps que no dicen su versión (antes de la 0.9.3) les explica dónde tocar (13/12/2026)', () => {
+    const publicada = versionPublicada({
+      APP_ANDROID_VERSION_CODE: 24,
+      APP_ANDROID_VERSION_NAME: '0.9.3',
+      APP_ANDROID_URL: 'https://conductor.sogataxi.co/sogataxi.apk',
+    });
+    expect(versionParaLaApp(publicada, undefined).versionName).toBe(`0.9.3. ${INDICACION_PARA_APPS_VIEJAS}`);
+    expect(versionParaLaApp(publicada, '24').versionName).toBe('0.9.3');
+    expect(versionParaLaApp(versionPublicada({}), undefined)).toEqual(NADA);
+  });
 });
 
 describe('el enlace de descarga en el entorno', () => {
