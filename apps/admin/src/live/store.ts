@@ -87,6 +87,15 @@ function subscribe(listener: Listener) {
   return () => listeners.delete(listener);
 }
 
+/**
+ * El estado en vivo de este momento, sin suscribirse (14/12/2026): para quien
+ * solo lo necesita al pasar algo (un aviso, un clic) y no debe volver a
+ * dibujarse con cada movimiento de los taxis.
+ */
+export function leerLive(): LiveState {
+  return state;
+}
+
 export function useLive<T>(selector: (snapshot: LiveState) => T): T {
   return useSyncExternalStore(
     subscribe,

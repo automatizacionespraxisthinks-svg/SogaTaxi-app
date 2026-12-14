@@ -1196,9 +1196,9 @@ export class RidesService {
     if (!tieneNomenclatura(texto)) return null;
     // Lo aprendido de los conductores también, sin cliente: solo con nomenclatura.
     // Lo guardado por la oficina primero, como al crear la carrera (11/12/2026).
-    const fijada = await this.fijadas.buscar(texto);
+    // Las dos se preguntan a la vez (14/12/2026); manda la de la oficina.
+    const [fijada, aprendida] = await Promise.all([this.fijadas.buscar(texto), this.aprendidas.buscar(texto, null)]);
     if (fijada) return { point: fijada.point, direccion: `${texto} (guardada por la oficina)` };
-    const aprendida = await this.aprendidas.buscar(texto, null);
     if (aprendida) return { point: aprendida.point, direccion: `${texto} (donde se ha recogido ${aprendida.veces} veces)` };
     /*
      * El mismo orden que al crear la carrera (07/12/2026): si el texto nombra
@@ -1221,8 +1221,8 @@ export class RidesService {
    * municipio: la carrera no se podría crear ahí.
    */
   async direccionParaLaOficina(point: Point): Promise<{ direccion: string | null; fuera: string | null }> {
-    const { direccion, municipio } = await this.geocoding.direccionDe(point);
-    const cobertura = await this.geocoding.cobertura(point);
+    // A la vez (14/12/2026): no depende una de la otra.
+    const [{ direccion, municipio }, cobertura] = await Promise.all([this.geocoding.direccionDe(point), this.geocoding.cobertura(point)]);
     return { direccion: cobertura.dentro ? direccion : null, fuera: cobertura.dentro ? null : (cobertura.municipio ?? municipio ?? 'otro municipio') };
   }
 
@@ -1269,7 +1269,12 @@ export class RidesService {
       .limit(1);
     if (!cliente) return null;
 
-    const ultimas = await this.db
+    /*
+     * Las cuatro consultas van a la vez (14/12/2026): no dependen una de otra,
+     * y en fila hacían esperar a la operadora la suma de las cuatro.
+     */
+    const [ultimas, [cuenta], activas, reservas] = await Promise.all([
+      this.db
       .select({
         texto: rides.pickupText,
         referencia: rides.pickupReference,
@@ -1280,7 +1285,35 @@ export class RidesService {
       .from(rides)
       .where(eq(rides.customerId, cliente.id))
       .orderBy(desc(rides.createdAt))
-      .limit(40);
+      .limit(40),
+      this.db
+        .select({
+          carreras: sql<number>`count(*)::int`,
+          canceladas: sql<number>`count(*) filter (where ${rides.status} = 'CANCELLED')::int`,
+        })
+        .from(rides)
+        .where(eq(rides.customerId, cliente.id)),
+      this.db
+        .select({
+          id: rides.id,
+          code: rides.code,
+          status: rides.status,
+          recogida: rides.pickupText,
+          driverId: rides.driverId,
+          etaMinutes: rides.etaMinutes,
+          creada: rides.createdAt,
+        })
+        .from(rides)
+        .where(and(eq(rides.customerId, cliente.id), inArray(rides.status, [...OPEN_RIDE_STATUSES])))
+        .orderBy(desc(rides.createdAt))
+        .limit(MAX_CARRERAS_ACTIVAS),
+      this.db
+        .select({ id: rides.id, code: rides.code, recogida: rides.pickupText, para: rides.scheduledFor })
+        .from(rides)
+        .where(and(eq(rides.customerId, cliente.id), eq(rides.status, 'SCHEDULED')))
+        .orderBy(rides.scheduledFor)
+        .limit(MAX_CARRERAS_ACTIVAS),
+    ]);
 
     // La misma dirección escrita dos veces es una sola sugerencia.
     const porTexto = new Map<string, { texto: string; referencia: string | null; punto: Point | null; veces: number }>();
@@ -1298,34 +1331,6 @@ export class RidesService {
         veces: 1,
       });
     }
-    const [cuenta] = await this.db
-      .select({
-        carreras: sql<number>`count(*)::int`,
-        canceladas: sql<number>`count(*) filter (where ${rides.status} = 'CANCELLED')::int`,
-      })
-      .from(rides)
-      .where(eq(rides.customerId, cliente.id));
-    const activas = await this.db
-      .select({
-        id: rides.id,
-        code: rides.code,
-        status: rides.status,
-        recogida: rides.pickupText,
-        driverId: rides.driverId,
-        etaMinutes: rides.etaMinutes,
-        creada: rides.createdAt,
-      })
-      .from(rides)
-      .where(and(eq(rides.customerId, cliente.id), inArray(rides.status, [...OPEN_RIDE_STATUSES])))
-      .orderBy(desc(rides.createdAt))
-      .limit(MAX_CARRERAS_ACTIVAS);
-
-    const reservas = await this.db
-      .select({ id: rides.id, code: rides.code, recogida: rides.pickupText, para: rides.scheduledFor })
-      .from(rides)
-      .where(and(eq(rides.customerId, cliente.id), eq(rides.status, 'SCHEDULED')))
-      .orderBy(rides.scheduledFor)
-      .limit(MAX_CARRERAS_ACTIVAS);
 
     return {
       nombre: cliente.name,

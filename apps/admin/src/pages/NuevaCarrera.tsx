@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import {
@@ -14,7 +14,7 @@ import {
   Radar,
   UserCheck,
 } from 'lucide-react';
-import type { Driver, Place, Point, Ride, RideStatus, Servicio, VehicleType } from '@tax/shared';
+import type { Place, Point, Ride, RideStatus, Servicio, VehicleType } from '@tax/shared';
 import {
   MAX_CARRERAS_ACTIVAS,
   MEDIOS_DE_PAGO,
@@ -51,7 +51,7 @@ import { MapaDeCarrera } from '../components/MapaDeCarrera';
 import { BotonRelanzar } from '../components/BotonRelanzar';
 import { NotaDelCliente, type NotaGuardada } from '../components/NotaDelCliente';
 import { leerCoordenadas } from '../components/SelectorDePunto';
-import { actions, useLive } from '../live/store';
+import { actions, leerLive, useLive } from '../live/store';
 import { movilDe, rotulo } from '../map/taxis';
 
 /**
@@ -251,7 +251,13 @@ function minutos(km: number): string {
 export function NuevaCarrera() {
   const toast = useToast();
   const navigate = useNavigate();
-  const drivers = useLive((s) => s.drivers);
+  /*
+   * La página NO lee la flota entera (14/12/2026): cada tanda de posiciones
+   * de los taxis (hasta 2,5 por segundo) volvía a dibujar todo el
+   * formulario, y la tecla que caía en ese momento se veía tarde. La flota
+   * la leen solo el mapa (`MapaConElMasCercano`) y las piezas que muestran
+   * un taxi.
+   */
   const { data: lugares = [] } = usePlaces();
   const puedeDespachar = usePuede()('carreras.despachar');
 
@@ -345,6 +351,9 @@ export function NuevaCarrera() {
     setError(null);
     nombreTocado.current = false;
     nombrePuesto.current = null;
+    // La lista de sugerencias del cliente anterior no queda abierta.
+    setListaAbierta(false);
+    setMarcada(-1);
     window.setTimeout(() => campoTelefono.current?.focus(), 30);
   };
 
@@ -373,6 +382,7 @@ export function NuevaCarrera() {
   const [notaGuardada, setNotaGuardada] = useState<NotaGuardada | null>(null);
   const [guardandoNota, setGuardandoNota] = useState(false);
   const notaDe = useRef('');
+  const avisoDeCliente = useRef(0);
 
   useEffect(() => {
     setCliente(null);
@@ -406,7 +416,18 @@ export function NuevaCarrera() {
             setNombre(r.cliente.nombre);
           }
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // Antes callaba y la pantalla quedaba como «cliente nuevo» (14/12/2026).
+          // Una vez por minuto: corrigiendo dígitos sin internet no se apilan.
+          if (vivo && Date.now() - avisoDeCliente.current > 60_000) {
+            avisoDeCliente.current = Date.now();
+            toast.push({
+              tone: 'warning',
+              title: 'No se pudo consultar al cliente',
+              description: 'Puede crear la carrera igual. Revise la conexión.',
+            });
+          }
+        });
     }, 250);
     return () => {
       vivo = false;
@@ -431,9 +452,16 @@ export function NuevaCarrera() {
   /** Lo que respondió Google para la dirección que hay escrita ahora. */
   const [google, setGoogle] = useState<{ texto: string; punto: Point | null; direccion: string | null } | null>(null);
   const [buscandoEnGoogle, setBuscandoEnGoogle] = useState(false);
+  /*
+   * Lo ya preguntado, por texto (14/12/2026): borrar una letra y volver a
+   * escribirla, o volver a una dirección de hace un momento, no repite la
+   * consulta (cada una tarda y le cuesta a la empresa).
+   */
+  const yaUbicadas = useRef(new Map<string, { punto: Point | null; direccion: string | null; en: number }>());
   useEffect(() => {
     const texto = direccion.trim();
-    if (punto || !conNomenclatura || texto.length < 8) {
+    // Terminada en «#», «-» o «No.» todavía la están escribiendo.
+    if (punto || !conNomenclatura || texto.length < 8 || /(#|-|–|\bn[o°º]\.?)$/i.test(texto)) {
       setBuscandoEnGoogle(false);
       return;
     }
@@ -441,14 +469,29 @@ export function NuevaCarrera() {
       setBuscandoEnGoogle(false);
       return;
     }
+    const sabida = yaUbicadas.current.get(texto);
+    // Por dos minutos: si la oficina corrige el punto de esa dirección, se ve.
+    if (sabida && Date.now() - sabida.en < 2 * 60_000) {
+      setGoogle({ texto, punto: sabida.punto, direccion: sabida.direccion });
+      setBuscandoEnGoogle(false);
+      return;
+    }
     let vivo = true;
+    // La consulta vieja se corta: si aún no salió, no sale; si ya salió, no se espera.
+    const corte = new AbortController();
     setBuscandoEnGoogle(true);
     // Se espera a que deje de escribir: cada consulta nueva le cuesta a la empresa.
     const espera = window.setTimeout(() => {
       api
-        .post<{ hallada: { point: Point; direccion: string } | null }>('/v1/admin/rides/ubicar', { text: texto })
+        .post<{ hallada: { point: Point; direccion: string } | null }>('/v1/admin/rides/ubicar', { text: texto }, undefined, corte.signal)
         .then((r) => {
-          if (vivo) setGoogle({ texto, punto: r.hallada?.point ?? null, direccion: r.hallada?.direccion ?? null });
+          const hallada = { punto: r.hallada?.point ?? null, direccion: r.hallada?.direccion ?? null };
+          // Solo se recuerda lo hallado: «no hallada» puede ser Google caído un momento.
+          if (hallada.punto) {
+            if (yaUbicadas.current.size > 200) yaUbicadas.current.clear();
+            yaUbicadas.current.set(texto, { ...hallada, en: Date.now() });
+          }
+          if (vivo) setGoogle({ texto, ...hallada });
         })
         .catch(() => {
           if (vivo) setGoogle({ texto, punto: null, direccion: null });
@@ -460,6 +503,7 @@ export function NuevaCarrera() {
     return () => {
       vivo = false;
       window.clearTimeout(espera);
+      corte.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [direccion, punto, conNomenclatura]);
@@ -476,6 +520,17 @@ export function NuevaCarrera() {
       ? { punto: lugar.lugar.point, origen: 'catalogo' }
       : null;
   const puntoEnElMapa = punto ?? deducido?.punto;
+  /*
+   * El mapa va aparte y en `memo` (14/12/2026): recibe el punto por sus
+   * coordenadas y el clic por referencia, así escribir el nombre o la
+   * referencia no lo vuelve a dibujar.
+   */
+  const latMapa = puntoEnElMapa?.lat;
+  const lngMapa = puntoEnElMapa?.lng;
+  const puntoMapa = useMemo<Point | undefined>(
+    () => (latMapa === undefined || lngMapa === undefined ? undefined : { lat: latMapa, lng: lngMapa }),
+    [latMapa, lngMapa],
+  );
 
   /* Una sola lista: primero lo que ese cliente ya pidió, luego el catálogo. */
   const [listaAbierta, setListaAbierta] = useState(false);
@@ -542,8 +597,16 @@ export function NuevaCarrera() {
         if (r.fuera) setPuntoFuera(r.fuera);
         if (r.direccion) poner(`Cerca de ${r.direccion}`);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        // El punto sí quedó marcado: solo falta el texto, que la operadora puede escribir.
+        if (consulta === consultaDelPunto.current)
+          toast.push({ tone: 'warning', title: 'No se pudo leer la dirección de ese punto', description: 'El punto quedó marcado; escriba la dirección.' });
+      });
   };
+
+  const marcarRef = useRef(marcarEnElMapa);
+  marcarRef.current = marcarEnElMapa;
+  const alMarcarEnElMapa = useCallback((p: Point) => marcarRef.current(p), []);
 
   /** Quitar el punto: la dirección que salió del mapa se va con él; la escrita se queda. */
   const quitarPunto = () => {
@@ -597,25 +660,22 @@ export function NuevaCarrera() {
   const exigencias = { medioPago: pago, servicio: servicio === 'normal' ? null : servicio };
   const queExige = resumenDeExigencias(exigencias);
 
-  const cercanos = useMemo(() => {
-    if (!puntoEnElMapa) return [];
-    // Solo los que podrían tomarla: con ese medio de pago y ese servicio.
-    return drivers
-      .filter((d) => d.status === 'AVAILABLE' && d.position && (d.positionAgeSeconds ?? 0) <= 60)
-      .filter((d) => conductorPuede(d, exigencias))
-      .map((d) => ({ driver: d, km: haversineKm(puntoEnElMapa, d.position!) }))
-      .sort((a, b) => a.km - b.km);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drivers, puntoEnElMapa, pago, servicio]);
-  const masCercano = cercanos[0];
 
   /** El conductor del móvil que se escribió en «Un móvil en particular». */
   // Una reserva va al taxi más cercano a su hora: no se le fija móvil.
   const reservando = cuando === 'reservar';
   const movilBuscado = puedeDespachar && !reservando ? movilPedido.trim() : '';
-  const conductorDelMovil = movilBuscado
-    ? drivers.find((d) => d.status !== 'OFF_SHIFT' && (movilDe(d) === movilBuscado || d.vehicle.plate === movilBuscado.toUpperCase()))
-    : undefined;
+  /*
+   * Solo el id de ese taxi: con él la página no se redibuja cada vez que el
+   * taxi se mueve, solo si aparece, sale de turno o es otro. Sus datos se
+   * leen al dibujar.
+   */
+  const idDelMovil = useLive((s) =>
+    movilBuscado
+      ? (s.drivers.find((d) => d.status !== 'OFF_SHIFT' && (movilDe(d) === movilBuscado || d.vehicle.plate === movilBuscado.toUpperCase()))?.id ?? null)
+      : null,
+  );
+  const conductorDelMovil = idDelMovil ? leerLive().drivers.find((d) => d.id === idDelMovil) : undefined;
   /** Lo llenado en «Más opciones», para verlo con el panel cerrado: «destino · 2 taxis · notas». */
   const resumenDeOpciones = [
     destino.trim() ? 'destino' : '',
@@ -648,6 +708,18 @@ export function NuevaCarrera() {
     notes: notas.trim() || undefined,
     ...(otroTaxi && activas.length > 0 ? { otroTaxi: activas.length } : {}),
   };
+
+  /*
+   * Con una reserva a medio llenar, la pantalla se repasa cada segundo
+   * (14/12/2026): «esa hora ya está muy cerca» depende del reloj, no solo de
+   * lo que se escribe, y la página ya no se redibuja con la flota.
+   */
+  const [, setRelojDeReserva] = useState(0);
+  useEffect(() => {
+    if (!reservando) return;
+    const reloj = window.setInterval(() => setRelojDeReserva((n) => n + 1), 1_000);
+    return () => window.clearInterval(reloj);
+  }, [reservando]);
 
   /* Reserva: el instante, cuándo sale a buscar taxi y lo que no se puede. */
   const paraCuando = reservando ? instanteDe(diaReserva, horaReserva) : null;
@@ -732,6 +804,16 @@ export function NuevaCarrera() {
    * referencia, como en el acceso.
    */
   const creando = useRef(false);
+  /*
+   * Cada creación que termina suma una vuelta; al dibujarse, se suelta
+   * `creando`. Va con un contador y no con `guardando`: si la petición
+   * fallara antes de dibujarse «guardando», ese valor no cambiaría y
+   * `creando` quedaría trabado.
+   */
+  const [vueltasDeCrear, setVueltasDeCrear] = useState(0);
+  useEffect(() => {
+    creando.current = false;
+  }, [vueltasDeCrear]);
 
   const guardar = async () => {
     if (creando.current) return;
@@ -742,6 +824,10 @@ export function NuevaCarrera() {
     creando.current = true;
     setGuardando(true);
     setError(null);
+    // La asignación al «móvil en particular» va después y sin trabar la pantalla.
+    let asignar: (() => Promise<void>) | null = null;
+    // Se marca al llegar la respuesta: un fallo después no es «no se pudo crear».
+    let creadaYa = false;
     try {
       const creada = await api.post<{
         id?: string;
@@ -759,6 +845,7 @@ export function NuevaCarrera() {
         return claveDeAlta.current!.clave;
       })());
       claveDeAlta.current = null;
+      creadaYa = true;
       const lista = creada.rides?.length ? creada.rides : creada.id ? [{ id: creada.id, code: creada.code ?? '' }] : [];
       const destinoDirecto = conductorDelMovil;
       const quien = nombre.trim();
@@ -785,22 +872,33 @@ export function NuevaCarrera() {
       });
       // «Un móvil en particular»: se le asigna a ese taxi apenas nace.
       if (destinoDirecto && lista[0]) {
-        try {
-          await actions.assign(lista[0].id, destinoDirecto.id);
-        } catch (causa) {
-          toast.push({
-            tone: 'warning',
-            title: `No se pudo enviar al móvil ${rotulo(destinoDirecto)}`,
-            description: causa instanceof ApiError ? causa.message : 'La carrera sigue buscando el taxi más cercano.',
-          });
-        }
+        const rideId = lista[0].id;
+        asignar = async () => {
+          try {
+            await actions.assign(rideId, destinoDirecto.id);
+          } catch (causa) {
+            toast.push({
+              tone: 'warning',
+              title: `No se pudo enviar al móvil ${rotulo(destinoDirecto)}`,
+              description: causa instanceof ApiError ? causa.message : 'La carrera sigue buscando el taxi más cercano.',
+            });
+          }
+        };
       }
     } catch (causa) {
+      if (creadaYa) {
+        console.error('La carrera se creó, pero falló lo de después', causa);
+        return;
+      }
       setError(causa instanceof ApiError ? causa.message : 'No se pudo crear. Revise la conexión y vuelva a intentarlo.');
     } finally {
-      creando.current = false;
+      // La pantalla queda libre ya: la siguiente llamada no espera la asignación.
+      // `creando` se suelta al dibujar (efecto de abajo), no aquí: un Enter que
+      // cayera antes de que se vea el formulario limpio crearía otra carrera.
       setGuardando(false);
+      setVueltasDeCrear((n) => n + 1);
     }
+    if (asignar) void asignar();
   };
 
   /* ----------------------------------------------- en qué paso va --- */
@@ -838,7 +936,9 @@ export function NuevaCarrera() {
         }
         if (e.key === 'Escape' && !e.defaultPrevented && empezado) {
           e.preventDefault();
-          reiniciar();
+          // Mientras se crea no se limpia: si falla, lo escrito hace falta para reintentar.
+          if (!creando.current) reiniciar();
+          else toast.push({ tone: 'info', title: 'Se está creando la carrera', description: 'Espere a que termine para limpiar.' });
           return;
         }
         // Enter crea la carrera desde cualquier campo de una línea; en las
@@ -921,7 +1021,7 @@ export function NuevaCarrera() {
                 <CarreraActivaDelCliente
                   key={activa.id}
                   activa={activa}
-                  driver={drivers.find((d) => d.id === activa.driverId)}
+                  driverId={activa.driverId ?? null}
                   puedeRelanzar={puedeDespachar}
                   onAbrir={() => navigate(`/carreras/${activa.id}`)}
                   onRelanzada={() => setConsulta((n) => n + 1)}
@@ -1319,44 +1419,15 @@ export function NuevaCarrera() {
 
         {/* ------------------------------------------- el mapa y lo pendiente */}
         <div className="flex min-h-[28rem] flex-col gap-3">
-          <div className="relative min-h-80 flex-1">
-            {/* MapLibre le pone `position: relative` a su contenedor: el que
-                ocupa todo el hueco es este, y el mapa lo llena. */}
-            <div className="absolute inset-0">
-              <MapaDeCarrera
-                punto={puntoEnElMapa}
-                provisional={!punto}
-                onMarcar={marcarEnElMapa}
-                drivers={drivers}
-                // Con una carrera en curso, el que se resalta es el taxi que ya va.
-                resaltado={mostrandoActiva ? (activas.find((a) => a.driverId)?.driverId ?? null) : (masCercano?.driver.id ?? null)}
-                className="size-full"
-              />
-            </div>
-            {/* Sin dirección no tapa el mapa (04/12/2026): la ayuda ya está en la barra de abajo. */}
-            {puntoEnElMapa ? (
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg bg-ink px-4 py-3 text-on-ink shadow-lg">
-              {masCercano ? (
-                <>
-                  <p className="text-base text-on-ink-muted">
-                    Taxi libre más cercano{queExige ? ` con ${queExige}` : ''}
-                    {cercanos.length > 1 ? ` · hay ${cercanos.length} cerca` : ''}
-                  </p>
-                  <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[1.5rem] font-bold leading-tight">
-                    <span className="tnum rounded-md bg-estado-disponible px-2 text-white">Móvil {rotulo(masCercano.driver)}</span>
-                    <span>llega en {minutos(masCercano.km)}</span>
-                    <span className="text-lg font-normal text-on-ink-muted">a {distancia(masCercano.km)}</span>
-                  </p>
-                </>
-              ) : (
-                <p className="flex items-center gap-2 text-lg font-semibold">
-                  <AlertTriangle className="size-5 shrink-0" />
-                  No hay taxis libres{queExige ? ` con ${queExige}` : ''} con señal en este momento.
-                </p>
-              )}
-            </div>
-            ) : null}
-          </div>
+          <MapaConElMasCercano
+            punto={puntoMapa}
+            provisional={!punto}
+            onMarcar={alMarcarEnElMapa}
+            pago={pago}
+            servicio={servicio}
+            // Con una carrera en curso, el que se resalta es el taxi que ya va.
+            taxiQueYaVa={mostrandoActiva ? (activas.find((a) => a.driverId)?.driverId ?? null) : undefined}
+          />
 
           {pendientes.length > 0 ? (
             <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
@@ -1505,17 +1576,24 @@ function EstadoDeLaDireccion({
  */
 function CarreraActivaDelCliente({
   activa,
-  driver,
+  driverId,
   puedeRelanzar,
   onAbrir,
   onRelanzada,
 }: {
   activa: CarreraActiva;
-  driver?: Driver;
+  driverId: string | null;
   puedeRelanzar: boolean;
   onAbrir: () => void;
   onRelanzada: () => void;
 }) {
+  const driver = useLive((s) => (driverId ? s.drivers.find((d) => d.id === driverId) : undefined));
+  // «Pedida hace X min» avanza sola: ya no se redibuja con la flota.
+  const [, setMinuto] = useState(0);
+  useEffect(() => {
+    const reloj = window.setInterval(() => setMinuto((n) => n + 1), 30_000);
+    return () => window.clearInterval(reloj);
+  }, []);
   const sinTaxi = activa.status === 'UNASSIGNED';
   const movil = driver ? movilDe(driver) : null;
   return (
@@ -1607,7 +1685,6 @@ function FilaPendiente({
   puedeRelanzar: boolean;
   onQuitar: () => void;
 }) {
-  const drivers = useLive((s) => s.drivers);
   const enVivo = useLive((s) => s.rides.find((r) => r.id === pendiente.id) ?? null);
   const conectado = useLive((s) => s.connected);
   const [leida, setLeida] = useState<Ride | null>(null);
@@ -1676,7 +1753,8 @@ function FilaPendiente({
     if (estado === 'IN_PROGRESS' || estado === 'COMPLETED' || estado === 'CANCELLED') quitar.current();
   }, [estado, conTaxi, ahora]);
 
-  const driver = ride?.driverId ? drivers.find((d) => d.id === ride.driverId) : undefined;
+  const driverId = ride?.driverId ?? null;
+  const driver = useLive((s) => (driverId ? s.drivers.find((d) => d.id === driverId) : undefined));
   const segundos = Math.max(0, Math.round((ahora - pendiente.at) / 1000));
   const ronda = ride?.waveLog?.at(-1);
   const direccion = ride?.pickup.text ?? pendiente.code;
@@ -1725,3 +1803,86 @@ function FilaPendiente({
     </li>
   );
 }
+
+/**
+ * El mapa de «Nueva carrera» con el cuadro del taxi más cercano (14/12/2026).
+ *
+ * Es el único pedazo de la pantalla que lee la flota: los taxis se mueven
+ * hasta 2,5 veces por segundo y, cuando lo hacía la página entera, cada
+ * movimiento volvía a dibujar el formulario y las teclas se veían tarde.
+ */
+const MapaConElMasCercano = memo(function MapaConElMasCercano({
+  punto,
+  provisional,
+  onMarcar,
+  pago,
+  servicio,
+  taxiQueYaVa,
+}: {
+  punto?: Point;
+  provisional: boolean;
+  onMarcar: (p: Point) => void;
+  pago: (typeof MEDIOS_DE_PAGO)[number];
+  servicio: Servicio | 'normal';
+  /** El taxi de la carrera que el cliente ya tiene; `undefined` si no hay. */
+  taxiQueYaVa?: string | null;
+}) {
+  const drivers = useLive((s) => s.drivers);
+  const exigencias = useMemo(() => ({ medioPago: pago, servicio: servicio === 'normal' ? null : servicio }), [pago, servicio]);
+  const queExige = resumenDeExigencias(exigencias);
+
+  const cercanos = useMemo(() => {
+    if (!punto) return [];
+    // Solo los que podrían tomarla: con ese medio de pago y ese servicio.
+    return drivers
+      .filter((d) => d.status === 'AVAILABLE' && d.position && (d.positionAgeSeconds ?? 0) <= 60)
+      .filter((d) => conductorPuede(d, exigencias))
+      .map((d) => ({ driver: d, km: haversineKm(punto, d.position!) }))
+      .sort((a, b) => a.km - b.km);
+  }, [drivers, punto, exigencias]);
+  const masCercano = cercanos[0];
+
+  return (
+          <div className="relative min-h-80 flex-1">
+            {/* MapLibre le pone `position: relative` a su contenedor: el que
+                ocupa todo el hueco es este, y el mapa lo llena. */}
+            <div className="absolute inset-0">
+              <MapaDeCarrera
+                punto={punto}
+                provisional={provisional}
+                onMarcar={onMarcar}
+                drivers={drivers}
+                resaltado={taxiQueYaVa !== undefined ? taxiQueYaVa : (masCercano?.driver.id ?? null)}
+                // El más cercano cambia con la flota: el mapa no se reencuadra por eso.
+                seguirResaltado={taxiQueYaVa !== undefined}
+                // El cuadro negro de abajo: mide unos 130 px con el margen.
+                margenAbajo={punto ? 140 : undefined}
+                className="size-full"
+              />
+            </div>
+            {/* Sin dirección no tapa el mapa (04/12/2026): la ayuda ya está en la barra de abajo. */}
+            {punto ? (
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg bg-ink px-4 py-3 text-on-ink shadow-lg">
+              {masCercano ? (
+                <>
+                  <p className="text-base text-on-ink-muted">
+                    Taxi libre más cercano{queExige ? ` con ${queExige}` : ''}
+                    {cercanos.length > 1 ? ` · hay ${cercanos.length} cerca` : ''}
+                  </p>
+                  <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[1.5rem] font-bold leading-tight">
+                    <span className="tnum rounded-md bg-estado-disponible px-2 text-white">Móvil {rotulo(masCercano.driver)}</span>
+                    <span>llega en {minutos(masCercano.km)}</span>
+                    <span className="text-lg font-normal text-on-ink-muted">a {distancia(masCercano.km)}</span>
+                  </p>
+                </>
+              ) : (
+                <p className="flex items-center gap-2 text-lg font-semibold">
+                  <AlertTriangle className="size-5 shrink-0" />
+                  No hay taxis libres{queExige ? ` con ${queExige}` : ''} con señal en este momento.
+                </p>
+              )}
+            </div>
+            ) : null}
+          </div>
+  );
+});

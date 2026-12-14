@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { WAHA_STATUS_LABEL, WAHA_STATUS_TONE, formatTime, type Permiso, type StatusTone } from '@tax/shared';
 import { Banner, Button, LiveDot, StatusPill, cn, spring, transition, useToast } from '@tax/ui';
-import { actions, useLive, type AlertaRecibida } from '../live/store';
+import { actions, leerLive, useLive, type AlertaRecibida } from '../live/store';
 import { api } from '../api/client';
 import { Emergencias } from '../components/Emergencias';
 import { usePuede, useSesion } from '../api/queries';
@@ -444,7 +444,6 @@ function Sidebar({
   // cuando llega uno: un «estoy varado» no puede depender de que alguien
   // tenga abierta la sección.
   const verMensajes = puede('mensajes.conductores');
-  const conductores = useLive((s) => s.drivers);
   const mensajesSinLeer = (useConversaciones(verMensajes).data?.conversaciones ?? []).reduce(
     (n, c) => n + c.sinLeer,
     0,
@@ -453,7 +452,8 @@ function Sidebar({
   const irA = useNavigate();
   useAlLlegarMensaje((driverId) => {
     if (!verMensajes || window.location.pathname === '/mensajes') return;
-    const d = conductores.find((x) => x.id === driverId);
+    // Se lee al llegar el mensaje: suscrita, la barra se volvía a dibujar con cada movimiento de los taxis.
+    const d = leerLive().drivers.find((x) => x.id === driverId);
     avisos.push({
       tone: 'info',
       title: d ? `Mensaje de ${d.name}` : 'Mensaje de un conductor',

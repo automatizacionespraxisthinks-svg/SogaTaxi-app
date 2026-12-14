@@ -279,7 +279,8 @@ async function download(path: string, fileName: string): Promise<void> {
 
 export const api = {
   get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal }),
-  post: <T>(path: string, body?: unknown, idempotencia?: string) => request<T>(path, { method: 'POST', body, idempotencia }),
+  post: <T>(path: string, body?: unknown, idempotencia?: string, signal?: AbortSignal) =>
+    request<T>(path, { method: 'POST', body, idempotencia, signal }),
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
   put: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),

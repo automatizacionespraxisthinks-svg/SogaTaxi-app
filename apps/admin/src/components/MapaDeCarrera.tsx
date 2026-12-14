@@ -37,6 +37,8 @@ export function MapaDeCarrera({
   zonas = SIN_ZONAS,
   drivers,
   resaltado,
+  seguirResaltado = true,
+  margenAbajo,
   abarcarKm,
   relleno,
   elegida,
@@ -56,6 +58,17 @@ export function MapaDeCarrera({
   drivers: Driver[];
   /** El conductor que aceptó. */
   resaltado?: string | null;
+  /**
+   * Reencuadrar cuando cambia el resaltado (14/12/2026). En «Nueva carrera»
+   * se resalta el taxi más cercano, que cambia con la flota; ahí el mapa se
+   * encuadra solo al cambiar el punto, no cada vez que otro taxi queda más cerca.
+   */
+  seguirResaltado?: boolean;
+  /**
+   * Píxeles de abajo que tapa un cuadro puesto encima del mapa (14/12/2026):
+   * el encuadre los deja libres y lo que cae ahí no cuenta como visto.
+   */
+  margenAbajo?: number;
   /**
    * Hasta cuántos kilómetros alrededor del punto tiene que verse (29/11/2026):
    * en «Despacho», el anillo de la última ronda.
@@ -193,8 +206,17 @@ export function MapaDeCarrera({
     });
 
     instancia.on('click', (evento) => alMarcar.current?.({ lat: evento.lngLat.lat, lng: evento.lngLat.lng }));
+    // Cuándo tocó el mapa la operadora: mientras lo usa, no se le mueve solo.
+    const tocar = () => {
+      ultimoToque.current = Date.now();
+    };
+    // Mover el mouse encima también es usarlo (va a hacer clic).
+    const lienzo = instancia.getContainer();
+    const tipos = ['pointerdown', 'pointermove', 'wheel', 'touchstart'] as const;
+    for (const tipo of tipos) lienzo.addEventListener(tipo, tocar, { capture: true, passive: true });
     mapa.current = instancia;
     return () => {
+      for (const tipo of tipos) lienzo.removeEventListener(tipo, tocar, { capture: true });
       instancia.remove();
       mapa.current = undefined;
     };
@@ -290,21 +312,36 @@ export function MapaDeCarrera({
    * un mapa que se reacomoda solo cada dos segundos no se puede leer.
    */
   const hayElegido = Boolean(resaltado && drivers.some((d) => d.id === resaltado && d.position));
-  useEffect(() => {
+  const resaltadoRef = useRef(resaltado);
+  const ultimoToque = useRef(0);
+  resaltadoRef.current = resaltado;
+  // Sin seguirlo, el cambio de resaltado no reencuadra (salvo que quede
+  // fuera de la vista, abajo); que aparezca o desaparezca uno sí.
+  const resaltadoQueEncuadra = seguirResaltado ? resaltado : null;
+  const encuadrar = (aunqueLoUse = true) => {
     const instancia = mapa.current;
     if (!instancia || !punto) return;
+    // Lo que cambia solo (aparece o se va el más cercano) no mueve el mapa que la operadora está usando.
+    if (!aunqueLoUse && Date.now() - ultimoToque.current < 8_000) return;
     const flota = driversRef.current;
-    const elegido = resaltado ? flota.find((d) => d.id === resaltado) : undefined;
+    const actual = resaltadoRef.current;
+    const elegido = actual ? flota.find((d) => d.id === actual) : undefined;
 
     const marco = new LngLatBounds([punto.lng, punto.lat], [punto.lng, punto.lat]);
-    if (elegido?.position) {
-      marco.extend([elegido.position.lng, elegido.position.lat]);
-    } else {
+    if (elegido?.position) marco.extend([elegido.position.lng, elegido.position.lat]);
+    /*
+     * Sin seguir el resaltado entran también los que están casi igual de
+     * cerca que él: si el más cercano pasa a ser otro de ellos, ya se ve y el
+     * mapa no va y viene. Solo esos, para no alejar el mapa de más.
+     */
+    const kmDelElegido = elegido?.position ? haversineKm(punto, elegido.position) : 0;
+    const tope = elegido?.position ? Math.min(3, Math.max(0.4, kmDelElegido * 1.3)) : 3;
+    if (!elegido?.position || !seguirResaltado) {
       flota
         .filter((d) => d.status === 'AVAILABLE' && d.position && (d.positionAgeSeconds ?? 0) <= 60)
         .map((d) => ({ d, km: haversineKm(punto, d.position!) }))
         // Más lejos de 3 km ya no es «el sector»: alejaría el mapa para nada.
-        .filter((x) => x.km <= 3)
+        .filter((x) => x.km <= tope)
         .sort((a, b) => a.km - b.km)
         .slice(0, TAXIS_EN_EL_ENCUADRE)
         .forEach((x) => marco.extend([x.d.position!.lng, x.d.position!.lat]));
@@ -316,9 +353,56 @@ export function MapaDeCarrera({
       marco.extend([punto.lng - dLng, punto.lat - dLat]);
       marco.extend([punto.lng + dLng, punto.lat + dLat]);
     }
-    instancia.fitBounds(marco, { padding: abarcarKm ? 30 : 70, maxZoom: 16, duration: 500 });
+    const margen = abarcarKm ? 30 : 70;
+    instancia.fitBounds(marco, {
+      // Lo que tapa un cuadro encima del mapa, abajo, no cuenta como encuadrado.
+      padding: margenAbajo ? { top: margen, left: margen, right: margen, bottom: margenAbajo + 30 } : margen,
+      maxZoom: 16,
+      duration: 500,
+    });
+  };
+  const encuadrarRef = useRef(encuadrar);
+  encuadrarRef.current = encuadrar;
+  const encuadreAnterior = useRef('');
+  useEffect(() => {
+    // Cambió el punto (o lo que abarca): se encuadra siempre. Si solo cambió el taxi, se respeta el uso del mapa.
+    const clave = `${punto?.lat},${punto?.lng},${abarcarKm}`;
+    const cambioElPunto = clave !== encuadreAnterior.current;
+    encuadreAnterior.current = clave;
+    encuadrar(cambioElPunto || seguirResaltado);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [punto?.lat, punto?.lng, resaltado, hayElegido, abarcarKm]);
+  }, [punto?.lat, punto?.lng, resaltadoQueEncuadra, hayElegido, abarcarKm]);
+  /*
+   * Sin seguir el resaltado (14/12/2026): si pasa a ser otro taxi y ese no se
+   * ve, se encuadra una vez, para que el cuadro no nombre un taxi fuera del
+   * mapa. Si la operadora lo usó (mouse, rueda, toque) en los últimos 8 s no
+   * se le mueve (le movería el clic): se vuelve a mirar cuando deje de usarlo.
+   */
+  useEffect(() => {
+    if (seguirResaltado || !resaltado) return;
+    let espera: number | undefined;
+    const revisar = () => {
+      const instancia = mapa.current;
+      if (!instancia) return;
+      const falta = 8_000 - (Date.now() - ultimoToque.current);
+      if (falta > 0) {
+        espera = window.setTimeout(revisar, falta + 50);
+        return;
+      }
+      const elegido = driversRef.current.find((d) => d.id === resaltadoRef.current);
+      if (!elegido?.position) return;
+      // Lo de abajo lo tapa el cuadro del taxi más cercano: ahí no cuenta como visto.
+      const enPantalla = instancia.project([elegido.position.lng, elegido.position.lat]);
+      const lienzo = instancia.getContainer();
+      const visto =
+        enPantalla.x >= 0 && enPantalla.x <= lienzo.clientWidth && enPantalla.y >= 0 && enPantalla.y <= lienzo.clientHeight - (margenAbajo ?? 0);
+      // La versión de ahora: el punto pudo cambiar mientras se esperaba.
+      if (!visto) encuadrarRef.current();
+    };
+    revisar();
+    return () => window.clearTimeout(espera);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resaltado]);
 
   return <div ref={contenedor} className={cn('overflow-hidden rounded-lg border border-line', className)} />;
 }
