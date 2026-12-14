@@ -45,6 +45,7 @@
   .alerta { border:2px solid var(--red); }
   .alerta h2 { color:var(--red); }
   .btn.tinta { background:var(--ink); color:#fff; margin-top:12px; }
+  .ayuda { border:1px solid var(--line); border-radius:12px; padding:14px; margin-top:16px; font-size:15px; }
   .chip { display:inline-block; background:var(--ink); color:#fff; border-radius:20px; padding:4px 12px; font-size:14px; font-weight:700; }
   .marca { margin:0 0 14px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:14px; }
   .marca select { font:inherit; padding:4px 6px; border-radius:8px; border:1px solid var(--line); background:#fff; color:var(--ink); }
@@ -95,7 +96,15 @@
         </select>
       </label>
     </p>
-    <a class="btn" href="/sogataxi-conductor.apk" download>⬇ 1. Descargar la aplicación</a>
+    <a class="btn" id="descargar" href="/sogataxi-conductor.apk" download>⬇ 1. Descargar la aplicación</a>
+    <!-- 14/12/2026: el navegador que abre la cámara o el lector de QR a veces
+         empieza la descarga y no la termina. Sale al tocar «Descargar». -->
+    <div id="no-avanza" class="ayuda oculto">
+      <b>¿La descarga no avanza o no termina?</b>
+      <p style="margin:6px 0 0">Ábrela en Chrome y descárgala desde ahí.</p>
+      <a class="btn tinta" id="no-avanza-chrome" href="#">Abrir en Chrome</a>
+      <p class="nota">Si no abre: copia la dirección <b>conductor.sogataxi.praxisia.org/descargar.html</b> y pégala en Chrome.</p>
+    </div>
     <ol class="pasos" start="2">
       <li style="counter-increment:p 2">Toca <kbd>Abrir</kbd> en el aviso de la descarga, o abre <kbd>sogataxi-conductor.apk</kbd> desde <kbd>Descargas</kbd>.</li>
       <li>Si sale <b>«No se permite instalar»</b> o <b>«apps desconocidas»</b>, toca <kbd>Configuración</kbd> y activa:
@@ -115,6 +124,13 @@
       <li>Toca <kbd>Abrir</kbd> y entra con tu cédula y tu código. La aplicación te va guiando, uno por uno, por los permisos que necesita: toca lo que te indique en cada paso.</li>
     </ol>
     <p class="nota">El GPS solo se envía con el turno abierto: al cerrarlo deja de enviarse.</p>
+    <div class="ayuda">
+      <b>¿Dice «No se instaló la app»?</b>
+      <ol style="margin:6px 0 0;padding-left:20px">
+        <li>Revisa que el celular tenga espacio libre (al menos 100 MB) y vuelve a abrir el archivo.</li>
+        <li>Si sigue igual, desinstala la aplicación de SOGATAXI que tienes y vuelve a instalar este archivo. Después entra con tu cédula y tu código.</li>
+      </ol>
+    </div>
   </section>
 
   <section id="iphone" class="card">
@@ -159,13 +175,19 @@
 
     /* Instalación guiada (13/12/2026). */
     function guiarAndroid(ua) {
+      var enChrome = 'intent://' + location.host + location.pathname +
+        '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' +
+        encodeURIComponent(location.href) + ';end';
       // Dentro de otra app (WhatsApp, Facebook, Instagram…): a Chrome.
       if (/FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|; wv\)/.test(ua)) {
         document.getElementById('dentro-de-app').classList.remove('oculto');
-        document.getElementById('abrir-en-chrome').href = 'intent://' + location.host + location.pathname +
-          '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' +
-          encodeURIComponent(location.href) + ';end';
+        document.getElementById('abrir-en-chrome').href = enChrome;
       }
+      // Al tocar «Descargar», por si la descarga se queda quieta.
+      document.getElementById('no-avanza-chrome').href = enChrome;
+      document.getElementById('descargar').addEventListener('click', function () {
+        setTimeout(function () { document.getElementById('no-avanza').classList.remove('oculto'); }, 4000);
+      });
       var EXTRA = {
         samsung: 'En Samsung, si no deja ni con eso: Ajustes › Seguridad y privacidad › <b>Bloqueador automático</b> › desactívalo mientras instalas.',
         xiaomi: 'En Xiaomi puede salir un análisis de seguridad con cuenta regresiva: espera y toca <b>«Instalar de todos modos»</b>.',
