@@ -11,7 +11,9 @@ import { ambitoDelTexto, type Point } from '@tax/shared';
  * Por decisión de la oficina la lista solo trae lo comprobado: el sitio aparece
  * tres veces o más con la misma dirección precisa, o está en el mapa. Lo que
  * solo se deducía del centro de su barrio quedó fuera; la oficina lo busca y lo
- * guarda como lugar en el panel.
+ * guarda como lugar en el panel. También entran los que tienen el mismo nombre
+ * en un mapa público, en el mismo barrio, y cuya dirección ubica el DANE: el
+ * punto es el del DANE.
  *
  * Es el último recurso antes de salir sin ubicar, y siempre «aproximada»: no
  * reemplaza al lugar que guarde la oficina ni a lo que conozca Google, y la
