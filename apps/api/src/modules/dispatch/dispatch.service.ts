@@ -300,7 +300,7 @@ export class DispatchService {
       .where(
         and(
           isNull(driverShifts.endedAt),
-          inArray(drivers.status, ['AVAILABLE', 'PAUSED']),
+          inArray(drivers.status, ['AVAILABLE', 'PAUSED', 'BUSY']),
           // Quien cumple una sanción automática no pierde el turno por
           // bloquear el celular: al terminar, la sanción lo devuelve solo. Diez
           // minutos de gracia tras cumplirla, por si la reactivación falló.
@@ -844,10 +844,10 @@ export class DispatchService {
            select 1 from driver_shifts s
             where s.driver_id = ${driverId} and s.ended_at is null
          )
-         -- En pausa no se toma carrera (25/11/2026), aunque le quedara una
+         -- En pausa u ocupado no se toma carrera (25/11/2026), aunque le quedara una
          -- oferta en pantalla.
          and not exists (
-           select 1 from drivers d where d.id = ${driverId} and d.status = 'PAUSED'
+           select 1 from drivers d where d.id = ${driverId} and d.status in ('PAUSED', 'BUSY')
          )
       returning id, code, version, pago_electronico, medio_pago, servicio
     `);
@@ -900,6 +900,9 @@ export class DispatchService {
         .limit(1);
       if (yo?.status === 'PAUSED') {
         throw new AppError('DRIVER_BUSY', ofi('Estás en pausa: vuelve a estar disponible para tomar carreras.', 'El conductor está en pausa.'));
+      }
+      if (yo?.status === 'BUSY') {
+        throw new AppError('DRIVER_BUSY', ofi('Estás ocupado: toca «Ya estoy libre» para tomar carreras.', 'El conductor está ocupado con un pasajero por su cuenta.'));
       }
       throw new AppError('OFFER_NOT_VALID', 'La oferta venció o fue revocada');
     }
@@ -1252,6 +1255,8 @@ export class DispatchService {
           'DRIVER_BUSY',
           turno.status === 'ON_RIDE'
             ? `${conductor.name} ya va en otra carrera.`
+            : turno.status === 'BUSY'
+            ? `${conductor.name} está ocupado con un pasajero por su cuenta: elija a otro.`
             : `${conductor.name} está en pausa: que vuelva a estar disponible, o elija a otro.`,
         );
       }

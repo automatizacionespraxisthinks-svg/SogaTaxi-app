@@ -125,6 +125,11 @@ export interface TurnoDelConductor {
   activos: boolean;
   /** La cola en la que está parado ahora, si está dentro de alguna. */
   aqui: { id: string; nombre: string } | null;
+  /**
+   * Si se sabe dónde está (15/12/2026). Sin esto la aplicación decía «aquí no
+   * hay cola» recién abierto el turno, cuando solo faltaba la primera ubicación.
+   */
+  ubicado?: boolean;
   /** Su turno, si está enturnado. */
   turno: {
     colaId: string;

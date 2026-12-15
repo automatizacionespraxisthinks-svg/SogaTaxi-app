@@ -307,7 +307,11 @@ object Sesion {
 
         val fase = when {
             activa != null -> Fase.CARRERA
-            turno != null -> if (turno.booleano("paused")) Fase.PAUSA else Fase.DISPONIBLE
+            turno != null -> when {
+                turno.texto("ocupadoDesde") != null -> Fase.OCUPADO
+                turno.booleano("paused") -> Fase.PAUSA
+                else -> Fase.DISPONIBLE
+            }
             else -> Fase.FUERA_DE_TURNO
         }
 
@@ -315,6 +319,7 @@ object Sesion {
         cambiar { antes ->
             val base = antes.copy(
                 turnoDesde = turnoDesde,
+                ocupadoDesde = instanteMs(turno?.texto("ocupadoDesde")),
                 placa = turno?.texto("plate") ?: antes.placa,
                 carrerasHoy = totales?.entero("rides") ?: antes.carrerasHoy,
                 minutosMinimos = reglas?.entero("minRideMinutes") ?: antes.minutosMinimos,
@@ -576,6 +581,15 @@ object Sesion {
     suspend fun pausar(): String? = try {
         Api.post("/v1/driver/shift/pause")
         cambiar { it.copy(fase = Fase.PAUSA) }
+        null
+    } catch (e: Exception) {
+        alFallarElTurno(e)
+    }
+
+    /** «Ocupado» (15/12/2026): lleva un pasajero por su cuenta. Se sale con `reanudar`. */
+    suspend fun ocupado(): String? = try {
+        Api.post("/v1/driver/shift/ocupado")
+        cambiar { it.copy(fase = Fase.OCUPADO, ocupadoDesde = ahoraMs()) }
         null
     } catch (e: Exception) {
         alFallarElTurno(e)

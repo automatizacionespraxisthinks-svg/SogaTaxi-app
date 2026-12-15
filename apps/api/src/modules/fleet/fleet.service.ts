@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Redis } from 'ioredis';
-import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import {
   MEDIOS_ELECTRONICOS,
@@ -49,7 +49,7 @@ import { loadEnv } from '../../config/env';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { tocaGuardar } from './recorrido';
-import { POSICION_VIGENTE_MS, PRECISION_PARA_RUMBO_M, estadoEnElMapa, idDelDia, siguienteRumbo } from './mapa-de-taxis';
+import { POSICION_VIGENTE_MS, PRECISION_PARA_RUMBO_M, estadoEnElMapa, idDelDia, rumboConElTelefono } from './mapa-de-taxis';
 import { TurnosService } from './turnos.service';
 
 /**
@@ -947,11 +947,20 @@ export class FleetService {
    * toca nada.
    */
   async pauseShift(driverId: string): Promise<void> {
-    const cambio = await this.cambiarEstadoDeTurno(driverId, 'AVAILABLE', 'PAUSED');
+    await this.dejarDeRecibir(driverId, 'PAUSED');
+  }
+
+  /** «Ocupado» (15/12/2026): lleva un pasajero por su cuenta. Sale de la cola y no recibe ofertas. */
+  async marcarOcupado(driverId: string): Promise<void> {
+    await this.dejarDeRecibir(driverId, 'BUSY');
+  }
+
+  private async dejarDeRecibir(driverId: string, estado: 'PAUSED' | 'BUSY'): Promise<void> {
+    const cambio = await this.cambiarEstadoDeTurno(driverId, ['AVAILABLE'], estado);
     // La pausa queda en la historia del turno (02/12/2026). Solo si de verdad
     // empezó ahora: un segundo toque no abre otra.
     if (cambio) {
-      await this.anotarPausa(driverId).catch((error: unknown) =>
+      await this.anotarPausa(driverId, estado === 'BUSY').catch((error: unknown) =>
         this.logger.warn({ err: error, driverId }, 'No se anotó el inicio de la pausa'),
       );
     }
@@ -1053,19 +1062,19 @@ export class FleetService {
   async resumeShift(driverId: string): Promise<void> {
     // Suspendido con el turno abierto (sanción automática): espera la hora.
     await this.exigirNoSuspendido(driverId);
-    await this.cambiarEstadoDeTurno(driverId, 'PAUSED', 'AVAILABLE');
+    await this.cambiarEstadoDeTurno(driverId, ['PAUSED', 'BUSY'], 'AVAILABLE');
     await this.cerrarPausa(driverId).catch((error: unknown) =>
       this.logger.warn({ err: error, driverId }, 'No se anotó el fin de la pausa'),
     );
     this.realtime.driverChanged(driverId);
   }
 
-  private async anotarPausa(driverId: string): Promise<void> {
+  private async anotarPausa(driverId: string, ocupado: boolean): Promise<void> {
     const turno = await this.openShiftOf(driverId);
     if (!turno) return;
     // Si quedó alguna abierta (salió de la pausa por otro camino), se cierra aquí.
     await this.cerrarPausa(driverId);
-    await this.db.insert(driverPauses).values({ id: uuidv7(), driverId, shiftId: turno.id });
+    await this.db.insert(driverPauses).values({ id: uuidv7(), driverId, shiftId: turno.id, ocupado });
   }
 
   /** Cierra la pausa abierta del conductor, si la hay. */
@@ -1078,13 +1087,13 @@ export class FleetService {
 
   private async cambiarEstadoDeTurno(
     driverId: string,
-    desde: 'AVAILABLE' | 'PAUSED',
-    hasta: 'AVAILABLE' | 'PAUSED',
+    desde: ('AVAILABLE' | 'PAUSED' | 'BUSY')[],
+    hasta: 'AVAILABLE' | 'PAUSED' | 'BUSY',
   ): Promise<boolean> {
     const cambiadas = await this.db
       .update(drivers)
       .set({ status: hasta })
-      .where(and(eq(drivers.id, driverId), eq(drivers.status, desde)))
+      .where(and(eq(drivers.id, driverId), inArray(drivers.status, desde)))
       .returning({ id: drivers.id });
 
     if (cambiadas.length > 0) return true;
@@ -1104,7 +1113,14 @@ export class FleetService {
     if (actual.status === hasta) return false;
 
     if (actual.status === 'ON_RIDE') {
-      throw new AppError('DRIVER_BUSY', 'No se puede pausar con una carrera en curso');
+      throw new AppError(
+        'DRIVER_BUSY',
+        hasta === 'BUSY' ? 'Ya llevas una carrera de la empresa: termínala primero.' : 'No se puede pausar con una carrera en curso',
+      );
+    }
+
+    if (actual.status === 'PAUSED' || actual.status === 'BUSY') {
+      throw new AppError('DRIVER_BUSY', 'Primero vuelve a estar disponible.');
     }
 
     throw new AppError('DRIVER_OFF_SHIFT', 'No hay un turno abierto para pausar');
@@ -1119,18 +1135,21 @@ export class FleetService {
    */
   async currentShift(
     driverId: string,
-  ): Promise<{ shiftId: string; plate: string; startedAt: Date; paused: boolean } | null> {
+  ): Promise<{ shiftId: string; plate: string; startedAt: Date; paused: boolean; ocupadoDesde: Date | null } | null> {
     const [shift] = await this.db
       .select({
         shiftId: driverShifts.id,
         plate: vehicles.plate,
         startedAt: driverShifts.startedAt,
         status: drivers.status,
+        ocupadoDesde: driverPauses.startedAt,
       })
       .from(driverShifts)
       .innerJoin(vehicles, eq(vehicles.id, driverShifts.vehicleId))
       .innerJoin(drivers, eq(drivers.id, driverShifts.driverId))
+      .leftJoin(driverPauses, and(eq(driverPauses.shiftId, driverShifts.id), isNull(driverPauses.endedAt), eq(driverPauses.ocupado, true)))
       .where(and(eq(driverShifts.driverId, driverId), isNull(driverShifts.endedAt)))
+      .orderBy(desc(driverPauses.startedAt))
       .limit(1);
 
     if (!shift) return null;
@@ -1138,8 +1157,11 @@ export class FleetService {
     // La pausa viaja con el turno porque es justo cuando importa: al abrir la
     // aplicación hay que devolver al conductor a la pantalla que dejó, no a
     // «esperando carrera».
-    const { status, ...resto } = shift;
-    return { ...resto, paused: status === 'PAUSED' };
+    // Ocupado también va como `paused`: una aplicación de antes del 15/12/2026,
+    // que no conoce «Ocupado», muestra la pausa y deja volver.
+    const { status, ocupadoDesde, ...resto } = shift;
+    const ocupado = status === 'BUSY';
+    return { ...resto, paused: status === 'PAUSED' || ocupado, ocupadoDesde: ocupado ? (ocupadoDesde ?? new Date()) : null };
   }
 
   /**
@@ -1191,7 +1213,7 @@ export class FleetService {
   async recordPosition(
     driverId: string,
     point: Point,
-    options: { rideId?: string; accuracyMeters?: number } = {},
+    options: { rideId?: string; accuracyMeters?: number; speedMps?: number; headingDegrees?: number } = {},
   ): Promise<{ rumbo: number | null }> {
     const now = Date.now();
     const metaKey = redisKeys.driverMeta(driverId);
@@ -1225,10 +1247,11 @@ export class FleetService {
         'rumboVueltaM',
         'rumboVueltaBrinco',
       );
-    // Hacia dónde va, para el carro de los mapas (12/12/2026; desde el 14/12 también el del panel): ver `siguienteRumbo`.
+    // Hacia dónde va, para el carro de los mapas (12/12/2026; desde el 14/12 también el del panel): ver `rumboConElTelefono`.
     const numero = (v: string | null | undefined) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
     const [aLat, aLng, aT] = [numero(anclaLat), numero(anclaLng), numero(anclaAt)];
-    const memoria = siguienteRumbo(
+    const memoria = rumboConElTelefono(
+      { velocidadMs: options.speedMps, rumbo: options.headingDegrees },
       {
         rumbo: numero(rumboAntes),
         ancla: aLat != null && aLng != null && aT != null ? { lat: aLat, lng: aLng, t: aT, p: numero(anclaPrecision) } : null,
@@ -1457,7 +1480,7 @@ export class FleetService {
       .innerJoin(driverShifts, and(eq(driverShifts.driverId, drivers.id), isNull(driverShifts.endedAt)))
       .where(
         and(
-          inArray(drivers.status, ['AVAILABLE', 'ON_RIDE']),
+          inArray(drivers.status, ['AVAILABLE', 'ON_RIDE', 'BUSY']),
           eq(drivers.active, true),
           isNull(drivers.eliminadoAt),
           eq(drivers.esPrueba, yo?.esPrueba === true),
@@ -1489,7 +1512,7 @@ export class FleetService {
     for (const f of filas) {
       const p = donde.get(f.id);
       if (f.id === driverId || !p) continue;
-      taxis.push({ id: idDelDia(f.id, dia), ...p, estado: estadoEnElMapa(f.status === 'ON_RIDE' ? carreraDe.get(f.id) ?? 'ASSIGNED' : null) });
+      taxis.push({ id: idDelDia(f.id, dia), ...p, estado: estadoEnElMapa(f.status === 'BUSY' ? 'IN_PROGRESS' : f.status === 'ON_RIDE' ? carreraDe.get(f.id) ?? 'ASSIGNED' : null) });
     }
     return { yo: donde.get(driverId) ?? null, taxis };
   }

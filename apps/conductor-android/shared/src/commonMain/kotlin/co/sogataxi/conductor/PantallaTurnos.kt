@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -36,8 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -100,14 +106,15 @@ fun BotonTinta(texto: String, habilitado: Boolean = true, alPulsar: () -> Unit) 
 
 /** El botón de línea: una salida, no la acción principal. */
 @Composable
-private fun BotonDeLinea(texto: String, habilitado: Boolean = true, modifier: Modifier = Modifier, alPulsar: () -> Unit) {
+private fun BotonDeLinea(texto: String, habilitado: Boolean = true, modifier: Modifier = Modifier, alto: Int = 54, letra: Int = 16, alPulsar: () -> Unit) {
     OutlinedButton(
         onClick = alPulsar,
         enabled = habilitado,
-        modifier = modifier.height(56.dp),
+        modifier = modifier.heightIn(min = alto.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.5.dp, if (habilitado) Marca.tinta else Marca.linea),
-    ) { Text(texto, color = Marca.tinta, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2) }
+    ) { Text(texto, color = Marca.tinta, fontSize = letra.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2) }
 }
 
 /** «‹ Volver» y «✕ Cerrar» (13/12/2026): una pastilla con borde, siempre arriba. */
@@ -148,15 +155,65 @@ private fun servicios(n: Int) = if (n == 1) "1 servicio" else "$n servicios"
 
 /* ------------------------------------------------------------- enturnarse */
 
+/** Lo mismo que el bloque amarillo, en menos renglones, para una pantalla baja. */
+@Composable
+private fun BloqueApretado(turnos: EstadoDeTurnos) {
+    val turno = turnos.turno
+    val aqui = turnos.aqui
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val nombre = turno?.cola ?: aqui?.nombre ?: return@Column
+        val aviso = when {
+            turno == null -> null
+            turno.conservaHasta != null -> "Saliste del barrio: vuelve antes de las ${horaConMeridiano(turno.conservaHasta)}"
+            turno.puesto == 1 -> "Eres el primero de la cola"
+            turno.puesto == 2 -> "Estás de 2 en la cola"
+            else -> null
+        }
+        aviso?.let {
+            Text(
+                it, color = Marca.sobreTinta, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().background(Marca.tinta, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 7.dp),
+            )
+        }
+        if (turno == null) Text("Estás en", color = Marca.tinta, fontSize = 16.sp)
+        Text(nombre, color = Marca.tinta, fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (turno != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Tu puesto", color = Marca.tinta, fontSize = 18.sp)
+                Text("${turno.puesto}", color = Marca.tinta, fontSize = 60.sp, lineHeight = 64.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        val cuantos = turno?.de ?: aqui?.enCola ?: 0
+        val hoy = if (turno != null) turnos.colas.firstOrNull { it.id == turno.colaId }?.serviciosHoy else aqui?.serviciosHoy
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                    append((if (turno != null) "de " else "") + if (cuantos == 1) "1 enturnado" else "$cuantos enturnados")
+                }
+                hoy?.let { append(" · ${servicios(it)} hoy") }
+            },
+            color = Marca.tinta, fontSize = 17.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
+        )
+        if (turno == null) {
+            Text("Igual puedes recibir carreras cercanas.", color = Marca.tinta, fontSize = 16.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+        }
+    }
+}
+
 /**
  * El bloque amarillo de la pantalla principal cuando la empresa trabaja por
  * turnos: dónde está, cuántos hay enturnados y, si ya entró, su puesto.
  */
 @Composable
-fun BloqueDeTurno(turnos: EstadoDeTurnos) {
+fun BloqueDeTurno(turnos: EstadoDeTurnos, apretado: Boolean = false) {
     val turno = turnos.turno
+    if (apretado && (turno != null || turnos.aqui != null)) return BloqueApretado(turnos)
     Column(
-        Modifier.fillMaxWidth().background(Marca.amarillo).padding(horizontal = 20.dp, vertical = 22.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -174,10 +231,14 @@ fun BloqueDeTurno(turnos: EstadoDeTurnos) {
             Text("Tu puesto", color = Marca.tinta, fontSize = 18.sp)
             Text("${turno.puesto}", color = Marca.tinta, fontSize = 96.sp, lineHeight = 100.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (turno.de == 1) "de 1 enturnado" else "de ${turno.de} enturnados",
-                color = Marca.tinta, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        append(if (turno.de == 1) "de 1 enturnado" else "de ${turno.de} enturnados")
+                    }
+                    cola?.let { append(" · ${servicios(it.serviciosHoy)} hoy") }
+                },
+                color = Marca.tinta, fontSize = 17.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
             )
-            cola?.let { Text("${servicios(it.serviciosHoy)} hoy", color = Marca.tinta, fontSize = 18.sp) }
             if (turno.conservaHasta == null && turno.puesto > 2) {
                 Text(
                     "Si sales del barrio, tienes ${turnos.esperaFueraMin} minutos para volver.",
@@ -200,6 +261,14 @@ fun BloqueDeTurno(turnos: EstadoDeTurnos) {
                 Text("${servicios(turnos.aqui.serviciosHoy)} hoy", color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
             Text("Igual puedes recibir carreras cercanas.", color = Marca.tinta, fontSize = 17.sp, textAlign = TextAlign.Center)
+        } else if (turnos.buscando) {
+            CircularProgressIndicator(color = Marca.tinta, trackColor = Marca.tinta.copy(alpha = 0.2f), modifier = Modifier.size(32.dp))
+            Spacer(Modifier.height(6.dp))
+            Text("Buscando tu ubicación…", color = Marca.tinta, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(
+                "En un momento te decimos en qué barrio estás.",
+                color = Marca.tinta, fontSize = 17.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
+            )
         } else {
             Text("Esperando carrera", color = Marca.tinta, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Text(
@@ -210,23 +279,70 @@ fun BloqueDeTurno(turnos: EstadoDeTurnos) {
     }
 }
 
-/** Los botones del pie con turnos: enturnarse o salir, ver los otros barrios y la pausa. */
+/**
+ * Los botones mientras espera (15/12/2026): fijos abajo, al alcance del
+ * pulgar. Arriba los de mirar, en medio la cola y abajo «Ocupado» y «Pausa».
+ * Sin turnos por barrio (`turnos` nulo) no salen los de la cola.
+ */
 @Composable
-fun PieDeTurno(turnos: EstadoDeTurnos, ocupado: Boolean, hacer: (suspend () -> String?) -> Unit) {
-    val turno = turnos.turno
-    if (turno == null) {
-        turnos.aqui?.let { aqui -> BotonTinta("Enturnarme en ${aqui.nombre}", habilitado = !ocupado) { hacer { Turnos.entrar() } } }
-        BotonSecundario("Ver otros barrios") { Navegacion.ir(Vista.BARRIOS) }
-        BotonSecundario("Ver taxis en el mapa") { Navegacion.ir(Vista.MAPA) }
-        BotonDeLinea("Tomar una pausa", habilitado = !ocupado, modifier = Modifier.fillMaxWidth()) { hacer { Sesion.pausar() } }
+fun PieDeEspera(turnos: EstadoDeTurnos?, enviando: Boolean, hacer: (suspend () -> String?) -> Unit) {
+    val turno = turnos?.turno
+    var preguntar by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (turnos != null) BotonDeLinea("Ver otros barrios", modifier = Modifier.weight(1f)) { Navegacion.ir(Vista.BARRIOS) }
+        BotonDeLinea("Taxis en el mapa", modifier = Modifier.weight(1f)) { Navegacion.ir(Vista.MAPA) }
+    }
+    if (turno != null) {
+        BotonDeLinea("Salir de la cola", habilitado = !enviando, modifier = Modifier.fillMaxWidth()) { hacer { Turnos.salir() } }
     } else {
-        BotonSecundario("Ver otros barrios") { Navegacion.ir(Vista.BARRIOS) }
-        BotonSecundario("Ver taxis en el mapa") { Navegacion.ir(Vista.MAPA) }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BotonDeLinea("Salir de la cola", habilitado = !ocupado, modifier = Modifier.weight(1f)) { hacer { Turnos.salir() } }
-            BotonDeLinea("Tomar una pausa", habilitado = !ocupado, modifier = Modifier.weight(1f)) { hacer { Sesion.pausar() } }
+        turnos?.aqui?.let { aqui -> BotonTinta("Enturnarme en ${aqui.nombre}", habilitado = !enviando) { hacer { Turnos.entrar() } } }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+            // Enturnado pierde el puesto: se pregunta, por si lo tocó sin querer.
+            onClick = { if (turno != null) preguntar = true else hacer { Sesion.ocupado() } },
+            enabled = !enviando,
+            modifier = Modifier.weight(1f).heightIn(min = 62.dp),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            // Petróleo: con pasajero, igual que una carrera en curso.
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Marca.enCurso, contentColor = Color.White,
+                disabledContainerColor = Marca.enCurso.copy(alpha = 0.5f), disabledContentColor = Color.White,
+            ),
+        ) { Text("Ocupado", fontSize = 19.sp, fontWeight = FontWeight.Bold) }
+        BotonDeLinea("Pausa", habilitado = !enviando, alto = 62, letra = 18, modifier = Modifier.weight(1f)) { hacer { Sesion.pausar() } }
+    }
+
+    // Una oferta manda: con ella en pantalla la pregunta se quita.
+    val oferta by Ofertas.flujo.collectAsState()
+    LaunchedEffect(turno == null, oferta != null) { if (turno == null || oferta != null) preguntar = false }
+    if (preguntar && turno != null && oferta == null) {
+        Dialog(onDismissRequest = { preguntar = false }) {
+            Column(
+                Modifier.fillMaxWidth().background(Marca.superficie, RoundedCornerShape(16.dp)).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("¿Llevas un pasajero?", color = Marca.tinta, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Sales de la cola de ${turno.cola}. Cuando quedes libre, te enturnas otra vez de último.",
+                    color = Marca.tinta.copy(alpha = 0.8f), fontSize = 18.sp, lineHeight = 24.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                BotonTinta("Sí, estoy ocupado") {
+                    preguntar = false
+                    hacer { Sesion.ocupado() }
+                }
+                BotonDeLinea("No, sigo en la cola", modifier = Modifier.fillMaxWidth()) { preguntar = false }
+            }
         }
     }
+}
+
+/** «12 min», «1 h 5 min»: lo que lleva ocupado. */
+fun ratoEnPalabras(desde: Long, ahora: Long): String {
+    val minutos = ((ahora - desde) / 60_000).coerceAtLeast(0)
+    return if (minutos < 60) "$minutos min" else "${minutos / 60} h ${minutos % 60} min"
 }
 
 /* ------------------------------------------------------------------- menú */

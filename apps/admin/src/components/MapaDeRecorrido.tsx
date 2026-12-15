@@ -14,6 +14,7 @@ const COLOR: Record<TipoConLinea, string> = {
   en_camino: '--estado-en-camino',
   en_lugar: '--estado-en-lugar',
   en_curso: '--estado-en-curso',
+  ocupado: '--estado-en-curso',
   pausa: '--estado-pausa',
 };
 

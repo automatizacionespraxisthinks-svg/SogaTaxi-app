@@ -17,7 +17,14 @@ import kotlinx.serialization.json.put
 /** Cómo se lee el GPS según lo que está haciendo el conductor. */
 enum class ModoGps { CARRERA, ESPERA, PAUSA }
 
-class Lectura(val lat: Double, val lng: Double, val precisionM: Float?)
+class Lectura(
+    val lat: Double,
+    val lng: Double,
+    val precisionM: Float?,
+    /** Lo que mide el GPS (15/12/2026): orienta el carro del mapa. Nulos si no los da. */
+    val velocidadMs: Float? = null,
+    val rumbo: Float? = null,
+)
 
 /** El GPS del sistema. Las lecturas se entregan a [MotorDeTurno.lectura], en el hilo principal. */
 interface Gps {
@@ -221,6 +228,8 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
                 },
             )
             punto.precisionM?.let { put("accuracyMeters", it.toInt().coerceIn(0, 5000)) }
+            punto.velocidadMs?.takeIf { it in 0f..100f }?.let { put("speedMps", it.toDouble()) }
+            punto.rumbo?.takeIf { it in 0f..360f }?.let { put("headingDegrees", it.toDouble()) }
             rideId?.let { put("rideId", it) }
         }
         escena.launch {

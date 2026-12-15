@@ -103,7 +103,11 @@ export function watchPosition(options: {
   const intervalMs = () =>
     (rideId ? options.intervals().ride : options.intervals().idle) * 1000;
 
-  const enviar = (point: { lat: number; lng: number }, accuracyMeters?: number) => {
+  /** Velocidad (m/s) y rumbo del GPS (15/12/2026): orientan el carro del mapa. Nulos o NaN si no los da. */
+  const midio = (valor: number | null | undefined, tope: number) =>
+    typeof valor === 'number' && valor >= 0 && valor <= tope ? valor : undefined;
+
+  const enviar = (point: { lat: number; lng: number }, accuracyMeters?: number, gps?: GeolocationCoordinates) => {
     lastSentAt = Date.now();
 
     void api
@@ -112,6 +116,8 @@ export function watchPosition(options: {
         // El servidor rechaza más de 5000 m; recortado, como en Android: sin
         // el tope, un teléfono ubicado solo por antenas no enviaba ninguna.
         accuracyMeters: accuracyMeters ? Math.min(5000, Math.round(accuracyMeters)) : undefined,
+        speedMps: midio(gps?.speed, 100),
+        headingDegrees: midio(gps?.heading, 360),
         rideId,
       })
       .catch(() => {
@@ -122,7 +128,7 @@ export function watchPosition(options: {
   };
 
   /** `real`: salió del GPS. El punto fijo de desarrollo no cuenta como señal. */
-  const report = (lat: number, lng: number, accuracyMeters?: number, real = true) => {
+  const report = (lat: number, lng: number, accuracyMeters?: number, real = true, gps?: GeolocationCoordinates) => {
     // Se recuerda siempre, aunque toque no enviarla todavía: los comandos de
     // la carrera la necesitan para registrar dónde estaba el conductor.
     lastPoint = { lat, lng };
@@ -135,13 +141,13 @@ export function watchPosition(options: {
     options.onPosition?.(lastPoint);
 
     if (Date.now() - lastSentAt < intervalMs()) return;
-    enviar(lastPoint, accuracyMeters);
+    enviar(lastPoint, accuracyMeters, gps);
   };
 
   const vigilar = () =>
     navigator.geolocation.watchPosition(
       (position) =>
-        report(position.coords.latitude, position.coords.longitude, position.coords.accuracy),
+        report(position.coords.latitude, position.coords.longitude, position.coords.accuracy, true, position.coords),
       (error) => {
         // Sin permiso o sin GPS, la última lectura deja de valer (02/12/2026):
         // antes se seguía adjuntando a «Llegué» y reenviando al volver a la
@@ -191,7 +197,7 @@ export function watchPosition(options: {
       navigator.geolocation.getCurrentPosition(
         (position) => {
           consultando = false;
-          report(position.coords.latitude, position.coords.longitude, position.coords.accuracy);
+          report(position.coords.latitude, position.coords.longitude, position.coords.accuracy, true, position.coords);
         },
         () => {
           // Los errores ya los cuenta el vigilante de arriba.

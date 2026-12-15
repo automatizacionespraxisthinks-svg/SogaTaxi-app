@@ -1,6 +1,6 @@
 import { AvisosDeDocumentos, type AvisoDeDocumentos, type ExcepcionDeDocumentos } from '../components/AvisosDeDocumentos';
 import { motion } from 'motion/react';
-import { BellOff, BellRing, Coffee, LogOut, Map as MapIcon, MapPin, MapPinOff, Play, Radar, X } from 'lucide-react';
+import { BellOff, BellRing, LogOut, MapPin, MapPinOff, Play, Radar, X } from 'lucide-react';
 import { formatDuration, type TurnoDelConductor } from '@tax/shared';
 import { BloqueDeTurno, CorregirDireccion, Encima, OtrosBarrios, cambiarTurno, useTurnosAlDia } from '../components/Turnos';
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
@@ -11,7 +11,7 @@ import type { PushState } from '../api/push';
 import type { EstadoDeUbicacion } from '../api/position';
 import { esIOS, instalada } from '../api/instalacion';
 import { Instalar } from '../components/Instalar';
-import { CambiosDelCelular } from '../components/CambiosDelCelular';
+import { CambiosDelCelular, Hoja } from '../components/CambiosDelCelular';
 import { PlacasPermitidas } from '../components/PlacasPermitidas';
 import { PrepararTelefono, usePermisoDeUbicacion } from '../components/PrepararTelefono';
 
@@ -53,6 +53,7 @@ export function Turno({
   onStartShift,
   onEndShift,
   onPause,
+  onBusy,
   onResume,
   conductor,
   placaDelTurno,
@@ -92,6 +93,8 @@ export function Turno({
   onStartShift: (plate: string) => void;
   onEndShift: () => void;
   onPause: () => void;
+  /** «Ocupado»: lleva un pasajero por su cuenta. */
+  onBusy: () => void;
   onResume: () => void;
 }) {
   // Se recuerda la última placa: casi siempre es el mismo carro, pero puede
@@ -119,7 +122,8 @@ export function Turno({
   const horaDeVuelta = suspendidoHasta
     ? new Date(suspendidoHasta).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })
     : '';
-  const onShift = available || paused;
+  const ocupado = session.phase === 'busy';
+  const onShift = available || paused || ocupado;
   // Con turno abierto manda la placa del turno; sin él, la que se va a usar.
   const placaVisible = onShift ? (placaDelTurno ?? plate) : plate;
   /*
@@ -138,6 +142,8 @@ export function Turno({
     const id = window.setInterval(() => setAhora(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, [session.shiftStartedAt]);
+  // Al marcarse ocupado el reloj arranca en 0, no en la última vuelta.
+  useEffect(() => setAhora(Date.now()), [session.phase]);
   const shiftSeconds = session.shiftStartedAt ? Math.max(0, Math.floor((ahora - session.shiftStartedAt) / 1000)) : 0;
 
   /*
@@ -169,7 +175,13 @@ export function Turno({
   const [cambiandoTurno, setCambiandoTurno] = useState(false);
   const [errorDeTurno, setErrorDeTurno] = useState<string>();
   const alLlegarTurnos = useCallback((t: TurnoDelConductor) => onTurnos?.(t), [onTurnos]);
-  useTurnosAlDia(porTurnos !== null, alLlegarTurnos);
+  useTurnosAlDia(porTurnos !== null, porTurnos?.ubicado === false, alLlegarTurnos);
+  // Enturnado pierde el puesto: se pregunta, por si tocó «Ocupado» sin querer.
+  const [preguntarOcupado, setPreguntarOcupado] = useState(false);
+  const miCola = porTurnos?.turno ?? null;
+  useEffect(() => {
+    if (!miCola) setPreguntarOcupado(false);
+  }, [miCola]);
   const cambiarDeCola = (accion: 'entrar' | 'salir') => {
     setCambiandoTurno(true);
     setErrorDeTurno(undefined);
@@ -181,17 +193,35 @@ export function Turno({
       .finally(() => setCambiandoTurno(false));
   };
 
+  const cambios = (
+    <CambiosDelCelular
+      enTurno={onShift}
+      placaActual={placaVisible || undefined}
+      conductor={conductor}
+      onCambiarCarro={onSwitchVehicle}
+      onCambiarConductor={onChangeDriver}
+    />
+  );
+
   return (
     <>
       <Screen>
-        <div className="flex flex-col items-center justify-center gap-5 py-10 text-center">
+        <div className={cn('flex flex-col items-center justify-center gap-5 text-center', onShift ? 'flex-1 py-4' : 'py-10')}>
           <AvisosDeDocumentos avisos={documentos} excepciones={excepciones} placa={onShift ? placaVisible || undefined : undefined} />
           {sinSenal && avisoALaVista ? <AvisoSinSenal onCerrar={() => setAvisoCerrado('sin_senal')} /> : null}
           {/* Mientras está disponible, el halo late: la app está escuchando.
               Es blanco al 20 %, que con el desvanecido del latido queda en
               torno al 10 % sobre el amarillo. */}
           {porTurnos ? <BloqueDeTurno turnos={porTurnos} /> : null}
-          <div className={cn('relative flex size-28 items-center justify-center', porTurnos && 'hidden')}>
+          {ocupado ? (
+            <div className="flex w-full flex-col items-center gap-1.5 text-white">
+              <p className="text-[2.5rem] font-bold leading-tight">Ocupado</p>
+              <p className="text-lg">Llevas un pasajero por tu cuenta</p>
+              <p className="tnum text-[3.25rem] font-bold leading-tight">{rato(session.busySince ?? ahora, ahora)}</p>
+              <p className="text-lg">No te llegan carreras hasta que quedes libre.</p>
+            </div>
+          ) : null}
+          <div className={cn('relative flex size-28 items-center justify-center', (porTurnos || ocupado) && 'hidden')}>
             {available && !sinPermiso ? (
               <>
                 <span
@@ -209,7 +239,7 @@ export function Turno({
             </div>
           </div>
 
-          <div className={cn(porTurnos && 'hidden')}>
+          <div className={cn((porTurnos || ocupado) && 'hidden')}>
             <motion.h1
               key={sinPermiso ? 'sin-ubicacion' : session.phase}
               initial={{ opacity: 0, y: 6 }}
@@ -261,7 +291,7 @@ export function Turno({
             </button>
           ) : null}
 
-          {onShift ? (
+          {onShift && !ocupado ? (
             <StatusPill tone={available ? 'available' : 'paused'} size="md" live={available && !sinPermiso} inverse>
               Turno abierto · {formatDuration(shiftSeconds)}
             </StatusPill>
@@ -317,9 +347,24 @@ export function Turno({
         </div>
 
         {/* Fuera de turno, la instalación va en «Prepara el teléfono». */}
-        {onShift ? <Instalar compacto /> : null}
+        {onShift && !ocupado ? <Instalar compacto /> : null}
 
-        {onShift ? <AvisoPush estado={push} onActivar={onEnablePush} /> : null}
+        {onShift && !ocupado ? <AvisoPush estado={push} onActivar={onEnablePush} /> : null}
+
+        {onShift ? (
+          <div className="space-y-2.5 rounded-lg bg-surface p-4 shadow-sm">
+            <p className="text-micro font-semibold uppercase tracking-[0.07em] text-ink-muted">Más opciones</p>
+            {turnos ? (
+              <Button variant="outline" size="touch" icon={<MapPin className="size-5" />} onClick={() => setEncima('corregir')}>
+                Corregir una dirección
+              </Button>
+            ) : null}
+            {cambios}
+            <Button variant="ghost-danger" size="lg" className="w-full" icon={<LogOut className="size-4" />} onClick={onEndShift}>
+              Cerrar turno
+            </Button>
+          </div>
+        ) : null}
 
         {!onShift ? (
           <p className="text-caption text-ink-muted">
@@ -348,71 +393,77 @@ export function Turno({
         {porTurnos && errorDeTurno ? (
           <p className="text-center text-base font-semibold text-danger">{errorDeTurno}</p>
         ) : null}
+        {/*
+          * Los botones de espera (15/12/2026): primero los de mirar, luego la
+          * cola y al final «Ocupado» y «Pausa», al alcance del pulgar.
+          */}
+        {onShift && !ocupado ? (
+          <div className={cn('grid gap-2.5', porTurnos && 'grid-cols-2')}>
+            {porTurnos ? (
+              <Button variant="outline" size="touch" className={MEDIO} onClick={() => setEncima('barrios')}>
+                Ver otros barrios
+              </Button>
+            ) : null}
+            <Button variant="outline" size="touch" className={MEDIO} onClick={() => setEncima('mapa')}>
+              Taxis en el mapa
+            </Button>
+          </div>
+        ) : null}
         {porTurnos && !porTurnos.turno && porTurnos.aqui ? (
           <Button variant="primary" size="touch" disabled={cambiandoTurno} onClick={() => cambiarDeCola('entrar')}>
             Enturnarme en {porTurnos.aqui.nombre}
           </Button>
         ) : null}
-        {porTurnos ? (
-          <Button variant="outline" size="touch" onClick={() => setEncima('barrios')}>
-            Ver otros barrios
-          </Button>
-        ) : null}
-        {/* Taxis conectados en el mapa (12/12/2026): con turno abierto. */}
-        {onShift ? (
-          <Button variant="outline" size="touch" icon={<MapIcon className="size-5" />} onClick={() => setEncima('mapa')}>
-            Ver taxis en el mapa
-          </Button>
-        ) : null}
         {porTurnos?.turno ? (
-          <Button variant="outline" size="touch" disabled={cambiandoTurno} onClick={() => cambiarDeCola('salir')}>
+          <Button variant="outline" size="touch" className={MEDIO} disabled={cambiandoTurno} onClick={() => cambiarDeCola('salir')}>
             Salir de la cola
           </Button>
         ) : null}
-
         {available ? (
-          <Button
-            variant="outline"
-            size="touch"
-            icon={<Coffee className="size-5 text-estado-pausa" />}
-            onClick={onPause}
-          >
-            Tomar una pausa
-          </Button>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              className="min-h-16 rounded-lg bg-estado-en-curso px-2 text-xl font-bold text-white active:opacity-90"
+              onClick={() => (miCola ? setPreguntarOcupado(true) : onBusy())}
+            >
+              Ocupado
+            </button>
+            <Button variant="outline" size="touch" className="px-2 text-lg font-bold" onClick={onPause}>
+              Pausa
+            </Button>
+          </div>
         ) : null}
 
-        {onShift && turnos ? (
-          <Button variant="outline" size="touch" icon={<MapPin className="size-5" />} onClick={() => setEncima('corregir')}>
-            Corregir una dirección
-          </Button>
-        ) : null}
-
-        {paused && !suspendido ? (
+        {ocupado || (paused && !suspendido) ? (
           <Button variant="success-solid" size="touch" className="h-[4.5rem] text-xl font-bold" icon={<Play className="size-6" />} onClick={onResume}>
-            Volver a estar disponible
+            {ocupado ? 'Ya estoy libre' : 'Volver a estar disponible'}
           </Button>
         ) : null}
 
-        <CambiosDelCelular
-          enTurno={onShift}
-          placaActual={placaVisible || undefined}
-          conductor={conductor}
-          onCambiarCarro={onSwitchVehicle}
-          onCambiarConductor={onChangeDriver}
-        />
-
-        {onShift ? (
-          <Button
-            variant="ghost-danger"
-            size="lg"
-            className="w-full"
-            icon={<LogOut className="size-4" />}
-            onClick={onEndShift}
-          >
-            Cerrar turno
-          </Button>
-        ) : null}
+        {!onShift ? cambios : null}
       </ActionBar>
+      <Hoja abierta={preguntarOcupado && miCola !== null} onCerrar={() => setPreguntarOcupado(false)} titulo="Ocupado">
+        <h2 className="text-2xl font-bold text-ink">¿Llevas un pasajero?</h2>
+        <p className="mt-2 text-lg leading-snug text-ink-secondary">
+          Sales de la cola de {miCola?.cola}. Cuando quedes libre, te enturnas otra vez de último.
+        </p>
+        <div className="mt-5 space-y-2.5">
+          <Button
+            variant="primary"
+            size="touch"
+            className="text-xl font-bold"
+            onClick={() => {
+              setPreguntarOcupado(false);
+              onBusy();
+            }}
+          >
+            Sí, estoy ocupado
+          </Button>
+          <Button variant="outline" size="touch" onClick={() => setPreguntarOcupado(false)}>
+            No, sigo en la cola
+          </Button>
+        </div>
+      </Hoja>
       {encima === 'barrios' && turnos ? <OtrosBarrios turnos={turnos} onVolver={() => setEncima(null)} /> : null}
       {encima === 'corregir' ? <CorregirDireccion onVolver={() => setEncima(null)} /> : null}
       {encima === 'mapa' ? (
@@ -422,6 +473,15 @@ export function Turno({
       ) : null}
     </>
   );
+}
+
+/** Los botones que van de a dos por fila: la letra cabe en un celular angosto. */
+const MEDIO = 'min-h-14 h-auto px-2 py-2 !text-[1.0625rem] font-bold leading-tight';
+
+/** «12 min», «1 h 5 min»: lo que lleva ocupado. */
+function rato(desde: number, ahora: number): string {
+  const minutos = Math.max(0, Math.floor((ahora - desde) / 60_000));
+  return minutos < 60 ? `${minutos} min` : `${Math.floor(minutos / 60)} h ${minutos % 60} min`;
 }
 
 /**

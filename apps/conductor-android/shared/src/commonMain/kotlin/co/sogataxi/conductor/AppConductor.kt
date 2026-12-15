@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -146,7 +148,7 @@ private fun Raiz() {
     // Con una oferta en pantalla no hay mensajes abiertos ni franja.
     LaunchedEffect(oferta != null, conSesion) { if (oferta != null || !conSesion) verMensajes = false }
     // El menú solo existe con el turno abierto y sin carrera (etapa 3).
-    val conMenu = sesion.fase == Fase.DISPONIBLE || sesion.fase == Fase.PAUSA
+    val conMenu = sesion.fase == Fase.DISPONIBLE || sesion.fase == Fase.PAUSA || sesion.fase == Fase.OCUPADO
     LaunchedEffect(conMenu) { if (!conMenu) Navegacion.ir(Vista.PRINCIPAL) }
     val pedirMensajes by Navegacion.pedirMensajes.collectAsState()
     LaunchedEffect(pedirMensajes) { if (pedirMensajes > 0 && conSesion) verMensajes = true }
@@ -174,7 +176,7 @@ private fun Raiz() {
             Fase.FUERA_DE_TURNO -> PantallaFueraDeTurno(sesion, alAbrir = {
                 alinearTurno(Fase.DISPONIBLE, false)
             })
-            Fase.DISPONIBLE, Fase.PAUSA -> PantallaEnTurno(sesion, alCerrar = {
+            Fase.DISPONIBLE, Fase.PAUSA, Fase.OCUPADO -> PantallaEnTurno(sesion, alCerrar = {
                 plataforma.detenerTurno()
             })
             Fase.CARRERA -> PantallaCarrera(sesion)
@@ -253,7 +255,7 @@ private fun AvisoImportante() {
 
 /** El turno corre en el teléfono si y solo si hay turno abierto en la oficina. */
 private fun alinearTurno(fase: Fase, corriendo: Boolean) {
-    val enTurno = fase == Fase.DISPONIBLE || fase == Fase.PAUSA || fase == Fase.CARRERA || fase == Fase.RESUMEN
+    val enTurno = fase == Fase.DISPONIBLE || fase == Fase.PAUSA || fase == Fase.OCUPADO || fase == Fase.CARRERA || fase == Fase.RESUMEN
     if (enTurno && !corriendo && plataforma.tienePermisoDeUbicacion()) plataforma.iniciarTurno()
     if (!enTurno && corriendo) plataforma.detenerTurno()
 }
@@ -263,50 +265,59 @@ private fun Cabecera(sesion: EstadoSesion, servicio: Boolean, sinLeer: Int?, alA
     // En carrera, la franja de arriba lleva el color del estado (29/11/2026).
     val fondo = if (sesion.fase == Fase.CARRERA) colorDelEstado(sesion.estadoCarrera) else Marca.tinta
     Column(Modifier.background(fondo).statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            alAbrirMenu?.let { abrir ->
-                Text(
-                    "☰ Menú", color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
-                    modifier = Modifier
-                        .background(Marca.sobreTinta, RoundedCornerShape(10.dp))
-                        .clickable(onClickLabel = "Abrir el menú", onClick = abrir)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-                Spacer(Modifier.size(10.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (alAbrirMenu != null) "SOGATAXI" else "SOGATAXI · Conductor",
-                    color = Marca.sobreTinta, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1,
-                )
-                if (sesion.fase != Fase.ACCESO && Prefs.conductor != null) {
+        BoxWithConstraints {
+            val angosto = maxWidth < 380.dp
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                alAbrirMenu?.let { abrir ->
                     Text(
-                        listOfNotNull(Prefs.conductor, sesion.placa?.takeIf { servicio }).joinToString(" · "),
-                        color = Marca.sobreTinta.copy(alpha = 0.7f), fontSize = 13.sp,
+                        "☰ Menú", color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                        modifier = Modifier
+                            .background(Marca.sobreTinta, RoundedCornerShape(10.dp))
+                            .clickable(onClickLabel = "Abrir el menú", onClick = abrir)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
+                    Spacer(Modifier.size(10.dp))
                 }
-            }
-            if (servicio) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(
-                        Modifier.size(8.dp).background(if (sesion.enLinea) Marca.amarillo else Marca.rojoRelleno, CircleShape),
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (alAbrirMenu != null) "SOGATAXI" else "SOGATAXI · Conductor",
+                        color = Marca.sobreTinta, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1,
                     )
+                    if (sesion.fase != Fase.ACCESO && Prefs.conductor != null) {
+                        // Un renglón cada uno: en un celular angosto el nombre ocupaba cuatro.
+                        listOfNotNull(Prefs.conductor, sesion.placa?.takeIf { servicio }).forEach {
+                            Text(
+                                it, color = Marca.sobreTinta.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 17.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (servicio) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(
+                            Modifier.size(8.dp).background(if (sesion.enLinea) Marca.amarillo else Marca.rojoRelleno, CircleShape),
+                        )
+                        // Angosto y con señal basta el punto: las letras tapaban el nombre.
+                        if (!angosto || !sesion.enLinea) {
+                            Spacer(Modifier.size(6.dp))
+                            Text(if (sesion.enLinea) "En vivo" else "Sin señal", color = Marca.sobreTinta, fontSize = 13.sp)
+                        }
+                    }
+                }
+                // El botón de mensajes, con lo que hay sin leer (02/12/2026).
+                sinLeer?.let {
+                    Spacer(Modifier.size(10.dp))
+                    BotonDeMensajes(it, alAbrirMensajes)
+                }
+                // La campana (etapa 4): con el turno abierto, también en carrera.
+                if (sesion.fase != Fase.ACCESO && sesion.fase != Fase.FUERA_DE_TURNO) {
                     Spacer(Modifier.size(6.dp))
-                    Text(if (sesion.enLinea) "En vivo" else "Sin señal", color = Marca.sobreTinta, fontSize = 13.sp)
+                    BotonDeCampana()
                 }
-            }
-            // El botón de mensajes, con lo que hay sin leer (02/12/2026).
-            sinLeer?.let {
-                Spacer(Modifier.size(10.dp))
-                BotonDeMensajes(it, alAbrirMensajes)
-            }
-            // La campana (etapa 4): con el turno abierto, también en carrera.
-            if (sesion.fase != Fase.ACCESO && sesion.fase != Fase.FUERA_DE_TURNO) {
-                Spacer(Modifier.size(6.dp))
-                BotonDeCampana()
             }
         }
         // La franja de marca: amarillo 60 %, rojo 20 %, verde 20 %.

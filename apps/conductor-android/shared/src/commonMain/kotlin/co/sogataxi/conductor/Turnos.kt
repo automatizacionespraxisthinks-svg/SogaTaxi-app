@@ -31,6 +31,8 @@ data class EstadoDeTurnos(
     val activos: Boolean = false,
     /** El barrio donde está ahora; nulo si no está en ninguno o no se sabe. */
     val aqui: ColaDeBarrio? = null,
+    /** La oficina todavía no sabe dónde está (15/12/2026): no es lo mismo que estar fuera de un barrio. */
+    val buscando: Boolean = false,
     val turno: MiTurno? = null,
     val colas: List<ColaDeBarrio> = emptyList(),
     val esperaFueraMin: Int = 3,
@@ -58,6 +60,8 @@ data class EstadoDeTurnos(
             return EstadoDeTurnos(
                 activos = j.booleano("activos"),
                 aqui = aqui,
+                // Una oficina sin actualizar no lo dice: entonces no se afirma.
+                buscando = j.containsKey("ubicado") && !j.booleano("ubicado"),
                 turno = turno,
                 colas = colas,
                 esperaFueraMin = j.entero("esperaFueraMin") ?: 3,

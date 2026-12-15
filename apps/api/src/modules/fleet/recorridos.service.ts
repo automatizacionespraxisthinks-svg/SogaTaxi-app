@@ -207,8 +207,8 @@ export class RecorridosService {
     const [filas, servicios, { rows: pausas }, { rows: primera }] = await Promise.all([
       this.lecturas(turno.driver_id, turno.started_at, hasta),
       this.serviciosEntre(turno.driver_id, turno.started_at, hasta),
-      this.db.execute<{ started_at: number; ended_at: number | null }>(sql`
-        select round(extract(epoch from started_at) * 1000)::float8 as started_at, round(extract(epoch from ended_at) * 1000)::float8 as ended_at from driver_pauses where shift_id = ${turno.id}::uuid order by 1
+      this.db.execute<{ started_at: number; ended_at: number | null; ocupado: boolean }>(sql`
+        select round(extract(epoch from started_at) * 1000)::float8 as started_at, round(extract(epoch from ended_at) * 1000)::float8 as ended_at, ocupado from driver_pauses where shift_id = ${turno.id}::uuid order by 1
       `),
       // Desde cuándo se guardan pausas: un turno anterior no tiene, y se dice.
       this.db.execute<{ desde: number | null }>(sql`select round(extract(epoch from min(started_at)) * 1000)::float8 as desde from driver_pauses`),
@@ -236,7 +236,9 @@ export class RecorridosService {
     }
     for (const p of pausas) {
       const intervalo = { desde: p.started_at, hasta: p.ended_at ?? hasta };
-      tramosDados.push({ tipo: 'pausa', ...intervalo });
+      tramosDados.push({ tipo: p.ocupado ? 'ocupado' : 'pausa', ...intervalo });
+      // Con pasajero por su cuenta: esos kilómetros no los anduvo vacío.
+      if (p.ocupado) conPasajero.push(intervalo);
       ocupado.push(intervalo);
     }
     for (const h of huecos) tramosDados.push({ tipo: 'hueco', ...h });
@@ -277,6 +279,7 @@ export class RecorridosService {
             enServicio: minutos(suma.en_camino + suma.en_lugar + suma.en_curso),
             conPasajero: minutos(suma.en_curso),
             libre: minutos(suma.libre + suma.parada),
+            ocupado: minutos(suma.ocupado),
             pausa: minutos(suma.pausa),
             sinSenal: minutos(suma.hueco),
           },
@@ -374,6 +377,7 @@ export class RecorridosService {
           enServicio: minutos(sumar((c) => c.suma.en_camino + c.suma.en_lugar + c.suma.en_curso)),
           conPasajero: minutos(sumar((c) => c.suma.en_curso)),
           libre: minutos(sumar((c) => c.suma.libre + c.suma.parada)),
+          ocupado: minutos(sumar((c) => c.suma.ocupado)),
           pausa: minutos(sumar((c) => c.suma.pausa)),
           sinSenal: minutos(sumar((c) => c.suma.hueco)),
         },

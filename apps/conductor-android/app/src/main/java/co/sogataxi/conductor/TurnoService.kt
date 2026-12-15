@@ -70,7 +70,12 @@ class TurnoService : Service(), AnfitrionDeTurno {
         override fun onLocationResult(resultado: LocationResult) {
             val punto = resultado.lastLocation ?: return
             motor.lectura(
-                Lectura(punto.latitude, punto.longitude, if (punto.hasAccuracy()) punto.accuracy else null),
+                Lectura(
+                    punto.latitude, punto.longitude, if (punto.hasAccuracy()) punto.accuracy else null,
+                    velocidadMs = if (punto.hasSpeed()) punto.speed else null,
+                    // Un rumbo que el propio GPS da por dudoso no se manda.
+                    rumbo = if (punto.hasBearing() && !(punto.hasBearingAccuracy() && punto.bearingAccuracyDegrees > 45f)) punto.bearing else null,
+                ),
             )
         }
     }

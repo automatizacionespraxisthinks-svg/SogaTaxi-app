@@ -122,6 +122,7 @@ export class TurnosService implements OnApplicationBootstrap {
     if (!conductor?.en_turno) throw new AppError('DRIVER_OFF_SHIFT', 'Para enturnarte primero abre tu turno de trabajo.');
     if (conductor.suspendido) throw new AppError('DRIVER_SUSPENDED', 'Estás suspendido: todavía no te puedes enturnar.');
     if (conductor.status === 'ON_RIDE') throw new AppError('CANNOT_QUEUE', 'Termina tu carrera y después te enturnas.');
+    if (conductor.status === 'BUSY') throw new AppError('CANNOT_QUEUE', 'Estás ocupado: toca «Ya estoy libre» y después te enturnas.');
     if (conductor.status !== 'AVAILABLE') throw new AppError('CANNOT_QUEUE', 'Estás en pausa: vuelve a quedar disponible y después te enturnas.');
 
     const donde = await this.posicionDe(driverId);
@@ -526,6 +527,7 @@ export class TurnosService implements OnApplicationBootstrap {
     return {
       activos,
       aqui: aqui ? { id: aqui.id, nombre: aqui.nombre } : null,
+      ubicado: donde !== null,
       turno,
       colas,
       esperaFueraMin: a.esperaFueraMin,

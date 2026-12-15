@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { LoaderCircle } from 'lucide-react';
 import type { ServicioDeHoy, TurnoDelConductor } from '@tax/shared';
 import { Button, cn } from '@tax/ui';
 import { ApiError, api } from '../api/client';
@@ -30,16 +31,17 @@ export async function cambiarTurno(accion: 'entrar' | 'salir'): Promise<TurnoDel
 }
 
 /** El puesto cambia cuando otros salen: se vuelve a preguntar cada 15 s con la pantalla a la vista. */
-export function useTurnosAlDia(activos: boolean, alLlegar: (turnos: TurnoDelConductor) => void): void {
+export function useTurnosAlDia(activos: boolean, buscando: boolean, alLlegar: (turnos: TurnoDelConductor) => void): void {
   useEffect(() => {
     if (!activos) return;
     const pedir = () => {
       if (document.visibilityState !== 'visible') return;
       void api.get<TurnoDelConductor>('/v1/driver/turno').then(alLlegar).catch(() => undefined);
     };
-    const id = window.setInterval(pedir, 15_000);
+    // Mientras falta la primera ubicación se mira seguido, cada 3 s.
+    const id = window.setInterval(pedir, buscando ? 3_000 : 15_000);
     return () => window.clearInterval(id);
-  }, [activos, alLlegar]);
+  }, [activos, buscando, alLlegar]);
 }
 
 function AvisoEnTinta({ titulo, children }: { titulo: string; children: ReactNode }) {
@@ -72,8 +74,10 @@ export function BloqueDeTurno({ turnos }: { turnos: TurnoDelConductor }) {
         <p className="mt-2 break-words text-[2rem] font-bold leading-tight">{turno.cola}</p>
         <p className="text-lg">Tu puesto</p>
         <p className="tnum text-[6rem] font-bold leading-none">{turno.puesto}</p>
-        <p className="text-lg font-bold">{turno.de === 1 ? 'de 1 enturnado' : `de ${turno.de} enturnados`}</p>
-        {cola ? <p className="text-lg">{servicios(cola.serviciosHoy)} hoy</p> : null}
+        <p className="text-lg">
+          <b>{turno.de === 1 ? 'de 1 enturnado' : `de ${turno.de} enturnados`}</b>
+          {cola ? ` · ${servicios(cola.serviciosHoy)} hoy` : null}
+        </p>
         {!turno.conservaHasta && turno.puesto > 2 ? (
           <p className="text-base">Si sales del barrio, tienes {turnos.esperaFueraMin ?? 3} minutos para volver.</p>
         ) : null}
@@ -95,6 +99,17 @@ export function BloqueDeTurno({ turnos }: { turnos: TurnoDelConductor }) {
           </p>
         </div>
         <p className="mt-1 text-base">Igual puedes recibir carreras cercanas.</p>
+      </div>
+    );
+  }
+  // Recién abierto el turno falta la primera ubicación (15/12/2026): eso no es
+  // estar fuera de un barrio. Una oficina sin actualizar no manda `ubicado`.
+  if (turnos.ubicado === false) {
+    return (
+      <div className="flex w-full flex-col items-center gap-2 text-on-brand">
+        <LoaderCircle className="size-9 animate-spin" />
+        <p className="text-[1.875rem] font-bold leading-tight">Buscando tu ubicación…</p>
+        <p className="text-lg">En un momento te decimos en qué barrio estás.</p>
       </div>
     );
   }

@@ -137,6 +137,22 @@ class ComunTest {
     }
 
     @Test
+    fun ocupadoSeGuardaConSuHora() {
+        val estado = EstadoSesion(fase = Fase.OCUPADO, turnoDesde = 100L, ocupadoDesde = 200L)
+        assertEquals(estado, EstadoSesion.deJson(objeto(estado.aJson().toString())))
+        assertEquals("12 min", ratoEnPalabras(0L, 12 * 60_000L + 5_000L))
+        assertEquals("1 h 5 min", ratoEnPalabras(0L, 65 * 60_000L))
+    }
+
+    @Test
+    fun buscandoSoloSiLaOficinaLoDice() {
+        assertTrue(EstadoDeTurnos.deJson(objeto("{\"activos\":true,\"ubicado\":false}")).buscando)
+        assertFalse(EstadoDeTurnos.deJson(objeto("{\"activos\":true,\"ubicado\":true}")).buscando)
+        // Una oficina sin actualizar no manda el dato.
+        assertFalse(EstadoDeTurnos.deJson(objeto("{\"activos\":true}")).buscando)
+    }
+
+    @Test
     fun unaOfertaSinFechaVenceEnUnRato() {
         val oferta = OfertaDeCarrera.deJson(
             objeto("""{"rideId":"r1","code":"C-1","pickupText":"Plaza","pickupReference":null,"distanceKm":1.25,"etaMinutes":4}"""),

@@ -223,6 +223,22 @@ async function main(): Promise<void> {
     );
     assert(temblor?.rumbo === null, 'un movimiento de un metro (el GPS que tiembla) no le pone rumbo');
 
+    console.log('\n3b. Con la velocidad y el rumbo del GPS del teléfono (15/12/2026)');
+    const aqui = cerca(0.004, -0.00298);
+    const verlo = async () =>
+      ((await llamar('/v1/driver/mapa', { token: yo!.token })).body as unknown as MapaDeTaxis).taxis.find((t) => Math.abs(t.lat - aqui.lat) < 1e-6);
+    const conGps = (speedMps: unknown, headingDegrees: unknown) =>
+      llamar('/v1/driver/position', { token: quieto!.token, body: { point: aqui, accuracyMeters: 5, speedMps, headingDegrees } });
+    await conGps(5, 91.4);
+    assert((await verlo())?.rumbo === 91, 'andando, el carro toma el rumbo del teléfono sin esperar 15 m');
+    await conGps(0, 270);
+    assert((await verlo())?.rumbo === 91, 'quieto, no gira');
+    const raro = await conGps(-1, 'norte');
+    assert(raro.status < 400, 'un valor raro no cuesta la posición', raro.body);
+    const ocupado = await llamar('/v1/driver/shift/ocupado', { token: quieto!.token, body: {} });
+    assert(ocupado.status < 400 && (await verlo())?.estado === 'en_curso', 'y «Ocupado» sale como en curso');
+    await llamar('/v1/driver/shift/resume', { token: quieto!.token, body: {} });
+
     console.log('\n4. Un conductor de verdad no ve los de prueba');
     const real = await llamar('/v1/auth/driver', { body: { code: '101', plate: 'UBP472', pin: PIN, device: 'prueba del mapa', install: 'mapa-101' } });
     if (real.body.token) {

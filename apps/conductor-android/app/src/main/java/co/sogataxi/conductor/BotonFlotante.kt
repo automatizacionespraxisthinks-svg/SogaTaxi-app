@@ -40,7 +40,7 @@ import kotlin.math.abs
  * cualquier aplicación mientras el turno esté abierto. Solo Android.
  *
  * El aro y el texto dicen cómo va: verde «Puesto 4» o «Disponible», azul
- * petróleo «En carrera», gris «En pausa», rojo «Sin GPS». Un toque abre
+ * petróleo «En carrera» u «Ocupado», gris «En pausa», rojo «Sin GPS». Un toque abre
  * SOGATAXI; dejarlo oprimido muestra «Abrir SOGATAXI» y «Cerrar aplicación»
  * (pregunta antes, y con una carrera en curso no deja); arrastrarlo lo mueve.
  *
@@ -84,7 +84,7 @@ class BotonFlotante(private val contexto: Context) {
     /** Lo pone, lo quita o le cambia el texto, según cómo esté todo ahora. */
     private fun alinear() {
         val sesion = Sesion.flujo.value
-        val enTurno = sesion.fase == Fase.DISPONIBLE || sesion.fase == Fase.PAUSA || sesion.fase == Fase.CARRERA || sesion.fase == Fase.RESUMEN
+        val enTurno = sesion.fase == Fase.DISPONIBLE || sesion.fase == Fase.PAUSA || sesion.fase == Fase.OCUPADO || sesion.fase == Fase.CARRERA || sesion.fase == Fase.RESUMEN
         val seVe = enTurno && permitido(contexto) && !Mensajes.visible.value && Ofertas.flujo.value == null
         if (!seVe) {
             // El panel abierto es de la propia app: con una oferta se quita; si no, se deja.
@@ -104,6 +104,7 @@ class BotonFlotante(private val contexto: Context) {
         return when {
             sesion.fase == Fase.PAUSA -> Estado("En pausa", GRIS)
             sinGps -> Estado("Sin GPS", ROJO)
+            sesion.fase == Fase.OCUPADO -> Estado("Ocupado", PETROLEO)
             sesion.fase == Fase.CARRERA -> Estado("En carrera", PETROLEO)
             turno != null && turno.puesto > 0 -> Estado("Puesto ${turno.puesto}", VERDE)
             else -> Estado("Disponible", VERDE)

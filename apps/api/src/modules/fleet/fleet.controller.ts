@@ -17,6 +17,10 @@ const positionSchema = z.object({
   // señal ni se le cerraba el turno por inactividad. Se rechaza sin tocar nada.
   point: pointSchema.refine((p) => !(p.lat === 0 && p.lng === 0), { message: 'Posición 0,0 no válida' }),
   accuracyMeters: z.number().int().min(0).max(5000).optional(),
+  // Lo que mide el GPS del teléfono (15/12/2026), solo para orientar el carro
+  // del mapa. Un valor raro se ignora: no puede costar la posición.
+  speedMps: z.number().min(0).max(100).optional().catch(undefined),
+  headingDegrees: z.number().min(0).max(360).optional().catch(undefined),
   rideId: z.string().uuid().optional(),
 });
 
@@ -166,6 +170,17 @@ export class FleetController {
     return { ok: true };
   }
 
+  /**
+   * «Ocupado» (15/12/2026): lleva un pasajero que consiguió por su cuenta. Deja
+   * de recibir carreras igual que en pausa, pero la oficina lo ve trabajando.
+   * Se sale con `shift/resume`, igual que de la pausa.
+   */
+  @Post('shift/ocupado')
+  async marcarOcupado(@Req() request: FastifyRequest) {
+    await this.fleet.marcarOcupado(requireDriver(request).id);
+    return { ok: true };
+  }
+
   @Post('shift/resume')
   async resumeShift(@Req() request: FastifyRequest) {
     await this.fleet.resumeShift(requireDriver(request).id);
@@ -194,6 +209,8 @@ export class FleetController {
     const { rumbo } = await this.fleet.recordPosition(driver.id, body.point, {
       rideId: body.rideId,
       accuracyMeters: body.accuracyMeters,
+      speedMps: body.speedMps,
+      headingDegrees: body.headingDegrees,
     });
     this.realtime.driverMoved(driver.id, body.point.lat, body.point.lng, rumbo);
     return { ok: true };

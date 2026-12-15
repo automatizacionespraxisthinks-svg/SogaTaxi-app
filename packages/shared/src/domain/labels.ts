@@ -75,6 +75,7 @@ export const DRIVER_STATUS_LABEL: Record<DriverStatus, string> = {
   AVAILABLE: 'Disponible',
   ON_RIDE: 'En carrera',
   PAUSED: 'En pausa',
+  BUSY: 'Ocupado',
 };
 
 export const DRIVER_STATUS_TONE: Record<DriverStatus, StatusTone> = {
@@ -82,6 +83,7 @@ export const DRIVER_STATUS_TONE: Record<DriverStatus, StatusTone> = {
   AVAILABLE: 'available',
   ON_RIDE: 'enroute',
   PAUSED: 'paused',
+  BUSY: 'riding',
 };
 
 export const ACTOR_LABEL: Record<TransitionActor, string> = {

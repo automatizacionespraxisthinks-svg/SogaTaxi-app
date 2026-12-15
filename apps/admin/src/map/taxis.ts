@@ -14,6 +14,8 @@ const COLOR_DEL_TAXI: Record<Driver['status'], string> = {
   AVAILABLE: '--estado-disponible',
   ON_RIDE: '--estado-en-camino',
   PAUSED: '--estado-pausa',
+  // Con un pasajero por su cuenta (15/12/2026): el mismo color de «en curso».
+  BUSY: '--estado-en-curso',
   OFF_SHIFT: '--line-strong',
 };
 

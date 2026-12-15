@@ -6,9 +6,10 @@ import kotlinx.serialization.json.put
 
 /**
  * Una pantalla por estado, como la PWA: no hay menús ni navegación que
- * perder bajo el sol.
+ * perder bajo el sol. `OCUPADO` (15/12/2026): lleva un pasajero que consiguió
+ * por su cuenta; no recibe carreras, pero no es una pausa.
  */
-enum class Fase { ACCESO, FUERA_DE_TURNO, DISPONIBLE, PAUSA, CARRERA, RESUMEN }
+enum class Fase { ACCESO, FUERA_DE_TURNO, DISPONIBLE, PAUSA, OCUPADO, CARRERA, RESUMEN }
 
 /** Los estados vivos de una carrera que ya es del conductor. */
 enum class EstadoCarrera { ASSIGNED, DRIVER_ARRIVED, IN_PROGRESS }
@@ -117,6 +118,8 @@ data class EstadoSesion(
     val estadoCarrera: EstadoCarrera = EstadoCarrera.ASSIGNED,
     val carrera: Carrera? = null,
     val turnoDesde: Long? = null,
+    /** Desde cuándo va ocupado por su cuenta; solo con `Fase.OCUPADO`. */
+    val ocupadoDesde: Long? = null,
     val placa: String? = null,
     val carrerasHoy: Int = 0,
     /** Minutos a bordo antes de poder finalizar; los dice la API (`rules.minRideMinutes`). */
@@ -153,6 +156,7 @@ data class EstadoSesion(
         put("estadoCarrera", estadoCarrera.name)
         si("carrera", carrera?.aJson())
         si("turnoDesde", turnoDesde)
+        si("ocupadoDesde", ocupadoDesde)
         si("placa", placa)
         put("carrerasHoy", carrerasHoy)
         si("minutosMinimos", minutosMinimos)
@@ -166,6 +170,7 @@ data class EstadoSesion(
                 .getOrDefault(EstadoCarrera.ASSIGNED),
             carrera = j.objeto("carrera")?.let { Carrera.deJson(it) },
             turnoDesde = j.largo("turnoDesde"),
+            ocupadoDesde = j.largo("ocupadoDesde"),
             placa = j.texto("placa"),
             carrerasHoy = j.entero("carrerasHoy") ?: 0,
             minutosMinimos = j.entero("minutosMinimos"),

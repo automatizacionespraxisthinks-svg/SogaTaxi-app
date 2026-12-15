@@ -127,6 +127,52 @@ export function siguienteRumbo(
   return { rumbo: antes.rumbo, ancla, vuelta: nuevo, vueltaM: metros, vueltaDeBrinco: deBrinco };
 }
 
+/** A más de esto (≈ 7 km/h) el rumbo del GPS del teléfono es de fiar. */
+export const VELOCIDAD_PARA_RUMBO_DEL_TELEFONO_MS = 2;
+
+/** Si el teléfono dice «quieto» pero entre dos avisos anduvo a más de esto, su velocidad no sirve. */
+export const VELOCIDAD_QUE_LO_DESMIENTE_MS = 3;
+
+/** Con un tramo así desde el aviso anterior, en otra dirección que el rumbo del teléfono, manda el tramo. */
+export const TRAMO_QUE_LO_CONTRADICE_M = 10;
+export const DIFERENCIA_QUE_LO_CONTRADICE = 60;
+
+/**
+ * El rumbo con lo que dice el GPS del teléfono (15/12/2026). Solo con puntos
+ * no se distingue un taxi que dobla despacio y para de un GPS que se corre:
+ * - andando, vale el rumbo del teléfono, sin esperar el aviso siguiente;
+ * - quieto, el carro no gira;
+ * - a velocidad de paso, sin el dato (aplicación vieja, lectura de antenas) o
+ *   en un celular que diga siempre cero, sigue la regla de los puntos.
+ * Solo orienta el carro del mapa: la velocidad no se guarda ni se muestra.
+ */
+export function rumboConElTelefono(
+  telefono: { velocidadMs?: number | null; rumbo?: number | null },
+  ...datos: Parameters<typeof siguienteRumbo>
+): MemoriaDelRumbo {
+  const [antes, punto, ahora, distanciaM, precisionM, previo] = datos;
+  const { velocidadMs, rumbo } = telefono;
+  if (velocidadMs == null || (precisionM != null && precisionM > PRECISION_PARA_RUMBO_M)) return siguienteRumbo(...datos);
+  const aqui = { lat: punto.lat, lng: punto.lng, t: ahora, p: precisionM ?? null };
+  const queda = (hacia: number | null): MemoriaDelRumbo => ({ rumbo: hacia, ancla: aqui, vuelta: null, vueltaM: null, vueltaDeBrinco: null });
+  // Un 0 exacto es lo que dice un GPS que no mide el rumbo, no el norte.
+  if (velocidadMs >= VELOCIDAD_PARA_RUMBO_DEL_TELEFONO_MS && rumbo != null && rumbo !== 0) {
+    // Y uno que no va con el camino recién hecho tampoco se cree.
+    const contradice =
+      previo != null &&
+      ahora - previo.t <= ANCLA_VENCIDA_MS &&
+      distanciaM(previo, punto) >= TRAMO_QUE_LO_CONTRADICE_M &&
+      diferenciaDeRumbo(rumboEntre(previo, punto), rumbo) > DIFERENCIA_QUE_LO_CONTRADICE;
+    if (!contradice) return queda(Math.round(rumbo) % 360);
+  }
+  if (velocidadMs < VELOCIDAD_DE_QUIETO_MS) {
+    const segundos = previo ? (ahora - previo.t) / 1000 : 0;
+    const desmentido = previo != null && segundos > 0 && distanciaM(previo, punto) / segundos >= VELOCIDAD_QUE_LO_DESMIENTE_MS;
+    if (!desmentido) return queda(antes.rumbo);
+  }
+  return siguienteRumbo(...datos);
+}
+
 /** El estado del taxi en el mapa, del estado de su carrera viva; sin carrera, libre. */
 export function estadoEnElMapa(carrera: RideStatus | null | undefined): EstadoEnElMapa {
   if (carrera === 'IN_PROGRESS') return 'en_curso';

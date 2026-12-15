@@ -13,6 +13,8 @@ export type Phase =
   | 'off_shift'
   | 'available'
   | 'paused'
+  /** «Ocupado» (15/12/2026): lleva un pasajero que consiguió por su cuenta. */
+  | 'busy'
   | 'offer'
   | 'ride'
   | 'summary';
@@ -138,6 +140,8 @@ export interface SessionState {
   /** Acciones hechas sin conexión, guardadas en el celular para reenviarse. */
   queued: number;
   shiftStartedAt: number | null;
+  /** Desde cuándo va ocupado por su cuenta; solo cuenta en la fase `busy`. */
+  busySince: number | null;
   ridesToday: number;
   /**
    * Minutos a bordo antes de poder finalizar. Los dice la API al abrir
@@ -165,6 +169,7 @@ export const initialSession: SessionState = {
   online: false,
   queued: 0,
   shiftStartedAt: null,
+  busySince: null,
   ridesToday: 0,
   minRideMinutes: null,
   metersToPickup: null,
@@ -175,6 +180,7 @@ export type SessionAction =
   | { type: 'login' }
   | { type: 'end_shift' }
   | { type: 'pause' }
+  | { type: 'busy' }
   | { type: 'resume' }
   | { type: 'offer_received'; offer: OfferedRide }
   | { type: 'offer_accepted' }
@@ -194,6 +200,7 @@ export type SessionAction =
       offer: OfferedRide | null;
       rideStatus?: SessionState['rideStatus'];
       shiftStartedAt?: number | null;
+      busySince?: number | null;
       totals?: { rides: number };
       minRideMinutes?: number;
       radioLlegada?: number;
@@ -268,6 +275,9 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
 
     case 'pause':
       return { ...state, phase: 'paused' };
+
+    case 'busy':
+      return { ...state, phase: 'busy', busySince: Date.now() };
 
     case 'resume':
       return { ...state, phase: 'available' };
@@ -374,6 +384,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
 
       return {
         ...state,
+        busySince: action.busySince ?? null,
         phase: action.phase,
         offer: action.offer,
         rideStatus: action.rideStatus ?? state.rideStatus,

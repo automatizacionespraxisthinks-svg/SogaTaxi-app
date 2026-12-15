@@ -2,7 +2,8 @@ import type { Capacidad } from './capacidades';
 import type { Point } from './geo';
 import type { VehicleType } from './ride';
 
-export const DRIVER_STATUSES = ['OFF_SHIFT', 'AVAILABLE', 'ON_RIDE', 'PAUSED'] as const;
+/** `BUSY` (15/12/2026): lleva un pasajero que consiguió por su cuenta. No recibe carreras, pero está trabajando: no es una pausa. */
+export const DRIVER_STATUSES = ['OFF_SHIFT', 'AVAILABLE', 'ON_RIDE', 'PAUSED', 'BUSY'] as const;
 export type DriverStatus = (typeof DRIVER_STATUSES)[number];
 
 /**

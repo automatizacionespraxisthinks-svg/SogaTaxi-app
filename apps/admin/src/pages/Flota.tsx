@@ -387,9 +387,11 @@ function FilaDeConductor({
         ? 'bg-estado-disponible'
         : driver.status === 'ON_RIDE'
           ? 'bg-estado-en-camino'
-          : driver.status === 'PAUSED'
-            ? 'bg-estado-pausa'
-            : 'bg-line-strong';
+          : driver.status === 'BUSY'
+            ? 'bg-estado-en-curso'
+            : driver.status === 'PAUSED'
+              ? 'bg-estado-pausa'
+              : 'bg-line-strong';
 
   return (
     <tr

@@ -29,7 +29,7 @@ export const rideStatusValues = [
   'UNASSIGNED',
 ] as const;
 
-export const driverStatusValues = ['OFF_SHIFT', 'AVAILABLE', 'ON_RIDE', 'PAUSED'] as const;
+export const driverStatusValues = ['OFF_SHIFT', 'AVAILABLE', 'ON_RIDE', 'PAUSED', 'BUSY'] as const;
 
 export const vehicleTypeValues = ['sedan', 'hatchback', 'camioneta', 'van'] as const;
 

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -30,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -359,6 +361,8 @@ fun PantallaEnTurno(sesion: EstadoSesion, alCerrar: () -> Unit) {
 private fun PrincipalEnTurno(sesion: EstadoSesion) {
     val escena = rememberCoroutineScope()
     val enPausa = sesion.fase == Fase.PAUSA
+    val ocupado = sesion.fase == Fase.OCUPADO
+    val esperando = !enPausa && !ocupado
     // Sanción automática en curso (03/12/2026): la pausa no se puede quitar
     // y, al cumplirse, vuelve a recibir carreras solo.
     val suspendido = enPausa && sesion.suspendidoHasta != null
@@ -377,9 +381,10 @@ private fun PrincipalEnTurno(sesion: EstadoSesion) {
      * mientras la pantalla esté a la vista.
      */
     val turnos by Turnos.flujo.collectAsState()
-    LaunchedEffect(turnos.activos, enPausa) {
-        while (turnos.activos && !enPausa) {
-            delay(15_000)
+    LaunchedEffect(turnos.activos, esperando, turnos.buscando) {
+        while (turnos.activos && esperando) {
+            // Recién abierto el turno falta la primera ubicación: se mira seguido.
+            delay(if (turnos.buscando) 3_000 else 15_000)
             Turnos.cargar()
         }
     }
@@ -399,15 +404,15 @@ private fun PrincipalEnTurno(sesion: EstadoSesion) {
             delay(5_000)
         }
     }
-    val sinPermiso = remember(refresco) { !plataforma.tienePermisoDeUbicacion() } && !enPausa
+    val sinPermiso = remember(refresco) { !plataforma.tienePermisoDeUbicacion() } && esperando
     val ultimaSenal = maxOf(diag.ultimaLectura ?: 0L, sesion.turnoDesde ?: 0L, arranqueEn)
-    val sinSenal = !sinPermiso && !enPausa && ahora - ultimaSenal > SIN_SENAL_MS
+    val sinSenal = !sinPermiso && esperando && ahora - ultimaSenal > SIN_SENAL_MS
     var rojoCerrado by remember { mutableStateOf(false) }
     var amarilloCerrado by remember { mutableStateOf(false) }
     // Arreglado el problema, si vuelve se avisa otra vez.
     if (!sinPermiso && rojoCerrado) rojoCerrado = false
     if (!sinSenal && amarilloCerrado) amarilloCerrado = false
-    val porTurnos = turnos.activos && !enPausa && !sinPermiso
+    val porTurnos = turnos.activos && esperando && !sinPermiso
 
     fun hacer(accion: suspend () -> String?) {
         enviando = true
@@ -418,102 +423,137 @@ private fun PrincipalEnTurno(sesion: EstadoSesion) {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-        if (porTurnos) {
-            BloqueDeTurno(turnos)
-        } else {
-            // Con el turno abierto y esperando, el estado va sobre el amarillo de marca.
+    /*
+     * Dos partes (15/12/2026): arriba el estado, que llena la pantalla con su
+     * color y se desliza si no cabe; abajo los botones, siempre en el mismo
+     * sitio, al alcance del pulgar.
+     */
+    Column(Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().weight(1f).background(
+                when {
+                    ocupado -> Marca.enCurso
+                    enPausa -> Marca.pausaClaro
+                    sinPermiso -> Tono.CRITICO.fondo
+                    else -> Marca.amarillo
+                },
+            ),
+        ) {
+            val alto = maxHeight
             Column(
-                Modifier.fillMaxWidth()
-                    .background(if (enPausa) Marca.pausaClaro else if (sinPermiso) Tono.CRITICO.fondo else Marca.amarillo)
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = alto).padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.Center,
             ) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Text(
-                        when {
-                            suspendido -> "Suspendido hasta las $horaDeVuelta"
-                            enPausa -> "En pausa"
-                            sinPermiso && !rojoCerrado -> "No estás recibiendo carreras"
-                            sinPermiso -> "Sin ubicación"
-                            else -> "Esperando carrera"
-                        },
-                        fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
-                        color = if (sinPermiso) Marca.rojo else Marca.tinta,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (sinPermiso && !rojoCerrado) Cerrar(Marca.rojo) { rojoCerrado = true }
-                }
-                Text(
-                    when {
-                        suspendido && turnos.activos ->
-                            "A las $horaDeVuelta vuelves a recibir carreras solo, sin tocar nada. Para enturnarte, quedarás de último."
-                        suspendido -> "A las $horaDeVuelta vuelves a recibir carreras solo, sin tocar nada."
-                        enPausa -> "No recibirás ofertas hasta que vuelvas a estar disponible."
-                        sinPermiso -> "El teléfono no nos deja ver dónde estás, y sin eso no te podemos ofrecer carreras."
-                        else -> "Te avisamos con alarma aunque el teléfono esté bloqueado."
-                    },
-                    fontSize = 17.sp, color = Marca.tinta.copy(alpha = 0.8f),
-                )
-                if (sinPermiso && !rojoCerrado) {
-                    BotonGrande("Permitir ubicación") { pedirPermisos() }
-                } else if (sinPermiso) {
-                    BotonSecundario("Ver cómo activarla") { rojoCerrado = false }
-                }
-                DuracionDelTurno(sesion.turnoDesde)
-            }
-        }
-
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (sinSenal && !amarilloCerrado) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .background(Tono.ALERTA.fondo, RoundedCornerShape(14.dp))
-                        .border(1.dp, Tono.ALERTA.borde, RoundedCornerShape(14.dp))
-                        .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("No llega tu ubicación", color = Marca.tinta, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            "Revisa que el GPS esté encendido y que tengas señal. Si sigue así 20 minutos, el turno se cierra solo.",
-                            color = Marca.tinta, fontSize = 15.sp, lineHeight = 20.sp,
-                        )
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (sinSenal && !amarilloCerrado) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(Tono.ALERTA.fondo, RoundedCornerShape(14.dp))
+                                .border(1.dp, Tono.ALERTA.borde, RoundedCornerShape(14.dp))
+                                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("No llega tu ubicación", color = Marca.tinta, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Revisa que el GPS esté encendido y que tengas señal. Si sigue así 20 minutos, el turno se cierra solo.",
+                                    color = Marca.tinta, fontSize = 15.sp, lineHeight = 20.sp,
+                                )
+                            }
+                            Cerrar(Marca.tinta) { amarilloCerrado = true }
+                        }
                     }
-                    Cerrar(Marca.tinta) { amarilloCerrado = true }
+                    Chequeo(refresco, alPedirPermisos = pedirPermisos)
                 }
-            }
-            Chequeo(refresco, alPedirPermisos = pedirPermisos)
-            error?.let { Text(it, color = Marca.rojo, fontSize = 16.sp) }
-
-            if (porTurnos) {
-                PieDeTurno(turnos, ocupado = enviando) { hacer(it) }
-            } else {
-                Tarjeta {
-                    Dato("Carreras de hoy", "${sesion.carrerasHoy}")
-                    Dato("Vehículo", sesion.placa ?: "—")
-                }
-                // Taxis conectados (12/12/2026): también sin turnos por barrio.
-                BotonSecundario("Ver taxis en el mapa") { Navegacion.ir(Vista.MAPA) }
-                if (suspendido) {
-                    // Sin botón: el servidor lo vuelve a poner disponible solo.
-                } else if (enPausa) {
-                    BotonGrande("Volver a estar disponible", habilitado = !enviando, verde = true) { hacer { Sesion.reanudar() } }
+                if (ocupado) {
+                    BloqueOcupado(sesion.ocupadoDesde ?: ahora, ahora)
+                } else if (porTurnos) {
+                    // En un celular pequeño lo importante, el puesto, se ve sin deslizar.
+                    BloqueDeTurno(turnos, apretado = alto < 360.dp)
                 } else {
-                    BotonSecundario("Tomar una pausa", habilitado = !enviando) { hacer { Sesion.pausar() } }
+                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Text(
+                                when {
+                                    suspendido -> "Suspendido hasta las $horaDeVuelta"
+                                    enPausa -> "En pausa"
+                                    sinPermiso && !rojoCerrado -> "No estás recibiendo carreras"
+                                    sinPermiso -> "Sin ubicación"
+                                    else -> "Esperando carrera"
+                                },
+                                fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
+                                color = if (sinPermiso) Marca.rojo else Marca.tinta,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (sinPermiso && !rojoCerrado) Cerrar(Marca.rojo) { rojoCerrado = true }
+                        }
+                        Text(
+                            when {
+                                suspendido && turnos.activos ->
+                                    "A las $horaDeVuelta vuelves a recibir carreras solo, sin tocar nada. Para enturnarte, quedarás de último."
+                                suspendido -> "A las $horaDeVuelta vuelves a recibir carreras solo, sin tocar nada."
+                                enPausa -> "No recibirás ofertas hasta que vuelvas a estar disponible."
+                                sinPermiso -> "El teléfono no nos deja ver dónde estás, y sin eso no te podemos ofrecer carreras."
+                                else -> "Te avisamos con alarma aunque el teléfono esté bloqueado."
+                            },
+                            fontSize = 17.sp, color = Marca.tinta.copy(alpha = 0.8f),
+                        )
+                        if (sinPermiso && !rojoCerrado) {
+                            BotonGrande("Permitir ubicación") { pedirPermisos() }
+                        } else if (sinPermiso) {
+                            BotonSecundario("Ver cómo activarla") { rojoCerrado = false }
+                        }
+                        DuracionDelTurno(sesion.turnoDesde)
+                        Tarjeta {
+                            Dato("Carreras de hoy", "${sesion.carrerasHoy}")
+                            Dato("Vehículo", sesion.placa ?: "—")
+                        }
+                    }
                 }
-            }
-
-            if (plataforma.depuracion) {
-                OutlinedButton(
-                    onClick = {
-                        plataforma.mensajeBreve("Bloquea el teléfono: la alerta llega en 10 s")
-                        Ofertas.probarEn(10_000)
-                    },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                ) { Text("Probar la alerta de oferta (en 10 s)", color = Marca.tinta) }
+                if (plataforma.depuracion) {
+                    TextButton(
+                        onClick = {
+                            plataforma.mensajeBreve("Bloquea el teléfono: la alerta llega en 10 s")
+                            Ofertas.probarEn(10_000)
+                        },
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) { Text("Probar la alerta de oferta (en 10 s)", color = if (ocupado) Color.White else Marca.tinta) }
+                }
             }
         }
+
+        Column(
+            Modifier.fillMaxWidth().background(Marca.fondo).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            error?.let { Text(it, color = Marca.rojo, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold) }
+            when {
+                ocupado -> BotonGrande("Ya estoy libre", habilitado = !enviando, verde = true) { hacer { Sesion.reanudar() } }
+                enPausa -> {
+                    BotonSecundario("Taxis en el mapa") { Navegacion.ir(Vista.MAPA) }
+                    // Suspendido no lleva botón: el servidor lo vuelve a poner disponible solo.
+                    if (!suspendido) {
+                        BotonGrande("Volver a estar disponible", habilitado = !enviando, verde = true) { hacer { Sesion.reanudar() } }
+                    }
+                }
+                else -> PieDeEspera(turnos.takeIf { porTurnos }, enviando) { hacer(it) }
+            }
+        }
+    }
+}
+
+/** «Ocupado» (15/12/2026): lleva un pasajero por su cuenta y cuánto hace. */
+@Composable
+private fun BloqueOcupado(desde: Long, ahora: Long) {
+    Column(
+        Modifier.fillMaxWidth().padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Ocupado", color = Color.White, fontSize = 40.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold)
+        Text("Llevas un pasajero por tu cuenta", color = Color.White, fontSize = 17.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
+        Text(ratoEnPalabras(desde, ahora), color = Color.White, fontSize = 52.sp, lineHeight = 66.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text("No te llegan carreras hasta que quedes libre.", color = Color.White, fontSize = 17.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
     }
 }
 

@@ -191,7 +191,8 @@ export function paradasLargas(buenas: Lectura[], huecos: Intervalo[], ocupadoEn:
   return paradas;
 }
 
-export type TipoDeTramo = 'libre' | 'en_camino' | 'en_lugar' | 'en_curso' | 'pausa' | 'parada' | 'hueco';
+/** `ocupado` (15/12/2026): con un pasajero que consiguió por su cuenta. */
+export type TipoDeTramo = 'libre' | 'en_camino' | 'en_lugar' | 'en_curso' | 'ocupado' | 'pausa' | 'parada' | 'hueco';
 
 export interface Tramo extends Intervalo {
   tipo: TipoDeTramo;
@@ -204,6 +205,7 @@ const PESO: Record<TipoDeTramo, number> = {
   en_curso: 7,
   en_lugar: 6,
   en_camino: 5,
+  ocupado: 4,
   pausa: 4,
   hueco: 3,
   parada: 2,
@@ -240,7 +242,7 @@ export function lineaDeTiempo(desde: number, hasta: number, dados: Tramo[]): Tra
 
 /** Cuánto tiempo de cada cosa, en milisegundos. */
 export function tiempos(tramos: Tramo[]): Record<TipoDeTramo, number> {
-  const suma: Record<TipoDeTramo, number> = { libre: 0, en_camino: 0, en_lugar: 0, en_curso: 0, pausa: 0, parada: 0, hueco: 0 };
+  const suma: Record<TipoDeTramo, number> = { libre: 0, en_camino: 0, en_lugar: 0, en_curso: 0, ocupado: 0, pausa: 0, parada: 0, hueco: 0 };
   for (const t of tramos) suma[t.tipo] += t.hasta - t.desde;
   return suma;
 }

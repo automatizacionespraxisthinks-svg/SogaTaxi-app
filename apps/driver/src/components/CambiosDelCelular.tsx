@@ -176,7 +176,7 @@ export function CambiosDelCelular({
 }
 
 /** Hoja que sube desde abajo, con el fondo oscurecido. */
-function Hoja({
+export function Hoja({
   abierta,
   onCerrar,
   titulo,

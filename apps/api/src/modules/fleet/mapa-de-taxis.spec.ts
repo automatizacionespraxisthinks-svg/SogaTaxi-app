@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type MemoriaDelRumbo, estadoEnElMapa, idDelDia, rumboEntre, siguienteRumbo } from './mapa-de-taxis';
+import { type MemoriaDelRumbo, estadoEnElMapa, idDelDia, rumboConElTelefono, rumboEntre, siguienteRumbo } from './mapa-de-taxis';
 
 describe('mapa de taxis del conductor', () => {
   const sol = { lat: 5.70819, lng: -72.92323 };
@@ -31,8 +31,56 @@ describe('mapa de taxis del conductor', () => {
         return sig;
       }, inicio);
     };
+    /** Igual, con lo que mide el GPS del teléfono (15/12/2026). */
+    const andarConTelefono = (inicio: MemoriaDelRumbo, avisos: (Aviso & { v?: number; r?: number })[]) => {
+      let previo = inicio.ancla ? { lat: inicio.ancla.lat, lng: inicio.ancla.lng, t: inicio.ancla.t } : null;
+      return avisos.reduce((mem, a) => {
+        const sig = rumboConElTelefono({ velocidadMs: a.v, rumbo: a.r }, mem, a.p, a.s * 1000, metros, a.precision, previo);
+        previo = { ...a.p, t: a.s * 1000 };
+        return sig;
+      }, inicio);
+    };
     const yendoAlNorte = (s = 0): MemoriaDelRumbo => ({ rumbo: 0, ancla: { ...al(0), t: s * 1000, p: null }, vuelta: null });
     const nuevo: MemoriaDelRumbo = { rumbo: null, ancla: null, vuelta: null };
+
+    it('con el GPS del teléfono: dobla y para a menos de 10 m, y queda bien orientado', () => {
+      const avisos = [
+        { p: al(2, 5), s: 2, v: 3, r: 88.6 },
+        { p: al(2, 8), s: 4, v: 0.2, r: 200 },
+        { p: al(3, 8), s: 6, v: 0 },
+      ];
+      expect(andarConTelefono(yendoAlNorte(), avisos).rumbo).toBe(89);
+      // Solo con los puntos no se enteraba: es lo que se corrige.
+      expect(andar(yendoAlNorte(), avisos).rumbo).toBe(0);
+    });
+
+    it('con el GPS del teléfono: parado no gira aunque el punto se corra', () => {
+      const corrido = Array.from({ length: 30 }, (_, i) => ({ p: al(0, (i + 1) * 4), s: (i + 1) * 2, v: 0.3, r: 90 }));
+      expect(andarConTelefono(yendoAlNorte(), corrido).rumbo).toBe(0);
+    });
+
+    it('un rumbo en cero o que contradice el camino no manda', () => {
+      const alOriente = (r: number) => Array.from({ length: 6 }, (_, i) => ({ p: al(0, (i + 1) * 16), s: (i + 1) * 2, v: 8, r }));
+      expect(andarConTelefono(nuevo, alOriente(0)).rumbo).toBe(90);
+      expect(andarConTelefono(yendoAlNorte(), alOriente(250)).rumbo).toBe(90);
+      // Una U de verdad sí: el tramo siguiente ya va con el rumbo.
+      expect(andarConTelefono(yendoAlNorte(), [{ p: al(12), s: 2, v: 4, r: 1 }, { p: al(8, 4), s: 4, v: 3, r: 178 }]).rumbo).toBe(178);
+    });
+
+    it('un teléfono que siempre dice cero no deja el carro sin girar', () => {
+      const avisos = Array.from({ length: 6 }, (_, i) => ({ p: al(0, (i + 1) * 16), s: (i + 1) * 2, v: 0 }));
+      expect(andarConTelefono(yendoAlNorte(), avisos).rumbo).toBe(90);
+    });
+
+    it('sin velocidad, a paso de persona o con mala precisión sigue la regla de los puntos', () => {
+      const avisos = [{ p: al(0, 20), s: 3 }, { p: al(0, 40), s: 6 }];
+      expect(andarConTelefono(yendoAlNorte(), avisos)).toEqual(andar(yendoAlNorte(), avisos));
+      const paso = avisos.map((a) => ({ ...a, v: 1.5, r: 270 }));
+      expect(andarConTelefono(yendoAlNorte(), paso)).toEqual(andar(yendoAlNorte(), avisos));
+      expect(andarConTelefono(yendoAlNorte(), [{ p: al(0, 20), s: 3, v: 10, r: 270, precision: 60 }]).rumbo).toBe(0);
+      // 359,7° es el norte, no 360.
+      expect(andarConTelefono(nuevo, [{ p: al(5), s: 2, v: 8, r: 359.7 }]).rumbo).toBe(0);
+    });
 
     it('un taxi despacio sí gira: los metros se suman aviso tras aviso', () => {
       // 6 m cada 3 s hacia el oriente (7 km/h): ningún par de avisos llega a 15 m.

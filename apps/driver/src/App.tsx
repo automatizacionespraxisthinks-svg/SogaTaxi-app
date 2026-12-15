@@ -85,6 +85,7 @@ const ORDER: Record<Phase, number> = {
   off_shift: 1,
   available: 2,
   paused: 2,
+  busy: 2,
   offer: 3,
   ride: 4,
   summary: 5,
@@ -93,7 +94,7 @@ const ORDER: Record<Phase, number> = {
 interface DriverSessionResponse {
   driver: { id: string; code: string; name: string };
   /** Turno abierto, si lo hay: decide si la PWA arranca en espera o fuera. */
-  shift: { shiftId: string; plate: string; startedAt: string; paused: boolean } | null;
+  shift: { shiftId: string; plate: string; startedAt: string; paused: boolean; ocupadoDesde?: string | null } | null;
   /** Por qué se le cerró el turno solo (sin ubicación); de una API vieja no llega. */
   turnoCerrado?: string | null;
   /**
@@ -445,7 +446,8 @@ export function App() {
       // tocara nada.
       dispatch({
         type: 'restore',
-        phase: me.shift ? (me.shift.paused ? 'paused' : 'available') : 'off_shift',
+        phase: me.shift ? (me.shift.ocupadoDesde ? 'busy' : me.shift.paused ? 'paused' : 'available') : 'off_shift',
+        busySince: me.shift?.ocupadoDesde ? Date.parse(me.shift.ocupadoDesde) : null,
         offer: null,
         shiftStartedAt,
         totals: me.totals,
@@ -570,7 +572,7 @@ export function App() {
   useEffect(() => vigilarActualizaciones(() => setVersionNueva(true)), []);
   useEffect(() => {
     if (!versionNueva) return;
-    const seguro = ['login', 'off_shift', 'available', 'paused'].includes(session.phase) && session.queued === 0;
+    const seguro = ['login', 'off_shift', 'available', 'paused', 'busy'].includes(session.phase) && session.queued === 0;
     if (seguro) window.location.reload();
   }, [versionNueva, session.phase, session.queued]);
 
@@ -803,6 +805,7 @@ export function App() {
     const onShift =
       session.phase === 'available' ||
       session.phase === 'paused' ||
+      session.phase === 'busy' ||
       session.phase === 'ride' ||
       session.phase === 'offer' ||
       session.phase === 'summary';
@@ -887,6 +890,7 @@ export function App() {
   const enTurno =
     session.phase === 'available' ||
     session.phase === 'paused' ||
+    session.phase === 'busy' ||
     session.phase === 'ride' ||
     session.phase === 'offer' ||
     session.phase === 'summary';
@@ -1276,9 +1280,10 @@ export function App() {
           className={cn(
             'flex min-h-0 flex-1 flex-col',
             (session.phase === 'available' || session.phase === 'paused') && 'bg-brand',
+            session.phase === 'busy' && 'bg-estado-en-curso',
           )}
         >
-            {session.phase === 'off_shift' || session.phase === 'available' || session.phase === 'paused' ? (
+            {session.phase === 'off_shift' || session.phase === 'available' || session.phase === 'paused' || session.phase === 'busy' ? (
               <Turno
                 documentos={documentos}
                 excepciones={excepciones}
@@ -1336,6 +1341,9 @@ export function App() {
                 }
                 onPause={() =>
                   void directo('/v1/driver/shift/pause', () => dispatch({ type: 'pause' }))
+                }
+                onBusy={() =>
+                  void directo('/v1/driver/shift/ocupado', () => dispatch({ type: 'busy' }))
                 }
                 onResume={() =>
                   void directo('/v1/driver/shift/resume', () => dispatch({ type: 'resume' }))

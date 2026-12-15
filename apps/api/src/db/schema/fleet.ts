@@ -347,6 +347,8 @@ export const driverPauses = pgTable(
       .references(() => driverShifts.id),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
+    /** No descansaba: llevaba un pasajero por su cuenta («Ocupado», 15/12/2026). */
+    ocupado: boolean('ocupado').notNull().default(false),
   },
   (table) => [
     index('driver_pauses_shift_idx').on(table.shiftId),

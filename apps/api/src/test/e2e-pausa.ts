@@ -223,8 +223,36 @@ async function main(): Promise<void> {
     despues.ofertas,
   );
 
+  console.log('\n5b. «Ocupado»: lleva un pasajero por su cuenta (15/12/2026)');
+  type Turno = { paused: boolean; ocupadoDesde: string | null } | null;
+  const turnoDeAhora = async () => ((await call('/v1/driver/rides/me', { token })).body as { shift: Turno }).shift;
+  // Con la oferta en pantalla: al marcarse ocupado se le quita.
+  const ocupado = await call('/v1/driver/shift/ocupado', { method: 'POST', token });
+  assert(ocupado.status < 400, 'el servidor lo acepta', ocupado.body);
+  const conPasajero = await turnoDeAhora();
+  assert(Boolean(conPasajero?.ocupadoDesde), 'y la recuperación de estado dice desde cuándo', conPasajero);
+  assert(conPasajero?.paused === true, 'una aplicación vieja lo ve en pausa, con su botón para volver');
+  const tomarOcupado = await call(`/v1/driver/rides/${despues.rideId}/accept`, { method: 'POST', token });
+  assert(tomarOcupado.status === 409, 'ocupado no puede tomar la carrera que tenía ofrecida', tomarOcupado.body);
+  const repetido = await call('/v1/driver/shift/ocupado', { method: 'POST', token });
+  assert(repetido.status < 400, 'repetirlo no es un error', repetido.body);
+  const enCola = await call('/v1/driver/turno/entrar', { method: 'POST', token, body: {} });
+  assert(enCola.status >= 400, 'ocupado no se puede enturnar', enCola.body);
+  const pausarOcupado = await call('/v1/driver/shift/pause', { method: 'POST', token });
+  assert(pausarOcupado.status === 409, 'ni pasar a pausa sin quedar libre', pausarOcupado.body);
+  await call(`/v1/rides/${despues.rideId}/cancel`, { method: 'POST', apiKey: true, body: { reason: 'Fin del tramo ocupado' } });
+  const duranteOcupado = await carreraYOfertas('Prueba de ocupado — no debe ofrecerse');
+  assert(duranteOcupado.ofertas.length === 0, 'ocupado no le llegan carreras', duranteOcupado.ofertas);
+  await call(`/v1/rides/${duranteOcupado.rideId}/cancel`, { method: 'POST', apiKey: true, body: { reason: 'Fin del tramo ocupado' } });
+  const libre = await call('/v1/driver/shift/resume', { method: 'POST', token });
+  assert(libre.status < 400, '«Ya estoy libre» lo deja disponible', libre.body);
+  const yaLibre = await turnoDeAhora();
+  assert(yaLibre?.paused === false && yaLibre.ocupadoDesde === null, 'y la recuperación de estado lo confirma', yaLibre);
+  const otra = await carreraYOfertas('Prueba de ocupado — sí debe ofrecerse');
+  assert(otra.ofertas.length > 0, 'y le vuelven a llegar carreras', otra.ofertas);
+
   console.log('\n6. Con una carrera en curso no se puede pausar');
-  const aceptar = await call(`/v1/driver/rides/${despues.rideId}/accept`, {
+  const aceptar = await call(`/v1/driver/rides/${otra.rideId}/accept`, {
     method: 'POST',
     token,
   });
@@ -238,8 +266,11 @@ async function main(): Promise<void> {
     pausarEnCarrera.body,
   );
 
+  const ocupadoEnCarrera = await call('/v1/driver/shift/ocupado', { method: 'POST', token });
+  assert(ocupadoEnCarrera.status === 409, 'ni marcarse ocupado', ocupadoEnCarrera.body);
+
   console.log('\n7. Limpieza');
-  await call(`/v1/rides/${despues.rideId}/cancel`, {
+  await call(`/v1/rides/${otra.rideId}/cancel`, {
     method: 'POST',
     apiKey: true,
     body: { reason: 'Fin de la prueba de pausa' },

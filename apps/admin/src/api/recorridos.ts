@@ -8,7 +8,7 @@ import { api } from './client';
  * así que solo se piden cuando alguien los abre, y no se refrescan solos.
  */
 
-export type TipoDeTramo = 'libre' | 'en_camino' | 'en_lugar' | 'en_curso' | 'pausa' | 'parada' | 'hueco' | 'fuera';
+export type TipoDeTramo = 'libre' | 'en_camino' | 'en_lugar' | 'en_curso' | 'ocupado' | 'pausa' | 'parada' | 'hueco' | 'fuera';
 /** Los ratos que se dibujan con línea de color: sin señal va punteado y fuera de turno no se dibuja. */
 export type TipoConLinea = Exclude<TipoDeTramo, 'hueco' | 'fuera'>;
 
@@ -60,7 +60,7 @@ export interface RecorridoDelTurno {
   resumen: {
     servicios: { total: number; terminados: number; cancelados: number };
     km: { total: number; conPasajero: number; vacio: number };
-    minutos: { total: number; enServicio: number; conPasajero: number; libre: number; pausa: number; sinSenal: number };
+    minutos: { total: number; enServicio: number; conPasajero: number; libre: number; ocupado: number; pausa: number; sinSenal: number };
     lecturas: { total: number; descartadas: number };
     pausasGuardadas: boolean;
   };
@@ -159,6 +159,7 @@ export const TRAMO: Record<TipoDeTramo, { nombre: string; color: string }> = {
   en_camino: { nombre: 'En camino a recoger', color: 'var(--estado-en-camino)' },
   en_lugar: { nombre: 'En el lugar', color: 'var(--estado-en-lugar)' },
   en_curso: { nombre: 'Con pasajero', color: 'var(--estado-en-curso)' },
+  ocupado: { nombre: 'Ocupado, por su cuenta', color: 'var(--estado-en-curso)' },
   pausa: { nombre: 'En pausa', color: 'var(--estado-pausa)' },
   hueco: { nombre: 'Sin señal', color: 'transparent' },
   // Sin color de estado: fuera de turno no es ninguno de ellos.

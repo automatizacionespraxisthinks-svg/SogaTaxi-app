@@ -24,7 +24,7 @@ class ArranqueReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         if (Prefs.token == null) return
         val fase = Sesion.flujo.value.fase
-        val enTurno = fase == Fase.DISPONIBLE || fase == Fase.PAUSA || fase == Fase.CARRERA || fase == Fase.RESUMEN
+        val enTurno = fase == Fase.DISPONIBLE || fase == Fase.PAUSA || fase == Fase.OCUPADO || fase == Fase.CARRERA || fase == Fase.RESUMEN
         if (!enTurno) return
         if (!plataforma.tieneUbicacionSiempre()) {
             Diagnostico.evento("Al prender: turno abierto pero sin ubicación «todo el tiempo»")

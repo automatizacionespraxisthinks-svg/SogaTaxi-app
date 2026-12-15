@@ -866,7 +866,7 @@ function Legend() {
     { dot: 'bg-[#FFA94D]', label: 'Buscando taxi' },
     { dot: 'bg-legend-ride', label: 'En camino' },
     { dot: 'bg-[#C99BEA]', label: 'En el lugar' },
-    { dot: 'bg-[#5CC3E0]', label: 'En curso' },
+    { dot: 'bg-[#5CC3E0]', label: 'En curso u ocupado' },
   ];
 
   return (

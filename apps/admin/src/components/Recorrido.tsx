@@ -109,7 +109,7 @@ const errorDe = (error: unknown) =>
  * se quiere destacar (el viaje con el pasajero, o el servicio elegido).
  */
 const COLORES_DE_CARRERA = { en_camino: '--ink', en_lugar: '--estado-en-lugar', en_curso: '--estado-en-curso' } as const;
-const COLORES_DE_TURNO = { libre: '--ink', parada: '--ink', en_camino: '--ink', en_lugar: '--ink', en_curso: '--ink', pausa: '--estado-pausa' } as const;
+const COLORES_DE_TURNO = { libre: '--ink', parada: '--ink', en_camino: '--ink', en_lugar: '--ink', en_curso: '--ink', ocupado: '--ink', pausa: '--estado-pausa' } as const;
 
 /** Lo que tarda la reproducción completa, sea un servicio o un turno. */
 const DURACION_MS = 24_000;
@@ -667,6 +667,7 @@ function Turno({ turnos, fecha, dia }: { turnos: TurnoDelDia[]; fecha: string; d
           <Cifra etiqueta="Recorrió" valor={km(r.resumen.km.total)} nota={`${km(r.resumen.km.conPasajero)} con pasajero`} />
           <Cifra etiqueta="En servicio" valor={duracion(r.resumen.minutos.enServicio)} nota={`${r.resumen.servicios.terminados} terminados${r.resumen.servicios.cancelados ? `, ${r.resumen.servicios.cancelados} cancelados` : ''}`} />
           <Cifra etiqueta="Libre" valor={duracion(r.resumen.minutos.libre)} />
+          {r.resumen.minutos.ocupado > 0 ? <Cifra etiqueta="Ocupado" valor={duracion(r.resumen.minutos.ocupado)} nota="por su cuenta" /> : null}
           <Cifra etiqueta="Pausa" valor={r.resumen.pausasGuardadas ? duracion(r.resumen.minutos.pausa) : 'sin registro'} />
         </dl>
       ) : null}

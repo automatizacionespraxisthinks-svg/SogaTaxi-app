@@ -170,6 +170,11 @@ describe('línea de tiempo', () => {
     expect(Object.values(suma).reduce((a, b) => a + b, 0)).toBe(60 * MIN);
   });
 
+  it('ocupado por su cuenta no es pausa ni libre (15/12/2026)', () => {
+    const suma = tiempos(lineaDeTiempo(T0, T0 + 60 * MIN, [{ tipo: 'ocupado', desde: T0 + 10 * MIN, hasta: T0 + 30 * MIN }]));
+    expect(suma).toMatchObject({ ocupado: 20 * MIN, pausa: 0, libre: 40 * MIN });
+  });
+
   it('una carrera manda sobre un hueco, y un hueco sobre una parada', () => {
     const tramos = lineaDeTiempo(T0, T0 + 30 * MIN, [
       { tipo: 'hueco', desde: T0 + 5 * MIN, hasta: T0 + 20 * MIN },
