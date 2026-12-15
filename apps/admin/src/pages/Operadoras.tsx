@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRight, Headset, MessageCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Headset, MessageCircle, Smartphone } from 'lucide-react';
 import type { CarreraDeOperadora, DestinoDeCarreras, FilaOperadora, PeriodoRapido, RideStatus, TableroOperadoras } from '@tax/shared';
 import {
   ETIQUETA_PERIODO,
@@ -252,18 +252,20 @@ function Leyenda() {
 
 /* ---------------------------------------------------- oficina y WhatsApp --- */
 
-/** La oficina frente a lo que entró solo por WhatsApp, con la misma barra. */
+/** La oficina frente a lo que entró solo, por WhatsApp o por la aplicación, con la misma barra. */
 function OficinaYWhatsApp({ tablero: t }: { tablero: TableroOperadoras }) {
-  const total = t.oficina.creadas + t.asistente.creadas;
-  const maximo = Math.max(1, t.oficina.creadas, t.asistente.creadas);
+  const aplicacion = t.aplicacion?.creadas ?? 0;
+  const total = t.oficina.creadas + t.asistente.creadas + aplicacion;
+  const maximo = Math.max(1, t.oficina.creadas, t.asistente.creadas, aplicacion);
   const filas = [
     { nombre: 'La oficina', icono: <Headset className="size-4" />, destino: t.oficina as DestinoDeCarreras },
     { nombre: 'WhatsApp', icono: <MessageCircle className="size-4" />, destino: t.asistente },
+    ...(t.aplicacion && aplicacion > 0 ? [{ nombre: 'Aplicación', icono: <Smartphone className="size-4" />, destino: t.aplicacion }] : []),
   ];
   return (
     <Card className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-base font-semibold text-ink">La oficina frente a WhatsApp</p>
+        <p className="text-base font-semibold text-ink">La oficina frente a WhatsApp{aplicacion > 0 ? ' y la aplicación' : ''}</p>
         <Leyenda />
       </div>
       <div className="space-y-2.5">

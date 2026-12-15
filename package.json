@@ -12,6 +12,7 @@
     "dev": "pnpm build:shared && pnpm -r --parallel --filter @tax/admin --filter @tax/driver dev",
     "dev:admin": "pnpm --filter @tax/admin dev",
     "dev:driver": "pnpm --filter @tax/driver dev",
+    "dev:cliente": "pnpm --filter @tax/cliente dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm build:shared && pnpm -r typecheck",
     "preview:admin": "pnpm --filter @tax/admin preview",

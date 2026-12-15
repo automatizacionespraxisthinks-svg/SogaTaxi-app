@@ -16,6 +16,7 @@ import { drivers, vehicles } from './fleet';
 import { bytea } from './bytea';
 import { zones } from './geo';
 import { users } from './identity';
+import { clientesApp } from './clientes-app';
 import { offerResponse, rideStatus, transitionActor, vehicleType } from './enums';
 
 /**
@@ -256,6 +257,8 @@ export const rides = pgTable(
      * sección Operadoras cuenta cuántas despachó cada una.
      */
     createdBy: uuid('created_by').references(() => users.id),
+    /** El celular con la aplicación del cliente desde el que se pidió (15/12/2026). Nulo en las demás. */
+    clienteAppId: uuid('cliente_app_id').references(() => clientesApp.id, { onDelete: 'set null' }),
 
     /**
      * Reserva (02/12/2026). `scheduled_for` es para cuándo quiere el taxi el
@@ -288,6 +291,9 @@ export const rides = pgTable(
     /* Las carreras de un turno: las de este conductor entre dos horas. */
     index('rides_driver_assigned_idx').on(table.driverId, table.assignedAt),
     index('rides_customer_idx').on(table.customerId, table.createdAt),
+    index('rides_cliente_app_idx')
+      .on(table.clienteAppId, table.createdAt)
+      .where(sql`${table.clienteAppId} is not null`),
     index('rides_created_by_idx')
       .on(table.createdBy, table.createdAt)
       .where(sql`${table.createdBy} is not null`),

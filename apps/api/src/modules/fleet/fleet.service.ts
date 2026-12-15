@@ -63,6 +63,9 @@ export const noSuspendido = sql`(${drivers.suspendidoHasta} is null or ${drivers
 export const sinEmergencia = sql`not ${drivers.enEmergencia}`;
 
 const HOY_EN_SOGAMOSO = sql`(now() at time zone 'America/Bogota')::date`;
+/** Pasado esto sin ubicación, al cliente no se le pinta el taxi: estaría en otra parte. */
+const POSICION_PARA_EL_CLIENTE_MS = 2 * 60_000;
+
 /** Cuánto se recuerda el turno abierto al recibir posiciones (ver `recordPosition`). */
 /** Sin ubicaciones por más de esto cuenta como hueco sin señal. */
 const HUECO_SIN_SENAL_MS = 30_000;
@@ -1453,6 +1456,13 @@ export class FleetService {
     }
     if (!(await this.redis.exists(clave))) return;
     await this.redis.hset(clave, { fondoDesde: String(Date.now()) });
+  }
+
+  /** Dónde va un taxi, para el cliente que lo espera (15/12/2026). Nulo si su ubicación no es reciente. */
+  async posicionParaElCliente(driverId: string): Promise<{ lat: number; lng: number; rumbo: number | null } | null> {
+    const [at, lat, lng, rumbo] = await this.redis.hmget(redisKeys.driverMeta(driverId), 'at', 'lat', 'lng', 'rumbo');
+    if (!at || !lat || !lng || Date.now() - Number(at) > POSICION_PARA_EL_CLIENTE_MS) return null;
+    return { lat: Number(lat), lng: Number(lng), rumbo: rumbo != null ? Number(rumbo) : null };
   }
 
   /** Antigüedad en segundos de la última posición conocida. */

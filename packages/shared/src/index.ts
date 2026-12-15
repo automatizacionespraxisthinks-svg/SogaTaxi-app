@@ -35,3 +35,4 @@ export * from './domain/capacidades';
 export * from './domain/documentos';
 export * from './format';
 export * from './domain/datos-cliente';
+export * from './domain/cliente';

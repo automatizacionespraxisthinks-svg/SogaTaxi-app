@@ -115,7 +115,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
      * distintos no puede devolverle a uno la respuesta del otro.
      */
     const ruta = (request.url ?? '').split('?')[0];
-    const quien = request.principal?.id ?? request.driver?.id ?? request.user?.id ?? 'anon';
+    const quien = request.principal?.id ?? request.driver?.id ?? request.cliente?.id ?? request.user?.id ?? 'anon';
     const key = `${request.method} ${ruta}|${quien}|${cabecera}`;
     const huella = this.reflector.get<((cuerpo: unknown) => unknown) | undefined>(HUELLA, context.getHandler());
     const bodyHash = sha256Hex(canonico(huella ? huella(request.body) : (request.body ?? {})));

@@ -8,6 +8,7 @@ import {
   type FilaOperadora,
   type FiltrosDeOperadoras,
   type TableroOperadoras,
+  LINEA_APLICACION,
 } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
 import { ZONA_HORARIA, limitesDelPeriodo } from './exports.data';
@@ -64,9 +65,9 @@ export class OperadorasService {
       : sql``;
 
     const [destinos, reparto, acciones, manuales, usuarios] = await Promise.all([
-      // Una fila por operadora, y una con `id` nulo: lo que entró por WhatsApp.
+      // Una fila por operadora, una «aplicacion» y una con `id` nulo: lo que entró por WhatsApp.
       this.db.execute<FilaDestino>(sql`
-        select r.created_by as id,
+        select coalesce(r.created_by::text, case when r.line = ${LINEA_APLICACION} then 'aplicacion' end) as id,
                count(*)::int as creadas,
                count(*) filter (where r.status = 'COMPLETED')::int as terminadas,
                count(*) filter (where r.status = 'CANCELLED' and not ${SIN_TAXI})::int as canceladas,
@@ -82,7 +83,7 @@ export class OperadorasService {
          where r.created_at >= ${desde}::timestamptz and r.created_at < ${hasta}::timestamptz
            and not (r.scheduled_for is not null and r.reservada_en is null)
            ${sinPruebas}
-         group by r.created_by
+         group by 1
       `),
       this.db.execute<{ id: string; dia: string; hora: number; carreras: number }>(sql`
         select r.created_by as id,
@@ -199,6 +200,7 @@ export class OperadorasService {
         horaPico: maximo > 0 ? { hora: porHora.indexOf(maximo), carreras: maximo } : null,
       },
       asistente: destinoDe(destinoPor.get(null)),
+      aplicacion: destinoDe(destinoPor.get('aplicacion')),
       operadoras,
     };
   }

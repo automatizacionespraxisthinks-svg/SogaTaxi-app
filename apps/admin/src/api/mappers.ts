@@ -64,6 +64,7 @@ export interface ApiRide {
   pickupNivel?: Ride['pickupNivel'] | null;
   driverId: string | null;
   line: string | null;
+  clienteAppId?: string | null;
   etaMinutes: number | null;
   notes: string | null;
   wave: number | null;
@@ -222,6 +223,7 @@ export function toRide(row: ApiRide): Ride {
     pickupNivel: row.pickupNivel ?? undefined,
     driverId: row.driverId ?? undefined,
     line: row.line ?? '—',
+    clienteAppId: row.clienteAppId ?? undefined,
     etaMinutes: row.etaMinutes ?? undefined,
     notes: row.notes ?? undefined,
     wave: (row.wave ?? undefined) as Ride['wave'],

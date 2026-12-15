@@ -603,6 +603,8 @@ export interface Ride {
   pickupNivel?: NivelDeRecogida;
   driverId?: string;
   line: string;
+  /** El celular que la pidió, si entró por la aplicación del cliente; solo para el panel. */
+  clienteAppId?: string;
   etaMinutes?: number;
   notes?: string;
   history: RideStatusEntry[];

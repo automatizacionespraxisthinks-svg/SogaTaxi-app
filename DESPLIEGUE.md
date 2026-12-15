@@ -914,3 +914,29 @@ en el servidor en el paso 4.
   ```
 
   En producción el enlace tiene que ser HTTPS o la API no arranca.
+
+## 7. La aplicación del cliente (`tax-cliente`)
+
+Es una página instalable (Android y iPhone), aparte de la del conductor. Va
+**después** de la API: necesita la migración `0064_app_del_cliente`, que corre
+sola al arrancar.
+
+1. **DNS:** registro `A` de `pedir.TUDOMINIO` hacia el VPS.
+2. **API, en Environment:** agregar `https://pedir.TUDOMINIO` al final de
+   `PUBLIC_ORIGINS`, separado por coma, y los números que verá el cliente:
+
+   ```
+   OFICINA_WHATSAPP=573001234567
+   OFICINA_TELEFONO=573001234567
+   ```
+
+   Sin ellos se usa el de la línea de WhatsApp registrada. Se quitan borrando
+   la línea, no dejándola vacía. Volver a desplegar la API.
+3. **Create Application** `tax-cliente`: mismo repositorio y rama, Build Type
+   Dockerfile, Docker File `apps/cliente/Dockerfile`, contexto `.`
+4. **Build-time Arguments:** `VITE_API_BASE=https://api.TUDOMINIO`
+5. **Domains:** `pedir.TUDOMINIO`, puerto 80, HTTPS con Let's Encrypt. Sin
+   HTTPS no hay ubicación ni avisos.
+
+Las carreras entran con la línea «Aplicación». El celular no se comprueba: si
+alguien hace pedidos falsos, se bloquea desde la ficha de la carrera.

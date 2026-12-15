@@ -817,7 +817,9 @@ export class IdentityService {
           )
         : tipo === 'token'
         ? await this.db.execute(
-            sql`select 1 from driver_devices where refresh_token_hash = ${sha256Hex(valor)} and revoked_at is null limit 1`,
+            sql`select 1 from driver_devices where refresh_token_hash = ${sha256Hex(valor)} and revoked_at is null
+                union all
+                select 1 from clientes_app where token_hash = ${sha256Hex(valor)} and cerrado_en is null limit 1`,
           )
         : await this.db.execute(
             sql`select 1 from sessions where token_hash = ${sha256Hex(valor)} and revoked_at is null and expires_at > now() limit 1`,

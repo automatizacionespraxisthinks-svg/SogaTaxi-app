@@ -60,8 +60,8 @@ export const PERMISOS = [
   {
     clave: 'clientes.marcar',
     area: 'Operación',
-    nombre: 'Marcar clientes de prueba',
-    descripcion: 'Para que Reportes deje fuera sus carreras.',
+    nombre: 'Marcar y bloquear clientes',
+    descripcion: 'Marcar teléfonos de prueba, para que Reportes los deje fuera, y bloquear en la aplicación a quien haga pedidos falsos.',
   },
   {
     clave: 'flota.ver',

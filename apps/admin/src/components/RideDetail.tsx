@@ -208,6 +208,7 @@ function Resumen({ ride, driver }: { ride: Ride; driver?: Driver }) {
 
       <NotaDelClienteEnLaFicha ride={ride} />
       {ride.customerId ? <TelefonoDePrueba ride={ride} /> : null}
+      {ride.clienteAppId ? <BloqueoEnLaAplicacion key={ride.clienteAppId} id={ride.clienteAppId} /> : null}
 
       <div className="rounded-md border border-line">
         <Route label="Recogida" text={ride.pickup.text} reference={ride.pickup.reference} />
@@ -1262,6 +1263,77 @@ function TelefonoDePrueba({ ride }: { ride: Ride }) {
           {marcado ? 'Quitar marca' : 'Marcar'}
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Quien pidió por la aplicación no comprobó su celular: si hace pedidos
+ * falsos, la oficina bloquea ese teléfono aquí mismo (15/12/2026).
+ */
+function BloqueoEnLaAplicacion({ id }: { id: string }) {
+  const toast = useToast();
+  const editable = usePuede()('clientes.marcar');
+  const [bloqueado, setBloqueado] = useState<boolean | null>(null);
+  const [preguntar, setPreguntar] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+
+  useEffect(() => {
+    if (!editable) return;
+    let vivo = true;
+    // Si ya borró su cuenta no hay nada que bloquear: no se muestra.
+    api.get<{ bloqueado: boolean }>(`/v1/admin/clientes-app/${id}`).then(
+      (r) => vivo && setBloqueado(r.bloqueado),
+      () => undefined,
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [id, editable]);
+
+  if (bloqueado === null) return null;
+
+  const cambiar = async () => {
+    setGuardando(true);
+    try {
+      await api.put(`/v1/admin/clientes-app/${id}/bloqueo`, { bloqueado: !bloqueado });
+      setBloqueado(!bloqueado);
+      setPreguntar(false);
+      toast.push({ tone: 'info', title: bloqueado ? 'Ya puede volver a pedir por la aplicación' : 'Celular bloqueado en la aplicación' });
+    } catch {
+      toast.push({ tone: 'critical', title: 'No se pudo cambiar el bloqueo' });
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-md border border-line px-3 py-2.5">
+      <div className="min-w-0">
+        <p className="text-caption font-medium text-ink">{bloqueado ? 'Bloqueado en la aplicación' : 'Pidió por la aplicación'}</p>
+        <p className="text-micro text-ink-muted">
+          {bloqueado
+            ? 'Desde ese celular no se puede pedir por la aplicación.'
+            : preguntar
+              ? '¿Bloquearlo? No podrá pedir por la aplicación, aunque se registre con otro número.'
+              : 'Si hace pedidos falsos, bloquee ese celular.'}
+        </p>
+      </div>
+      <span className="flex shrink-0 gap-2">
+        {preguntar ? (
+          <Button size="sm" variant="secondary" onClick={() => setPreguntar(false)}>
+            No
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          variant={preguntar ? 'danger' : 'secondary'}
+          loading={guardando}
+          onClick={() => (bloqueado || preguntar ? void cambiar() : setPreguntar(true))}
+        >
+          {bloqueado ? 'Desbloquear' : preguntar ? 'Sí, bloquear' : 'Bloquear'}
+        </Button>
+      </span>
     </div>
   );
 }

@@ -159,6 +159,28 @@ export class PushService implements OnModuleInit {
     return this.send(driverId, { tipo: 'aviso', rideId: aviso.clave, titulo: aviso.titulo, cuerpo: aviso.cuerpo }, 600);
   }
 
+  /**
+   * Un aviso a un cliente de la aplicación (15/12/2026). `caducada` dice que
+   * esa suscripción ya no existe y hay que borrarla.
+   */
+  async avisarSuscripcion(guardada: string, payload: { clave: string; titulo: string; cuerpo: string }): Promise<'enviado' | 'caducada' | 'fallido' | 'apagado'> {
+    if (!this.enabled) return 'apagado';
+    const suscripcion = leerSuscripcion(guardada);
+    if (!suscripcion) return 'caducada';
+    try {
+      await webpush.sendNotification(suscripcion, JSON.stringify(payload), {
+        TTL: 300,
+        urgency: 'high',
+        topic: payload.clave.replace(/-/g, '').slice(0, 32),
+      });
+      return 'enviado';
+    } catch (error) {
+      if (error instanceof WebPushError && (error.statusCode === 404 || error.statusCode === 410)) return 'caducada';
+      this.logger.warn({ err: error instanceof Error ? error.message : String(error) }, 'No se pudo avisar al cliente');
+      return 'fallido';
+    }
+  }
+
   private async send(driverId: string, payload: Record<string, unknown>, ttl: number): Promise<EstadoAviso> {
     if (!this.enabled) return 'apagado';
 

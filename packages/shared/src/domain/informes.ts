@@ -352,6 +352,8 @@ export interface TableroOperadoras {
   };
   /** Lo que entró por WhatsApp en el mismo periodo, para comparar. */
   asistente: DestinoDeCarreras;
+  /** Lo que pidieron los clientes desde su aplicación (15/12/2026). Ausente en una API sin actualizar. */
+  aplicacion?: DestinoDeCarreras;
   operadoras: FilaOperadora[];
 }
 

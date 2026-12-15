@@ -4,6 +4,7 @@ import { uuidv7 } from 'uuidv7';
 import type { CreateRideInput, MedioDePago, NivelDeRecogida, Point, RideStatus, TransitionActor, WaveLogEntry } from '@tax/shared';
 import { RIDE_STATUS_LABEL } from '@tax/shared';
 import {
+  LINEA_APLICACION,
   MAX_CARRERAS_ACTIVAS,
   OPEN_RIDE_STATUSES,
   RESERVA_MAX_DIAS,
@@ -187,7 +188,7 @@ export class RidesService {
    */
   private async lineaRegistrada(dicha: string | undefined): Promise<string | null> {
     if (!dicha) return null;
-    if (dicha === LINEA_OFICINA) return LINEA_OFICINA;
+    if (dicha === LINEA_OFICINA || dicha === LINEA_APLICACION) return dicha;
     const digitos = (texto: string | null) => (texto ?? '').replace(/\D/g, '').slice(-10);
     const buscada = dicha.trim();
     try {
@@ -273,7 +274,7 @@ export class RidesService {
     return codigo;
   }
 
-  async create(input: CreateRideInput, actor: Actor, opciones: { reserva?: Reserva } = {}) {
+  async create(input: CreateRideInput, actor: Actor, opciones: { reserva?: Reserva; clienteAppId?: string } = {}) {
     // Una reserva (02/12/2026) se guarda igual que cualquier carrera, pero
     // queda en «Reservada»: no busca taxi ni le avisa a nadie hasta su hora.
     const reserva = opciones.reserva;
@@ -514,6 +515,7 @@ export class RidesService {
               // Una integración que actúa como operador trae el id de su clave,
               // no el de un usuario.
               createdBy: actor.kind === 'operator' && actor.role !== 'integración' ? (actor.id ?? null) : null,
+              clienteAppId: opciones.clienteAppId ?? null,
               etaMinutes: trayecto.etaMinutes,
               notes: notasDe(numero),
             })

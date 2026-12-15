@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Check, Download, Search, SlidersHorizontal, X } from 'lucide-react';
 import type { Ride, RideStatus } from '@tax/shared';
 import {
+  LINEA_APLICACION,
   OPEN_RIDE_STATUSES,
   RIDE_STATUSES,
   RIDE_STATUS_TONE,
@@ -612,7 +613,7 @@ function Fila({
         )}
       </Td>
       <Td className="whitespace-nowrap pr-4 text-micro text-ink-muted">
-        {ride.createdByName ? nombreCorto(ride.createdByName) : ride.line === 'Oficina' ? 'Oficina' : 'WhatsApp'}
+        {ride.createdByName ? nombreCorto(ride.createdByName) : ride.line === 'Oficina' ? 'Oficina' : ride.line === LINEA_APLICACION ? 'Aplicación' : 'WhatsApp'}
       </Td>
     </tr>
   );

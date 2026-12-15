@@ -74,6 +74,10 @@ export const redisKeys = {
   // q3 (30/11/2026): la lectura nueva de direcciones; lo guardado con q2
   // puede traer puntos de otra cuadra (ver `diferenciaConLaPedida`).
   geocode: (consulta: string) => `geo:q3:${consulta}`,
+  /** Cuentas de la aplicación del cliente: topes por hora o por día de cada celular. */
+  clienteTope: (que: string, id: string) => `cliente:${que}:${id}`,
+  /** Ya se le avisó al cliente de esta etapa de su viaje (15/12/2026). */
+  clienteAvisado: (rideId: string, que: string) => `cliente:aviso:${rideId}:${que}`,
   /** Cuántas veces se le ha preguntado a un cliente por una recogida que no se pudo ubicar. */
   preguntasDeUbicacion: (telefono: string) => `ride:preguntas-ubicacion:${telefono}`,
   /** La respuesta del asistente en la que ya se le está preguntando (unos segundos). */

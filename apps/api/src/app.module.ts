@@ -14,6 +14,7 @@ import { RidesModule } from './modules/rides/rides.module';
 import { DispatchModule } from './modules/dispatch/dispatch.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { PushModule } from './modules/push/push.module';
+import { ClienteModule } from './modules/cliente/cliente.module';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module';
 import { AppConductorController } from './app-conductor.controller';
 import { StatusController } from './status.controller';
@@ -105,6 +106,7 @@ const env = loadEnv();
     RidesModule,
     DispatchModule,
     ReportsModule,
+    ClienteModule,
   ],
   controllers: [StatusController, SystemController, AppConductorController],
 })

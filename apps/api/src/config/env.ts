@@ -218,6 +218,14 @@ const envSchema = z.object({
   APP_ANDROID_VERSION_NAME: z.string().max(40).optional(),
   APP_ANDROID_URL: z.string().url().max(500).optional(),
 
+  /**
+   * Los números de la oficina que ve el cliente en su aplicación (15/12/2026):
+   * «Escribir a la oficina» y «Llamar a la oficina». Sin ellos se usa el de la
+   * línea de WhatsApp registrada; si tampoco hay, los botones no salen.
+   */
+  OFICINA_WHATSAPP: z.string().regex(/^\+?\d{10,15}$/, 'Solo números, por ejemplo 573001234567').optional(),
+  OFICINA_TELEFONO: z.string().regex(/^\+?\d{7,15}$/, 'Solo números').optional(),
+
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 }).superRefine((env, ctx) => {
   if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && !env.VAPID_SUBJECT) {

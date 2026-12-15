@@ -96,6 +96,8 @@ export interface OfficeAlert {
 export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy {
   private readonly logger = new Logger(RealtimeGateway.name);
   private revision?: NodeJS.Timeout;
+  /** Quién más se entera de los cambios de una carrera: los avisos de la aplicación del cliente. */
+  private readonly alCambiarCarrera: ((ride: { id: string; status: string }) => void)[] = [];
 
   @WebSocketServer()
   private server!: Server;
@@ -259,8 +261,13 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.server?.emit('ride:offer_revoked', motivo ? { rideId, motivo } : { rideId });
   }
 
+  observarCarreras(hacer: (ride: { id: string; status: string }) => void): void {
+    this.alCambiarCarrera.push(hacer);
+  }
+
   /** Cambio de estado de una carrera, para el panel. */
   rideChanged(ride: { id: string; code: string; status: string; version: number; driverId?: string | null }): void {
+    for (const hacer of this.alCambiarCarrera) hacer(ride);
     this.server?.to('office').emit('ride:changed', {
       id: ride.id,
       code: ride.code,

@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { OPEN_RIDE_STATUSES } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
 import {
+  clientesApp,
   customers,
   direccionesConProblemas,
   drivers,
@@ -301,6 +302,9 @@ export class TitularesService {
           .set({ payload: { suprimido: true } })
           .where(and(inArray(outboxEvents.rideId, ids), inArray(outboxEvents.status, ['delivered', 'dead'])));
       }
+
+      // Los registros de la aplicación con ese celular, y con ellos sus sesiones (15/12/2026).
+      await tx.delete(clientesApp).where(eq(clientesApp.celular, cliente.phone));
 
       // Respuestas guardadas para reintentos: llevan el teléfono.
       await tx.delete(idempotencyKeys).where(sql`${idempotencyKeys.responseBody}::text like ${`%${cliente.phone}%`}`);

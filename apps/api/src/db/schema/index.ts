@@ -9,3 +9,4 @@ export * from './integration';
 export * from './identity';
 export * from './audit';
 export * from './reports';
+export * from './clientes-app';

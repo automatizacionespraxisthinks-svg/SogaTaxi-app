@@ -54,7 +54,7 @@ const NITIDEZ = 3;
  * `halo` es el borde que lo despega del mapa: blanco en los demás, amarillo
  * en el propio.
  */
-function dibujarCarro(color: string, halo: string, letrero: string, escala = 1): ImageData {
+export function dibujarCarro(color: string, halo: string, letrero: string, escala = 1): ImageData {
   const r = NITIDEZ * escala;
   const ancho = Math.round(32 * r);
   const alto = Math.round(58 * r);

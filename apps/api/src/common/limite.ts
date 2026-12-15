@@ -11,10 +11,10 @@ export function rutaDeLimite(request: { url: string; routeOptions?: { url?: stri
   return request.routeOptions?.url || request.url;
 }
 
-/** Rutas donde se prueba una credencial: el acceso del conductor y el de la oficina. */
+/** Rutas donde se prueba una credencial, y el registro del cliente: crear cuentas en serie también se frena por IP. */
 export function esAcceso(url: string): boolean {
   const ruta = url.split('?')[0];
-  return ruta === '/v1/auth/driver' || ruta === '/v1/auth/session';
+  return ruta === '/v1/auth/driver' || ruta === '/v1/auth/session' || ruta === '/v1/cliente/registro';
 }
 
 /**
