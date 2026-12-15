@@ -149,6 +149,7 @@ export interface ApiDriver {
   vehicleActive: boolean | null;
   position?: { lat: number; lng: number };
   positionAgeSeconds?: number;
+  rumbo?: number | null;
   appEnSegundoPlano?: boolean;
 }
 
@@ -309,6 +310,7 @@ export function toDriver(row: ApiDriver): Driver {
     },
     position: row.position,
     positionAgeSeconds: row.positionAgeSeconds,
+    rumbo: row.rumbo ?? null,
     appEnSegundoPlano: row.appEnSegundoPlano === true,
     shiftStartedAt: row.shiftStartedAt ?? undefined,
     fueraDeListado: row.fueraDeListado === true,

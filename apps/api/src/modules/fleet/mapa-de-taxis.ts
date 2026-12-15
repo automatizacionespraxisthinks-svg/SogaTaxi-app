@@ -23,6 +23,110 @@ export function rumboEntre(a: { lat: number; lng: number }, b: { lat: number; ln
   return Math.round(((Math.atan2(y, x) / rad) % 360 + 360) % 360);
 }
 
+/** Peor precisión del GPS con la que el punto todavía cuenta para el rumbo. */
+export const PRECISION_PARA_RUMBO_M = 25;
+
+/** Por debajo de esta velocidad (≈ 3,6 km/h) el tramo es corrimiento del GPS de un taxi parado: no lo gira. */
+export const VELOCIDAD_DE_QUIETO_MS = 1;
+
+/** Pasado esto sin un punto bueno, el ancla vieja ya no sirve: se empieza de nuevo sin girar. */
+export const ANCLA_VENCIDA_MS = 60_000;
+
+/** Un giro mayor que esto (una esquina, una U) se confirma con el tramo siguiente: un salto del GPS no lo da. */
+export const GIRO_QUE_SE_CONFIRMA = 45;
+
+/** Lo que se guarda del rumbo de un taxi entre una posición y la siguiente. */
+export interface MemoriaDelRumbo {
+  /** Hacia dónde apunta el carro; nulo si aún no se ha movido. */
+  rumbo: number | null;
+  /** Último punto bueno desde donde se mide el tramo, con su hora y su precisión. */
+  ancla: { lat: number; lng: number; t: number; p?: number | null } | null;
+  /** Un giro grande visto una vez, que espera confirmación. */
+  vuelta: number | null;
+  /** A cuántos metros del ancla se vio ese giro: para confirmarlo hay que seguir alejándose. */
+  vueltaM?: number | null;
+  /** Si ese giro llegó de un brinco desde el aviso anterior (puede ser un salto del GPS) o andando. */
+  vueltaDeBrinco?: boolean | null;
+}
+
+const diferenciaDeRumbo = (a: number, b: number) => {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+};
+
+/** Para confirmar un giro pendiente hay que alejarse esto más que cuando se vio. */
+export const AVANCE_PARA_CONFIRMAR_M = 5;
+
+/**
+ * El rumbo con la posición nueva (14/12/2026). Todo se mide contra el ancla,
+ * el último punto bueno, y su hora:
+ * - un punto con precisión peor de 25 m no cuenta para nada;
+ * - si el ancla tiene más de un minuto (hueco sin señal, pausa), se empieza de
+ *   nuevo en el punto sin girar: una recta de kilómetros no es la calle;
+ * - mientras el tramo no pase de 15 m (ni del doble de la precisión de sus
+ *   puntas) no pasa nada, y en un trancón los metros se van sumando;
+ * - un tramo hecho a menos de 3,6 km/h es el GPS que se corre con el taxi
+ *   parado: el ancla pasa al punto y el carro no gira. Pero si el punto llegó
+ *   de golpe desde el aviso anterior (arrancó, o el GPS saltó), se mide desde
+ *   ese aviso;
+ * - un giro de más de 45° (esquina, U) queda pendiente y se cree solo si el
+ *   taxi sigue alejándose en esa dirección: un salto del GPS, que no avanza,
+ *   no lo confirma. Cuesta un aviso (2–3 s) de retraso en cada esquina. Si
+ *   el taxi para enseguida, el giro cuenta cuando llegó andando, aviso tras
+ *   aviso, y no de un brinco: doblar y arrimarse a recoger al cliente.
+ */
+export function siguienteRumbo(
+  antes: MemoriaDelRumbo,
+  punto: { lat: number; lng: number },
+  ahora: number,
+  distanciaM: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => number,
+  precisionM?: number,
+  previo?: { lat: number; lng: number; t: number } | null,
+): MemoriaDelRumbo {
+  if (precisionM != null && precisionM > PRECISION_PARA_RUMBO_M) return antes;
+  const aqui = { lat: punto.lat, lng: punto.lng, t: ahora, p: precisionM ?? null };
+  const quieto: MemoriaDelRumbo = { rumbo: antes.rumbo, ancla: aqui, vuelta: null, vueltaM: null, vueltaDeBrinco: null };
+  const gira = (rumbo: number): MemoriaDelRumbo => ({ rumbo, ancla: aqui, vuelta: null, vueltaM: null, vueltaDeBrinco: null });
+  let ancla = antes.ancla;
+  if (!ancla || !(ahora - ancla.t >= 0) || ahora - ancla.t > ANCLA_VENCIDA_MS) return quieto;
+  const umbral = Math.max(MOVIMIENTO_PARA_RUMBO_M, 2 * Math.max(precisionM ?? 0, ancla.p ?? 0));
+  let metros = distanciaM(ancla, punto);
+  // Volvió junto al ancla: un giro pendiente era un salto del GPS, se olvida.
+  if (metros < umbral) return antes.vuelta == null ? antes : { ...antes, vuelta: null, vueltaM: null, vueltaDeBrinco: null };
+  const despacio = (m: number, desde: number) => ahora > desde && m / ((ahora - desde) / 1000) < VELOCIDAD_DE_QUIETO_MS;
+  let pendiente = { rumbo: antes.vuelta, metros: antes.vueltaM ?? 0, andando: antes.vueltaDeBrinco === false };
+  // ¿Este punto llegó de un brinco desde el aviso anterior? Sin aviso anterior, se supone que sí.
+  const desdeElPrevio = previo && previo.t >= ancla.t ? distanciaM(previo, punto) : null;
+  const deBrinco = desdeElPrevio == null || desdeElPrevio >= umbral;
+  if (despacio(metros, ancla.t)) {
+    if (!previo || desdeElPrevio == null || !deBrinco || despacio(desdeElPrevio, previo.t)) {
+      /*
+       * Despacio no gira, salvo un giro pendiente en esa dirección que siga
+       * alejándose, o que llegó andando (dobló y paró a recoger al cliente).
+       */
+      const nuevo = rumboEntre(ancla, punto) % 360;
+      const sigue =
+        pendiente.rumbo != null &&
+        diferenciaDeRumbo(pendiente.rumbo, nuevo) <= GIRO_QUE_SE_CONFIRMA &&
+        (pendiente.andando || metros >= pendiente.metros + AVANCE_PARA_CONFIRMAR_M);
+      return sigue ? gira(nuevo) : quieto;
+    }
+    // Llegó de golpe desde el aviso anterior: arrancó o el GPS saltó. Se mide desde ese aviso.
+    ancla = { lat: previo.lat, lng: previo.lng, t: previo.t, p: null };
+    metros = desdeElPrevio;
+    pendiente = { rumbo: null, metros: 0, andando: false };
+  }
+  const nuevo = rumboEntre(ancla, punto) % 360;
+  if (antes.rumbo == null || diferenciaDeRumbo(antes.rumbo, nuevo) <= GIRO_QUE_SE_CONFIRMA) return gira(nuevo);
+  if (pendiente.rumbo != null && diferenciaDeRumbo(pendiente.rumbo, nuevo) <= GIRO_QUE_SE_CONFIRMA) {
+    if (metros >= pendiente.metros + AVANCE_PARA_CONFIRMAR_M) return gira(nuevo);
+    // Repite el giro sin avanzar (un salto que se queda): sigue pendiente, sin moverse.
+    return { rumbo: antes.rumbo, ancla, vuelta: pendiente.rumbo, vueltaM: pendiente.metros, vueltaDeBrinco: !pendiente.andando };
+  }
+  // Sin confirmar, el ancla no se mueve al punto dudoso: el tramo siguiente se mide desde la buena.
+  return { rumbo: antes.rumbo, ancla, vuelta: nuevo, vueltaM: metros, vueltaDeBrinco: deBrinco };
+}
+
 /** El estado del taxi en el mapa, del estado de su carrera viva; sin carrera, libre. */
 export function estadoEnElMapa(carrera: RideStatus | null | undefined): EstadoEnElMapa {
   if (carrera === 'IN_PROGRESS') return 'en_curso';

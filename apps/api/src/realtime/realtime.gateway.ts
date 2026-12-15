@@ -373,8 +373,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   /** Posición de un conductor, para el mapa de la oficina. */
-  driverMoved(driverId: string, lat: number, lng: number): void {
-    this.server?.to('office').emit('driver:moved', { driverId, lat, lng });
+  driverMoved(driverId: string, lat: number, lng: number, rumbo: number | null = null): void {
+    // `rumbo` (14/12/2026): hacia dónde apunta su carro; el panel no lo adivina.
+    this.server?.to('office').emit('driver:moved', { driverId, lat, lng, rumbo });
   }
 
   /** Alerta sonora en el panel: algo necesita a una persona ya (§5.2, §10.4). */

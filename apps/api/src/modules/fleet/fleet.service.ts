@@ -49,7 +49,7 @@ import { loadEnv } from '../../config/env';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { tocaGuardar } from './recorrido';
-import { MOVIMIENTO_PARA_RUMBO_M, POSICION_VIGENTE_MS, estadoEnElMapa, idDelDia, rumboEntre } from './mapa-de-taxis';
+import { POSICION_VIGENTE_MS, PRECISION_PARA_RUMBO_M, estadoEnElMapa, idDelDia, siguienteRumbo } from './mapa-de-taxis';
 import { TurnosService } from './turnos.service';
 
 /**
@@ -184,6 +184,7 @@ export interface DriverWithPosition {
   vehicleActive: boolean | null;
   position?: { lat: number; lng: number };
   positionAgeSeconds?: number;
+  rumbo?: number | null;
   /** La PWA avisó que salió de la pantalla y desde entonces no llega ubicación: ver `marcarPantalla`. */
   appEnSegundoPlano?: boolean;
 }
@@ -1191,7 +1192,7 @@ export class FleetService {
     driverId: string,
     point: Point,
     options: { rideId?: string; accuracyMeters?: number } = {},
-  ): Promise<void> {
+  ): Promise<{ rumbo: number | null }> {
     const now = Date.now();
     const metaKey = redisKeys.driverMeta(driverId);
 
@@ -1203,22 +1204,49 @@ export class FleetService {
      * guardado, así que no se cuela un punto en un turno que ya no es el suyo;
      * el minuto es la red por si algo de eso fallara.
      */
-    const [turnoGuardado, turnoLeidoEn, sampledAt, sampledLat, sampledLng, anterior, latAntes, lngAntes] = await this.redis.hmget(
-      metaKey,
-      'shiftId',
-      'shiftAt',
-      'sampledAt',
-      'sampledLat',
-      'sampledLng',
-      'at',
-      'lat',
-      'lng',
+    const [turnoGuardado, turnoLeidoEn, sampledAt, sampledLat, sampledLng, anterior, previoLat, previoLng, previoAt, rumboAntes, anclaLat, anclaLng, anclaAt, anclaPrecision, vueltaAntes, vueltaMAntes, vueltaBrincoAntes] =
+      await this.redis.hmget(
+        metaKey,
+        'shiftId',
+        'shiftAt',
+        'sampledAt',
+        'sampledLat',
+        'sampledLng',
+        'at',
+        'rumboPrevioLat',
+        'rumboPrevioLng',
+        'rumboPrevioAt',
+        'rumbo',
+        'rumboLat',
+        'rumboLng',
+        'rumboAt',
+        'rumboPrecision',
+        'rumboVuelta',
+        'rumboVueltaM',
+        'rumboVueltaBrinco',
+      );
+    // Hacia dónde va, para el carro de los mapas (12/12/2026; desde el 14/12 también el del panel): ver `siguienteRumbo`.
+    const numero = (v: string | null | undefined) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+    const [aLat, aLng, aT] = [numero(anclaLat), numero(anclaLng), numero(anclaAt)];
+    const memoria = siguienteRumbo(
+      {
+        rumbo: numero(rumboAntes),
+        ancla: aLat != null && aLng != null && aT != null ? { lat: aLat, lng: aLng, t: aT, p: numero(anclaPrecision) } : null,
+        vuelta: numero(vueltaAntes),
+        vueltaM: numero(vueltaMAntes),
+        vueltaDeBrinco: vueltaBrincoAntes === '0' ? false : vueltaBrincoAntes === '1' ? true : null,
+      },
+      point,
+      now,
+      (x, y) => haversineKm(x, y) * 1000,
+      options.accuracyMeters,
+      (() => {
+        // El último aviso con buena precisión: uno impreciso no sirve de punto de partida.
+        const [pLat, pLng, pT] = [numero(previoLat), numero(previoLng), numero(previoAt)];
+        return pLat != null && pLng != null && pT != null ? { lat: pLat, lng: pLng, t: pT } : null;
+      })(),
     );
-    // Hacia dónde va, para el carro del mapa de los conductores (12/12/2026).
-    // Solo si se movió de verdad: parado, el GPS tiembla y lo haría girar.
-    const desde = latAntes && lngAntes ? { lat: Number(latAntes), lng: Number(lngAntes) } : null;
-    const rumbo =
-      desde && haversineKm(desde, point) * 1000 >= MOVIMIENTO_PARA_RUMBO_M ? rumboEntre(desde, point) : null;
+    const rumbo = memoria.rumbo;
     let shiftId = turnoGuardado && now - Number(turnoLeidoEn ?? 0) < TURNO_EN_CACHE_MS ? turnoGuardado : null;
     const turnoLeido = !shiftId;
     if (!shiftId) {
@@ -1239,6 +1267,20 @@ export class FleetService {
         lat: String(point.lat),
         lng: String(point.lng),
         ...(rumbo != null ? { rumbo: String(rumbo) } : {}),
+        ...(memoria.ancla
+          ? {
+              rumboLat: String(memoria.ancla.lat),
+              rumboLng: String(memoria.ancla.lng),
+              rumboAt: String(memoria.ancla.t),
+              rumboPrecision: memoria.ancla.p != null ? String(memoria.ancla.p) : '',
+            }
+          : {}),
+        rumboVuelta: memoria.vuelta != null ? String(memoria.vuelta) : '',
+        rumboVueltaM: memoria.vueltaM != null ? String(Math.round(memoria.vueltaM)) : '',
+        rumboVueltaBrinco: memoria.vueltaDeBrinco == null ? '' : memoria.vueltaDeBrinco ? '1' : '0',
+        ...(options.accuracyMeters == null || options.accuracyMeters <= PRECISION_PARA_RUMBO_M
+          ? { rumboPrevioLat: String(point.lat), rumboPrevioLng: String(point.lng), rumboPrevioAt: String(now) }
+          : {}),
         ...(turnoLeido ? { shiftId, shiftAt: String(now) } : {}),
         // El último hueco sin señal (03/12/2026): ver `pisoDeEtapa`.
         ...(anterior && now - Number(anterior) > HUECO_SIN_SENAL_MS
@@ -1296,6 +1338,7 @@ export class FleetService {
         .alMoverse(driverId, point)
         .catch((error: unknown) => this.logger.warn({ err: error, driverId }, 'No se revisó la cola con la ubicación'));
     }
+    return { rumbo };
   }
 
   /** Tiene una emergencia abierta: no se le ofrece, no se le asigna y no se le sanciona. */
@@ -1500,7 +1543,7 @@ export class FleetService {
     // Un pipeline para las antigüedades: igual que arriba, una ida en vez de
     // una por conductor.
     const pipeline = this.redis.pipeline();
-    for (const id of ids) pipeline.hmget(redisKeys.driverMeta(id), 'at', 'fondoDesde');
+    for (const id of ids) pipeline.hmget(redisKeys.driverMeta(id), 'at', 'fondoDesde', 'rumbo');
     const ages = await pipeline.exec();
 
     /*
@@ -1583,7 +1626,7 @@ export class FleetService {
 
     return rows.map(({ suspendidoHasta, motivoSuspension, ...row }, index) => {
       const position = positions[index];
-      const [recordedAt, fondoDesde] = (ages?.[index]?.[1] as (string | null)[] | null | undefined) ?? [];
+      const [recordedAt, fondoDesde, rumbo] = (ages?.[index]?.[1] as (string | null)[] | null | undefined) ?? [];
       // Una suspensión cumplida no se manda: para el panel ya no existe.
       const suspendido = suspendidoHasta && sigueSuspendido(suspendidoHasta) ? suspendidoHasta : undefined;
 
@@ -1600,6 +1643,8 @@ export class FleetService {
             ? { lat: Number(position[1]), lng: Number(position[0]) }
             : undefined,
         positionAgeSeconds: recordedAt ? Math.round((now - Number(recordedAt)) / 1000) : undefined,
+        // Hacia dónde apunta su carro en el mapa (14/12/2026); nulo si aún no se ha movido.
+        rumbo: rumbo != null && rumbo !== '' ? Number(rumbo) : null,
         /*
          * Solo si después de salir no llegó otra posición: una que llegue
          * más tarde (con margen para la que iba en camino al taparse) quiere

@@ -6,6 +6,7 @@ import { haversineKm } from '@tax/shared';
 import { cn } from '@tax/ui';
 import { CENTRO_DEL_MAPA, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
 import { colorDelTaxi, rotulo } from '../map/taxis';
+import { ICONO_PILDORA, imagenDelCarro, ponerCarros, ponerPildora, rumboDe } from '../map/carro';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 const VACIO: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -109,6 +110,8 @@ export function MapaDeCarrera({
     instancia.addControl(new NavigationControl({ showCompass: false }), 'top-right');
 
     instancia.on('load', () => {
+      ponerCarros(instancia);
+      ponerPildora(instancia);
       for (const id of ['zonas', 'linea', 'taxis', 'punto'] as const) {
         instancia.addSource(id, { type: 'geojson', data: ultimo.current[id] });
       }
@@ -146,43 +149,66 @@ export function MapaDeCarrera({
           'circle-stroke-width': 2.5,
         },
       });
+      // Los taxis como carros (14/12/2026), apuntando hacia donde van.
       instancia.addLayer({
         id: 'taxis',
-        type: 'circle',
+        type: 'symbol',
         source: 'taxis',
-        paint: {
-          // El zoom solo puede ir en el nivel de arriba de la expresión.
-          'circle-radius': [
+        layout: {
+          'icon-image': ['get', 'carro'],
+          'icon-rotate': ['get', 'rumbo'],
+          'icon-rotation-alignment': 'map',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          // El elegido, un poco más grande.
+          'icon-size': [
             'interpolate',
             ['linear'],
             ['zoom'],
             11,
-            ['case', ['get', 'resaltado'], 9, 5],
-            14,
-            ['case', ['get', 'resaltado'], 11, 8],
+            ['case', ['get', 'resaltado'], 0.5, 0.36],
+            15,
+            ['case', ['get', 'resaltado'], 0.95, 0.78],
             17,
-            ['case', ['get', 'resaltado'], 13, 11],
+            ['case', ['get', 'resaltado'], 1.2, 1.05],
           ],
-          'circle-color': ['get', 'color'],
-          'circle-opacity': ['case', ['get', 'vieja'], 0.4, 1],
-          'circle-stroke-color': colores.surface,
-          'circle-stroke-width': 2.5,
         },
+        paint: { 'icon-opacity': ['case', ['get', 'vieja'], 0.45, 1] },
       });
+      // El número del móvil debajo del carro, en una píldora del color de su estado.
       instancia.addLayer({
         id: 'taxis-rotulo',
         type: 'symbol',
         source: 'taxis',
         minzoom: 12.5,
         layout: {
+          'icon-image': ICONO_PILDORA,
+          'icon-text-fit': 'both',
+          'icon-text-fit-padding': [1, 5, 1, 5],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
           'text-field': ['get', 'rotulo'],
           'text-font': ['Noto Sans Regular'],
-          'text-size': ['case', ['get', 'resaltado'], 15, 12],
-          'text-offset': [0, 1.2],
-          'text-anchor': 'top',
-          'text-optional': true,
+          'text-size': ['case', ['get', 'resaltado'], 14, 11.5],
+          // Debajo del carro, que crece con el acercamiento.
+          'text-offset': [0, 1.9],
+          // Un taxi no pierde su número porque haya otro al lado.
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
         },
-        paint: { 'text-color': colores.ink, 'text-halo-color': colores.surface, 'text-halo-width': 1.8 },
+        paint: {
+          'icon-color': ['get', 'color'],
+          'icon-halo-color': colores.surface,
+          'icon-halo-width': 1.5,
+          'icon-opacity': ['case', ['get', 'vieja'], 0.45, 1],
+          'text-color': '#ffffff',
+          // Baja con el carro al acercar, sin saltos: el desplazamiento de
+          // pintura se mueve suave; el de layout, solo en zoom entero.
+          'text-translate': ['interpolate', ['linear'], ['zoom'], 13, ['literal', [0, 0]], 15, ['literal', [0, 7]], 17, ['literal', [0, 16]]],
+          'icon-translate': ['interpolate', ['linear'], ['zoom'], 13, ['literal', [0, 0]], 15, ['literal', [0, 7]], 17, ['literal', [0, 16]]],
+          'text-translate-anchor': 'viewport',
+          'icon-translate-anchor': 'viewport',
+        },
       });
       // El cliente de la carrera que se está creando: negro (el rojo es solo de alertas).
       instancia.addLayer({
@@ -258,6 +284,8 @@ export function MapaDeCarrera({
           properties: {
             rotulo: rotulo(d),
             color: colorDelTaxi(d.status),
+            carro: imagenDelCarro(d.status),
+            rumbo: rumboDe(d.id, d.position!, d.rumbo),
             vieja: (d.positionAgeSeconds ?? 0) > 60,
             resaltado: d.id === resaltado,
           },
@@ -315,6 +343,8 @@ export function MapaDeCarrera({
   const resaltadoRef = useRef(resaltado);
   const ultimoToque = useRef(0);
   resaltadoRef.current = resaltado;
+  const puntoRef = useRef(punto);
+  puntoRef.current = punto;
   // Sin seguirlo, el cambio de resaltado no reencuadra (salvo que quede
   // fuera de la vista, abajo); que aparezca o desaparezca uno sí.
   const resaltadoQueEncuadra = seguirResaltado ? resaltado : null;
@@ -364,12 +394,18 @@ export function MapaDeCarrera({
   const encuadrarRef = useRef(encuadrar);
   encuadrarRef.current = encuadrar;
   const encuadreAnterior = useRef('');
+  const elegidoAnterior = useRef('');
   useEffect(() => {
-    // Cambió el punto (o lo que abarca): se encuadra siempre. Si solo cambió el taxi, se respeta el uso del mapa.
+    // Cambió el punto (o lo que abarca): se encuadra siempre. Si solo cambió el
+    // taxi, se respeta el uso del mapa.
     const clave = `${punto?.lat},${punto?.lng},${abarcarKm}`;
     const cambioElPunto = clave !== encuadreAnterior.current;
     encuadreAnterior.current = clave;
-    encuadrar(cambioElPunto || seguirResaltado);
+    // También cuando llega la posición del taxi que ya va (`hayElegido`).
+    const taxiAhora = `${resaltadoQueEncuadra}|${hayElegido}`;
+    const cambioElTaxi = taxiAhora !== elegidoAnterior.current;
+    elegidoAnterior.current = taxiAhora;
+    encuadrar(cambioElPunto || (seguirResaltado && cambioElTaxi));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [punto?.lat, punto?.lng, resaltadoQueEncuadra, hayElegido, abarcarKm]);
   /*
@@ -384,25 +420,33 @@ export function MapaDeCarrera({
     const revisar = () => {
       const instancia = mapa.current;
       if (!instancia) return;
+      // Mientras el mapa va hacia el punto, no se juzga si se ve: se mira al llegar.
+      if (instancia.isMoving()) {
+        espera = window.setTimeout(revisar, 300);
+        return;
+      }
       const falta = 8_000 - (Date.now() - ultimoToque.current);
       if (falta > 0) {
         espera = window.setTimeout(revisar, falta + 50);
         return;
       }
-      const elegido = driversRef.current.find((d) => d.id === resaltadoRef.current);
-      if (!elegido?.position) return;
       // Lo de abajo lo tapa el cuadro del taxi más cercano: ahí no cuenta como visto.
-      const enPantalla = instancia.project([elegido.position.lng, elegido.position.lat]);
       const lienzo = instancia.getContainer();
-      const visto =
-        enPantalla.x >= 0 && enPantalla.x <= lienzo.clientWidth && enPantalla.y >= 0 && enPantalla.y <= lienzo.clientHeight - (margenAbajo ?? 0);
+      const seVe = (p: { lat: number; lng: number }) => {
+        const enPantalla = instancia.project([p.lng, p.lat]);
+        return enPantalla.x >= 0 && enPantalla.x <= lienzo.clientWidth && enPantalla.y >= 0 && enPantalla.y <= lienzo.clientHeight - (margenAbajo ?? 0);
+      };
+      const elegido = driversRef.current.find((d) => d.id === resaltadoRef.current);
+      // El cuadro creció después de encuadrar: el cliente tampoco puede quedar debajo.
+      const elPunto = puntoRef.current;
+      const visto = (!elegido?.position || seVe(elegido.position)) && (!elPunto || seVe(elPunto));
       // La versión de ahora: el punto pudo cambiar mientras se esperaba.
       if (!visto) encuadrarRef.current();
     };
     revisar();
     return () => window.clearTimeout(espera);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resaltado]);
+  }, [resaltado, margenAbajo]);
 
   return <div ref={contenedor} className={cn('overflow-hidden rounded-lg border border-line', className)} />;
 }

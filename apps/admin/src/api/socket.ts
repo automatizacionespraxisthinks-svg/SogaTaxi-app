@@ -32,6 +32,8 @@ export interface DriverMovedEvent {
   driverId: string;
   lat: number;
   lng: number;
+  /** Hacia dónde va según el servidor; nulo mientras aún no se ha movido (o una API de antes). */
+  rumbo?: number | null;
 }
 
 export interface OfficeAlert {

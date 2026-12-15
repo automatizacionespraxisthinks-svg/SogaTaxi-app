@@ -191,11 +191,11 @@ export class FleetController {
     @Body(zodBody(positionSchema)) body: z.infer<typeof positionSchema>,
   ) {
     const driver = requireDriver(request);
-    await this.fleet.recordPosition(driver.id, body.point, {
+    const { rumbo } = await this.fleet.recordPosition(driver.id, body.point, {
       rideId: body.rideId,
       accuracyMeters: body.accuracyMeters,
     });
-    this.realtime.driverMoved(driver.id, body.point.lat, body.point.lng);
+    this.realtime.driverMoved(driver.id, body.point.lat, body.point.lng, rumbo);
     return { ok: true };
   }
 

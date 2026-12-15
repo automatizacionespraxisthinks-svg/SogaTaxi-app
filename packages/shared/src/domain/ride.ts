@@ -187,6 +187,23 @@ export const RIDE_TRANSITIONS: RideTransition[] = [
     condition: 'El conductor vuelve a Disponible',
   },
   {
+    /**
+     * «Terminar carrera» (14/12/2026): el servicio se hizo pero el conductor
+     * no marcó las etapas (llegó, a bordo). La oficina la cierra con motivo;
+     * es distinto de cancelar, que es cuando no hubo servicio.
+     */
+    from: 'ASSIGNED',
+    to: 'COMPLETED',
+    by: ['operator'],
+    condition: 'La oficina la termina con motivo: el servicio se hizo',
+  },
+  {
+    from: 'DRIVER_ARRIVED',
+    to: 'COMPLETED',
+    by: ['operator'],
+    condition: 'La oficina la termina con motivo: el servicio se hizo',
+  },
+  {
     from: 'PENDING',
     to: 'CANCELLED',
     by: ['customer', 'operator', 'driver'],

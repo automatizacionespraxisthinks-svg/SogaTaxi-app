@@ -159,6 +159,11 @@ export class DispatchService {
     return this.porTurnos.iniciar(rideId);
   }
 
+  /** A quién le llegaría una carrera en ese punto si se crea ahora (ver `DespachoPorTurnosService.vistaPrevia`). */
+  vistaPrevia(...args: Parameters<DespachoPorTurnosService['vistaPrevia']>) {
+    return this.porTurnos.vistaPrevia(...args);
+  }
+
   /**
    * Manda el aviso de una oferta y anota qué pasó (21/11/2026). Nunca frena
    * la oleada: si algo falla, queda dicho en la oferta y en el registro.

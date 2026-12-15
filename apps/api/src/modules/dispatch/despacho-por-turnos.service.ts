@@ -12,7 +12,9 @@ import {
   haversineKm,
   type AjustesTurnos,
   type EtapaDeBusqueda,
+  type NivelDeRecogida,
   type Oleada,
+  type VehicleType,
   type Point,
   type WaveLogEntry,
 } from '@tax/shared';
@@ -22,7 +24,7 @@ import { AppError } from '../../common/problem';
 import { loadEnv } from '../../config/env';
 import { REDIS, redisKeys } from '../../redis/redis.module';
 import { RealtimeGateway, type OfferPush } from '../../realtime/realtime.gateway';
-import { FleetService, type LibreParaDespacho } from '../fleet/fleet.service';
+import { FleetService, type ExigenciasDeCarrera, type LibreParaDespacho } from '../fleet/fleet.service';
 import { MOTIVO_DE_SANCION_POR_TURNO, TurnosService, type Enturnado } from '../fleet/turnos.service';
 import { ZonesService } from '../pricing/zones.service';
 import { PushService } from '../push/push.service';
@@ -54,6 +56,46 @@ export interface AyudasDelDespacho {
 type Carrera = typeof rides.$inferSelect;
 
 const SISTEMA: Actor = { kind: 'system', name: 'Despacho', role: 'sistema' };
+
+/** Un taxi en la vista previa del despacho: quién es, por qué le toca y cuánto tarda. */
+export interface TaxiDeLaVista {
+  driverId: string;
+  code: string;
+  /** al_lado: pegado al cliente · turno: el de la cola del barrio o paradero · cercania: el libre más cercano. */
+  por: 'al_lado' | 'turno' | 'cercania';
+  /** Su puesto en la cola, si está enturnado en la del cliente. */
+  puesto: number | null;
+  distanciaM: number;
+  etaMin: number;
+}
+
+/**
+ * A quién le va a llegar una carrera en este punto si se crea ahora
+ * (14/12/2026): el mismo orden del despacho, sin ofrecerle nada a nadie.
+ * Es una foto: entre la vista y la carrera puede moverse la flota.
+ */
+export interface VistaDelDespacho {
+  /** El barrio o paradero cuya cola manda; null si la dirección está en duda o no hay cola. */
+  cola: { nombre: string; tipo: string } | null;
+  /** El punto es aproximado: no hay «al lado» (los turnos del barrio sí). */
+  aproximado: boolean;
+  /** Los que se llaman uno a uno, en orden (al lado y turnos). */
+  enOrden: TaxiDeLaVista[];
+  /** Al lado del cliente, sin turno: se les ofrece a todos a la vez (los 5 más cercanos). */
+  alLadoATodos: TaxiDeLaVista[];
+  /** Cuántos son en total los de `alLadoATodos`. */
+  alLadoTotal: number;
+  /** El libre más cercano de la cercanía (después de los turnos). */
+  masCercano: TaxiDeLaVista | null;
+  /** Cuántos reciben la oferta en la cercanía (como en `darPaso`, también los llamados antes). */
+  libresEnCercania: number;
+  /** Sin nadie dentro de la cercanía: el más cercano que exista, a quien se le avisa al final. */
+  masLejos: TaxiDeLaVista | null;
+  /** Libres dentro de la cercanía que ahora atienden la oferta de otro cliente. */
+  conOtraOferta: number;
+  cercaniaMaxKm: number;
+  turnoSeg: number;
+}
 
 /** El número de «ronda» con que se guarda cada parte de la búsqueda. */
 export const RONDA: Record<EtapaDeBusqueda, Oleada> = { al_lado: 1, turno: 2, cercania: 3, mas_cercanos: 4 };
@@ -308,6 +350,129 @@ export class DespachoPorTurnosService {
     );
     this.logger.log({ rideId, wave, reenviados: sinConfirmar.length }, 'Avisos sin confirmar reenviados');
     return sinConfirmar.length;
+  }
+
+  /**
+   * La vista previa para «Nueva carrera»: los pasos 1 a 3 de `darPaso` con
+   * una vuelta nueva (nadie rechazó ni tiene oferta de esta carrera). Quien
+   * tiene apartada la oferta de otro cliente se salta, como en el despacho.
+   */
+  async vistaPrevia(
+    pickup: Point,
+    opciones: { nivel?: NivelDeRecogida | null; vehicleType?: VehicleType } & ExigenciasDeCarrera,
+  ): Promise<VistaDelDespacho> {
+    const a = this.zones.ajustesTurnos();
+    const topeDeEdad = this.zones.ajustesDespacho().posicionMaximaMin * 60;
+    const aproximado = opciones.nivel === 'aproximada' || opciones.nivel === 'en_duda';
+    const cola = opciones.nivel === 'en_duda' ? null : this.turnos.colaDe(pickup);
+    const [todos, enturnados] = await Promise.all([
+      this.fleet.libresParaDespacho(opciones.vehicleType ?? 'sedan', { medioPago: opciones.medioPago, servicio: opciones.servicio }),
+      this.turnos.todos(),
+    ]);
+
+    const libres: Libre[] = [];
+    for (const l of todos) {
+      if (!l.point || l.edadSeg === null || l.edadSeg > topeDeEdad) continue;
+      libres.push({ ...l, point: l.point, edadSeg: l.edadSeg, distanciaM: haversineKm(pickup, l.point) * 1000 });
+    }
+    // Los que tienen apartada la oferta de otra carrera no la reciben ahora.
+    // Como en `darPaso`, se eligen igual (mejor turno, los N lejanos) y se
+    // saltan al ofrecer: el 2.º de una cola no sube por un 1.º apartado.
+    const apartado = new Set<string>();
+    if (libres.length > 0) {
+      const ofertas = await this.redis.mget(...libres.map((l) => redisKeys.ofertaDe(l.driverId))).catch(() => [] as (string | null)[]);
+      libres.forEach((l, i) => {
+        if (ofertas[i]) apartado.add(l.driverId);
+      });
+    }
+    const sinApartar = (l: { driverId: string }) => !apartado.has(l.driverId);
+    libres.sort((x, y) => x.distanciaM - y.distanciaM);
+
+    const turnoDe = new Map<string, { colaId: string; lugar: number }>();
+    const lugarEn = new Map<string, number>();
+    for (const t of enturnados) {
+      const lugar = (lugarEn.get(t.colaId) ?? 0) + 1;
+      lugarEn.set(t.colaId, lugar);
+      if (!t.fuera) turnoDe.set(t.driverId, { colaId: t.colaId, lugar });
+    }
+    const ctx = { turnoDe } as Contexto;
+    const tortuosidad = this.zones.masCercana(pickup)?.zona.tortuosity ?? 1.5;
+    const porId = new Map(libres.map((l) => [l.driverId, l]));
+    const deLaCola = cola && a.turnos ? enturnados.filter((t) => t.colaId === cola.id && !t.fuera) : [];
+    const puestoDe = new Map(deLaCola.map((t, i) => [t.driverId, i + 1]));
+    const taxi = (l: Libre, por: TaxiDeLaVista['por']): TaxiDeLaVista => ({
+      driverId: l.driverId,
+      code: l.code,
+      por,
+      puesto: puestoDe.get(l.driverId) ?? null,
+      distanciaM: Math.round(l.distanciaM),
+      etaMin: estimateEtaMinutes(l.distanciaM / 1000, tortuosidad),
+    });
+
+    const enOrden: TaxiDeLaVista[] = [];
+    const ya = new Set<string>();
+    let alLadoATodos: TaxiDeLaVista[] = [];
+    // 1. Al lado (no con el punto aproximado ni en un paradero).
+    if (a.alLadoM > 0 && !aproximado && cola?.tipo !== 'paradero') {
+      const cerca = libres.filter((l) => l.distanciaM <= a.alLadoM && l.edadSeg <= this.env.TURNOS_SIN_SENAL_SEG);
+      for (const t of deLaCola) {
+        const libre = cerca.find((l) => l.driverId === t.driverId);
+        if (!libre || !sinApartar(libre)) continue;
+        enOrden.push(taxi(libre, 'al_lado'));
+        ya.add(libre.driverId);
+      }
+      const propios = new Set(deLaCola.map((t) => t.driverId));
+      alLadoATodos = this.soloElMejorTurno(cerca.filter((l) => !propios.has(l.driverId)), ctx)
+        .filter(sinApartar)
+        .map((l) => taxi(l, 'al_lado'));
+      for (const t of alLadoATodos) ya.add(t.driverId);
+    }
+    // 2. Turnos: los de la cola, en orden, hasta los que se llaman. El
+    // enturnado llamado por estar al lado ya gastó uno (`cerrarPaso`).
+    let llamados = enOrden.length;
+    for (const t of deLaCola) {
+      if (llamados >= a.turnosQueSeLlaman) break;
+      if (ya.has(t.driverId)) continue;
+      const libre = porId.get(t.driverId);
+      if (!libre || !sinApartar(libre) || libre.edadSeg > this.env.TURNOS_SIN_SENAL_SEG) continue;
+      enOrden.push(taxi(libre, 'turno'));
+      ya.add(t.driverId);
+      llamados += 1;
+    }
+    // 3. Cercanía: distancia por distancia, como `darPaso`; de la cola de
+    // otro barrio, en cada distancia, solo el de mejor turno.
+    // Los llamados antes que dejaron vencer su oferta también la reciben aquí.
+    const enCercania: Libre[] = [];
+    const avisados = new Set<string>();
+    for (const radio of distanciasDeCercania(a)) {
+      const dentro = libres.filter((l) => l.distanciaM <= radio);
+      for (const l of this.soloElMejorTurno(dentro, ctx)) {
+        if (avisados.has(l.driverId) || !sinApartar(l)) continue;
+        avisados.add(l.driverId);
+        enCercania.push(l);
+      }
+    }
+    enCercania.sort((x, y) => x.distanciaM - y.distanciaM);
+    // 4. Si en todo eso no hubo a quién, los más cercanos que existan.
+    const cuantosLejanos = this.zones.ajustesDespacho().lejanos.candidatos;
+    const nadieAntes = enCercania.length === 0 && enOrden.length === 0 && alLadoATodos.length === 0;
+    const primeroDeCercania = enCercania.find((l) => !ya.has(l.driverId));
+    const lejano =
+      nadieAntes && cuantosLejanos > 0 ? this.soloElMejorTurno(libres, ctx).slice(0, cuantosLejanos).find(sinApartar) : undefined;
+    return {
+      // Con los turnos apagados no hay cola que mande.
+      cola: cola && a.turnos ? { nombre: cola.nombre, tipo: cola.tipo } : null,
+      aproximado,
+      enOrden: enOrden.slice(0, 5),
+      alLadoATodos: alLadoATodos.slice(0, 5),
+      alLadoTotal: alLadoATodos.length,
+      masCercano: primeroDeCercania ? taxi(primeroDeCercania, 'cercania') : null,
+      libresEnCercania: enCercania.length,
+      masLejos: lejano ? taxi(lejano, 'cercania') : null,
+      conOtraOferta: libres.filter((l) => apartado.has(l.driverId) && l.distanciaM <= a.cercaniaMaxKm * 1000).length,
+      cercaniaMaxKm: a.cercaniaMaxKm,
+      turnoSeg: a.turnoSeg,
+    };
   }
 
   /* ------------------------------------------------------------ la vuelta */

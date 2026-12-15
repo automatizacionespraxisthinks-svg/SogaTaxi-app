@@ -105,6 +105,14 @@ export interface TransitionOptions {
   patch?: Partial<typeof rides.$inferInsert>;
   /** Evento que se publica hacia n8n dentro de la misma transacción. */
   event?: { type: Parameters<OutboxService['enqueue']>[1]['type']; payload?: Record<string, unknown> };
+  /**
+   * Solo si la carrera sigue con este conductor (se mira con la fila
+   * bloqueada). La oficina decide sobre el taxi que estaba viendo: si en el
+   * entretanto otro la aceptó, no se le cambia la suya.
+   */
+  soloConConductor?: string | null;
+  /** Solo si la carrera sigue en este estado (se mira con la fila bloqueada). */
+  soloDesde?: RideStatus;
 }
 
 /**
@@ -795,6 +803,13 @@ export class RidesService {
         .limit(1);
 
       if (!current) throw new AppError('NOT_FOUND', `No existe la carrera ${rideId}`);
+
+      if (options.soloDesde !== undefined && current.status !== options.soloDesde) {
+        throw new AppError('INVALID_TRANSITION', 'La carrera cambió mientras tanto. Vuelva a abrir la ficha para ver cómo está.');
+      }
+      if (options.soloConConductor !== undefined && current.driverId !== options.soloConConductor) {
+        throw new AppError('INVALID_TRANSITION', 'La carrera cambió de taxi mientras tanto. Vuelva a abrir la ficha para ver cómo está.');
+      }
 
       if (!canTransition(current.status, to, actor.kind)) {
         throw new AppError(
@@ -2167,19 +2182,29 @@ export class RidesService {
    * de la carrera; la auditoría la anota `transition`. El destino y la
    * distancia salen de la última posición conocida del conductor, si la hay.
    */
-  async finalizarPorLaOficina(rideId: string, motivo: string, actor: Actor) {
+  async finalizarPorLaOficina(rideId: string, motivo: string, actor: Actor, conductorVisto?: string | null, estadoVisto?: RideStatus) {
     const [fila] = await this.db.select().from(rides).where(eq(rides.id, rideId)).limit(1);
     if (!fila) throw new AppError('NOT_FOUND', `No existe la carrera ${rideId}`);
-    if (fila.status !== 'IN_PROGRESS') {
-      throw new AppError('INVALID_TRANSITION', 'Solo se puede finalizar una carrera que está en curso.');
+    // También con el taxi en camino o en el lugar (14/12/2026): el servicio se
+    // hizo y el conductor no marcó las etapas.
+    if (fila.status !== 'IN_PROGRESS' && fila.status !== 'ASSIGNED' && fila.status !== 'DRIVER_ARRIVED') {
+      throw new AppError('INVALID_TRANSITION', 'Solo se puede terminar una carrera que tiene taxi: en camino, en el lugar o en curso.');
     }
     const cierre = await this.cierreDeCarrera(fila, undefined);
     const updated = await this.transition(rideId, 'COMPLETED', actor, {
       note: `Finalizada por la oficina (${actor.name ?? 'operadora'}): ${motivo}${cierre.note ? `. ${cierre.note}` : ''}`,
       patch: { finishedAt: new Date(), ...cierre.patch },
       event: { type: 'ride.completed', payload: { distanceKm: cierre.patch.distanceKm, porLaOficina: true } },
+      // El taxi que la operadora tenía en pantalla; si no lo mandó (panel viejo), el de esta lectura.
+      soloConConductor: conductorVisto === undefined ? fila.driverId : conductorVisto,
+      // Si el conductor marcó «a bordo» mientras la operadora confirmaba, no se cierra un servicio que empieza.
+      soloDesde: estadoVisto ?? fila.status,
     });
-    if (updated.driverId) await this.dispatch.releaseDriver(updated.driverId);
+    if (updated.driverId) {
+      // Sin pasar por «a bordo», el puesto guardado en la cola se resuelve como al recoger.
+      if (fila.status !== 'IN_PROGRESS') void this.dispatch.puestoTrasRecoger(updated.driverId, rideId);
+      await this.dispatch.releaseDriver(updated.driverId);
+    }
     return updated;
   }
 }

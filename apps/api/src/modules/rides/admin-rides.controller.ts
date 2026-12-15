@@ -19,6 +19,8 @@ import { z } from 'zod';
 import {
   MEDIOS_DE_PAGO_ACEPTADOS,
   RIDE_STATUSES,
+  SERVICIOS,
+  VEHICLE_TYPES,
   cambiarReservaSchema,
   crearCarreraOficinaSchema,
   pointSchema,
@@ -37,6 +39,13 @@ import { FotosService } from './fotos.service';
 
 const ubicarSchema = z.object({ text: z.string().trim().min(3).max(200) });
 const direccionDePuntoSchema = z.object({ point: pointSchema });
+const vistaDelDespachoSchema = z.object({
+  point: pointSchema,
+  nivel: z.enum(['exacta', 'verificada', 'confiable', 'aproximada', 'en_duda']).nullish(),
+  vehicleType: z.enum(VEHICLE_TYPES).optional(),
+  medioPago: z.enum(MEDIOS_DE_PAGO_ACEPTADOS).nullish(),
+  servicio: z.enum(SERVICIOS).nullish(),
+});
 
 const clienteSchema = z.object({
   telefono: z
@@ -78,7 +87,13 @@ const listQuerySchema = z.object({
 });
 
 const cancelSchema = z.object({ reason: z.string().min(3, 'El motivo es obligatorio') });
-const finalizarSchema = z.object({ motivo: z.string().trim().min(3, 'Diga por qué la finaliza la oficina').max(300) });
+const finalizarSchema = z.object({
+  motivo: z.string().trim().min(3, 'Diga por qué la finaliza la oficina').max(300),
+  /** El taxi que la operadora tenía en pantalla al confirmar. */
+  driverId: z.string().uuid().nullish(),
+  /** El estado que la operadora veía: si el conductor avanzó mientras tanto, no se termina. */
+  estado: z.enum(['ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS']).nullish(),
+});
 const assignSchema = z.object({ driverId: z.string().uuid() });
 /**
  * El medio de pago nuevo: el exacto (`medioPago`) o, de un cliente sin
@@ -164,6 +179,18 @@ export class AdminRidesController {
     return this.rides.direccionParaLaOficina(body.point);
   }
 
+  /**
+   * A quién le va a llegar la carrera en ese punto si se crea ahora
+   * (14/12/2026): el orden del despacho por turnos, sin ofrecer nada. Para
+   * el cuadro negro del mapa de «Nueva carrera».
+   */
+  @Post('vista-del-despacho')
+  @HttpCode(200)
+  @RequierePermiso('carreras.crear')
+  vistaDelDespacho(@Body(zodBody(vistaDelDespachoSchema)) body: z.infer<typeof vistaDelDespachoSchema>) {
+    return this.dispatch.vistaPrevia(body.point, body);
+  }
+
   /** El cliente que llama, por su celular: nombre y últimas recogidas. */
   @Post('cliente')
   @HttpCode(200)
@@ -232,7 +259,7 @@ export class AdminRidesController {
     @Param('rideId', ParseUUIDPipe) rideId: string,
     @Body(zodBody(finalizarSchema)) body: z.infer<typeof finalizarSchema>,
   ) {
-    return this.rides.finalizarPorLaOficina(rideId, body.motivo.trim(), operator(request));
+    return this.rides.finalizarPorLaOficina(rideId, body.motivo.trim(), operator(request), body.driverId ?? undefined, body.estado ?? undefined);
   }
 
   /** Cambia la hora de una reserva que todavía no se ha lanzado. */

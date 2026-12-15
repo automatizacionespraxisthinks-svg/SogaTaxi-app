@@ -14,6 +14,7 @@ import { cn } from '@tax/ui';
 import { useLive } from '../live/store';
 import { CENTRO_DEL_MAPA, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
 import { colorDeLaCarrera, colorDelTaxi, rotulo } from '../map/taxis';
+import { TAMANO_DEL_CARRO, imagenDelCarro, ponerCarros, rumboDe } from '../map/carro';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 /**
@@ -74,12 +75,14 @@ function iconoPersona(): ImageData {
  * el taxi y el círculo con la persona es el cliente: no se confunden.
  *
  * Es una píldora blanca en SDF; MapLibre la estira al ancho del número y la
- * pinta con `icon-color`. De lejos siguen siendo puntos: cuarenta óvalos
- * encimados no se leen.
+ * pinta con `icon-color`. Desde el 14/12/2026 el taxi es un carro y el óvalo
+ * va debajo; de lejos solo el carro: cuarenta óvalos encimados no se leen.
  */
 const ICONO_OVALO = 'ovalo';
 const OVALO = { ancho: 48, alto: 32, radio: 16 } as const;
 const ZOOM_DEL_OVALO = 13.2;
+/** Desde qué acercamiento el taxi es un carro; antes, un punto del color de su estado. */
+const ZOOM_DEL_CARRO = 12.5;
 
 function iconoOvalo(): ImageData {
   const canvas = document.createElement('canvas');
@@ -150,6 +153,8 @@ function driversToGeoJson(
           rotulo: rotulo(driver),
           estado: DRIVER_STATUS_LABEL[driver.status],
           color: colorDelTaxi(driver.status, carreraDe.get(driver.id)),
+          carro: imagenDelCarro(driver.status, carreraDe.get(driver.id)),
+          rumbo: rumboDe(driver.id, driver.position!, driver.rumbo),
           enCarrera: driver.status === 'ON_RIDE',
           // Una posición vieja no sirve para prometer un ETA (§5.2): se
           // dibuja apagada para que el operador no cuente con ella.
@@ -313,6 +318,7 @@ export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: Ma
       }
 
       // Las imágenes se pierden con el estilo, igual que las capas.
+      ponerCarros(instance);
       if (!instance.hasImage(ICONO_PERSONA)) {
         instance.addImage(ICONO_PERSONA, iconoPersona(), { pixelRatio: ICONO_PIXEL_RATIO });
       }
@@ -426,22 +432,39 @@ export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: Ma
         filter: ['get', 'enCarrera'],
         paint: { 'circle-radius': 14, 'circle-color': ['get', 'color'], 'circle-opacity': 0.18 },
       });
-      // Crecen con el acercamiento: de lejos no se tapan, de cerca se ven bien.
+      // De lejos, el punto del color de su estado: un carro chico no lo deja
+      // ver. De cerca el taxi es un carro (14/12/2026) y el círculo queda
+      // invisible debajo: sigue recibiendo el ratón (el nombre al pasar).
       instance.addLayer({
         id: 'conductores',
         type: 'circle',
         source: 'conductores',
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4.5, 14, 9, 17, 12],
+          // De cerca, del largo del carro: el nombre sale al pasar por cualquier parte de él.
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4.5, 14, 12, 17, 26],
           'circle-color': ['get', 'color'],
-          // De cerca no se ve: lo tapa el óvalo, pero sigue recibiendo el ratón.
-          'circle-opacity': ['step', ['zoom'], ['case', ['get', 'vieja'], 0.4, 1], ZOOM_DEL_OVALO, 0],
+          'circle-opacity': ['step', ['zoom'], ['case', ['get', 'vieja'], 0.4, 1], ZOOM_DEL_CARRO, 0],
           'circle-stroke-color': colors.surface,
           'circle-stroke-width': 2.5,
-          'circle-stroke-opacity': ['step', ['zoom'], ['case', ['get', 'vieja'], 0.6, 1], ZOOM_DEL_OVALO, 0],
+          'circle-stroke-opacity': ['step', ['zoom'], ['case', ['get', 'vieja'], 0.6, 1], ZOOM_DEL_CARRO, 0],
         },
       });
-      // De cerca, el óvalo con el número del móvil adentro.
+      instance.addLayer({
+        id: 'conductores-carro',
+        type: 'symbol',
+        source: 'conductores',
+        minzoom: ZOOM_DEL_CARRO,
+        layout: {
+          'icon-image': ['get', 'carro'],
+          'icon-rotate': ['get', 'rumbo'],
+          'icon-rotation-alignment': 'map',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'icon-size': TAMANO_DEL_CARRO as unknown as number,
+        },
+        paint: { 'icon-opacity': ['case', ['get', 'vieja'], 0.45, 1] },
+      });
+      // De cerca, el óvalo con el número del móvil, debajo del carro.
       instance.addLayer({
         id: 'conductores-rotulo',
         type: 'symbol',
@@ -456,6 +479,8 @@ export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: Ma
           'text-field': ['get', 'rotulo'],
           'text-font': ['Noto Sans Regular'],
           'text-size': ['interpolate', ['linear'], ['zoom'], ZOOM_DEL_OVALO, 11, 16, 14],
+          // Debajo del carro (14/12/2026), que crece con el acercamiento.
+          'text-offset': [0, 1.9],
           // Un taxi no desaparece porque haya otro al lado.
           'text-allow-overlap': true,
           'text-ignore-placement': true,
@@ -467,6 +492,12 @@ export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: Ma
           'icon-opacity': ['case', ['get', 'vieja'], 0.45, 1],
           'text-color': '#ffffff',
           'text-opacity': ['case', ['get', 'vieja'], 0.7, 1],
+          // Baja con el carro al acercar, sin saltos: el desplazamiento de
+          // pintura se mueve suave; el de layout, solo en zoom entero.
+          'text-translate': ['interpolate', ['linear'], ['zoom'], 13, ['literal', [0, 0]], 15, ['literal', [0, 7]], 17, ['literal', [0, 16]]],
+          'icon-translate': ['interpolate', ['linear'], ['zoom'], 13, ['literal', [0, 0]], 15, ['literal', [0, 7]], 17, ['literal', [0, 16]]],
+          'text-translate-anchor': 'viewport',
+          'icon-translate-anchor': 'viewport',
         },
       });
 

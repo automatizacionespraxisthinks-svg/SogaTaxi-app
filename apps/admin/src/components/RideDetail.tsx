@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Ban, Banknote, Camera, Car, CreditCard, ExternalLink, Lock, MapPin, MapPinOff, MessageSquare, RefreshCw } from 'lucide-react';
+import { Ban, Banknote, Camera, Car, CreditCard, ExternalLink, FlagTriangleRight, Lock, MapPin, MapPinOff, MessageSquare, RefreshCw } from 'lucide-react';
 import type { Driver, MedioDePago, Ride, RideOffer, WaveLogEntry } from '@tax/shared';
 import { MEDIOS_DE_PAGO, MEDIO_DE_PAGO_LABEL, SERVICIO_LABEL, conductorPuede, lanzamientoDeReserva, resumenDeExigencias } from '@tax/shared';
 import {
@@ -420,14 +420,16 @@ function RideActions({ ride }: { ride: Ride }) {
   const canAssign = puede('carreras.despachar') && allowed.some((t) => t.to === 'ASSIGNED');
   const canCancel = puede('carreras.cancelar') && allowed.some((t) => t.to === 'CANCELLED');
   const canPago = puede('carreras.corregir') && PAGO_CAMBIABLE.includes(ride.status);
-  const canFinalizar = puede('carreras.cancelar') && ride.status === 'IN_PROGRESS';
+  // Terminar (14/12/2026): también con el taxi en camino o en el lugar. Es
+  // distinto de cancelar: el servicio sí se hizo.
+  const canFinalizar = puede('carreras.cancelar') && TERMINABLE.includes(ride.status);
   if (!canRelaunch && !canAssign && !canCancel && !canPago && !canFinalizar) return null;
 
-  if (canFinalizar) {
+  if (canFinalizar && ride.status === 'IN_PROGRESS') {
     return (
       <div className="space-y-3 border-t border-line pt-4">
         <SectionLabel>Acciones de la oficina</SectionLabel>
-        <FinalizarPorLaOficina ride={ride} />
+        <FinalizarPorLaOficina key={ride.id} ride={ride} />
       </div>
     );
   }
@@ -528,6 +530,9 @@ function RideActions({ ride }: { ride: Ride }) {
         ) : null}
       </div>
 
+      {/* `key`: al abrir otra carrera, el motivo y el «toque otra vez» no pasan a ella. */}
+      {canFinalizar ? <FinalizarPorLaOficina key={ride.id} ride={ride} /> : null}
+
       <AnimatePresence initial={false}>
         {assigning ? (
           <motion.div
@@ -602,16 +607,22 @@ function RideActions({ ride }: { ride: Ride }) {
   );
 }
 
+/** Con taxi: en camino, en el lugar o en curso. */
+const TERMINABLE: Ride['status'][] = ['ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS'];
+
 const MOTIVOS_DE_FINALIZAR = [
   'El conductor no la pudo finalizar',
+  'El conductor no marcó que llegó o que subió el pasajero',
   'Al conductor se le dañó o apagó el celular',
   'Otro',
 ] as const;
 
 /**
- * La oficina finaliza una carrera en curso (03/12/2026): el conductor no la
- * cerró y el taxi quedaba «en carrera» para siempre. Con motivo y segundo
- * clic; queda en la historia de la carrera y en la bitácora.
+ * «Terminar carrera»: la oficina cierra una carrera que el conductor no cerró
+ * (03/12/2026; desde el 14/12 también en camino o en el lugar). El taxi
+ * quedaba «en carrera» para siempre. Con motivo y segundo clic; queda en la
+ * historia de la carrera y en la bitácora. Cancelar es otra cosa: no hubo
+ * servicio.
  */
 function FinalizarPorLaOficina({ ride }: { ride: Ride }) {
   const { push } = useToast();
@@ -619,6 +630,10 @@ function FinalizarPorLaOficina({ ride }: { ride: Ride }) {
   const [otro, setOtro] = useState('');
   const [confirmando, setConfirmando] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  // Un doble clic no es una confirmación: el segundo toque cuenta pasado un momento.
+  const pidioConfirmar = useRef(0);
+  // Lo que la operadora veía al primer toque: si cambia antes del segundo, el servidor no la termina.
+  const visto = useRef<{ driverId: string | null; status: string }>({ driverId: null, status: '' });
   useEffect(() => {
     if (!confirmando) return;
     const t = window.setTimeout(() => setConfirmando(false), 4000);
@@ -631,11 +646,17 @@ function FinalizarPorLaOficina({ ride }: { ride: Ride }) {
   return (
     <div className="space-y-2">
       <p className="text-base text-ink-secondary">
-        Úselo solo si el conductor no puede finalizarla (se le apagó el celular, se le olvidó).
+        <span className="font-medium text-ink">Terminar:</span> el servicio se hizo y el conductor no la cerró; cuenta
+        como finalizada y el taxi queda libre.{' '}
+        {ride.status === 'IN_PROGRESS' ? null : (
+          <>
+            <span className="font-medium text-ink">Cancelar:</span> no hubo servicio.
+          </>
+        )}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Select
-          aria-label="Por qué la finaliza la oficina"
+          aria-label="Por qué la termina la oficina"
           value={motivo}
           onChange={(e) => {
             setMotivo(e.target.value);
@@ -643,8 +664,8 @@ function FinalizarPorLaOficina({ ride }: { ride: Ride }) {
           }}
           className="w-auto"
         >
-          <option value="">¿Por qué la finaliza la oficina?</option>
-          {MOTIVOS_DE_FINALIZAR.map((m) => (
+          <option value="">¿Por qué la termina la oficina?</option>
+          {MOTIVOS_DE_FINALIZAR.filter((m) => ride.status !== 'IN_PROGRESS' || !m.startsWith('El conductor no marcó')).map((m) => (
             <option key={m} value={m}>
               {m}
             </option>
@@ -661,41 +682,46 @@ function FinalizarPorLaOficina({ ride }: { ride: Ride }) {
           />
         ) : null}
         <Button
-          variant="primary"
+          variant="success-solid"
+          icon={<FlagTriangleRight className="size-3.5" />}
           loading={enviando}
           onClick={() => {
+            if (enviando) return;
             if (!listo) {
-              push({ tone: 'warning', title: 'Elija o escriba por qué la finaliza' });
+              push({ tone: 'warning', title: 'Elija o escriba por qué la termina' });
               return;
             }
             if (!confirmando) {
+              pidioConfirmar.current = Date.now();
+              visto.current = { driverId: ride.driverId ?? null, status: ride.status };
               setConfirmando(true);
               return;
             }
+            if (Date.now() - pidioConfirmar.current < 600) return;
             setConfirmando(false);
             setEnviando(true);
             void api
-              .post(`/v1/admin/rides/${ride.id}/finalizar`, { motivo: texto })
+              .post(`/v1/admin/rides/${ride.id}/finalizar`, { motivo: texto, driverId: visto.current.driverId, estado: visto.current.status })
               // Si solo falla la relectura, la carrera sí quedó finalizada.
               .then(() => loadRideDetail(ride.id).catch(() => undefined))
               .then(() =>
                 push({
                   tone: 'positive',
-                  title: `${ride.code} finalizada`,
+                  title: `${ride.code} terminada`,
                   description: 'El taxi vuelve a estar disponible. Quedó anotado en la bitácora.',
                 }),
               )
               .catch((error: unknown) =>
                 push({
                   tone: 'critical',
-                  title: 'No se pudo finalizar',
+                  title: 'No se pudo terminar',
                   description: error instanceof Error ? error.message : undefined,
                 }),
               )
               .finally(() => setEnviando(false));
           }}
         >
-          {confirmando ? `¿Finalizar ${ride.code}? Toque otra vez` : 'Finalizar carrera'}
+          {confirmando ? `¿Terminar ${ride.code}? Toque otra vez` : 'Terminar carrera'}
         </Button>
       </div>
     </div>

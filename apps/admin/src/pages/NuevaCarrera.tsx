@@ -1425,6 +1425,10 @@ export function NuevaCarrera() {
             onMarcar={alMarcarEnElMapa}
             pago={pago}
             servicio={servicio}
+            tipo={tipo}
+            reservando={reservando}
+            // «Un móvil en particular»: la carrera va directo a ese taxi.
+            directoA={idDelMovil}
             // Con una carrera en curso, el que se resalta es el taxi que ya va.
             taxiQueYaVa={mostrandoActiva ? (activas.find((a) => a.driverId)?.driverId ?? null) : undefined}
           />
@@ -1804,8 +1808,39 @@ function FilaPendiente({
   );
 }
 
+/** Un taxi en la vista del despacho (`POST /v1/admin/rides/vista-del-despacho`). */
+interface TaxiDeLaVista {
+  driverId: string;
+  code: string;
+  por: 'al_lado' | 'turno' | 'cercania';
+  puesto: number | null;
+  distanciaM: number;
+  etaMin: number;
+}
+
+/** A quién le llegaría la carrera si se crea ahora: ver `DespachoPorTurnosService.vistaPrevia`. */
+interface VistaDelDespacho {
+  cola: { nombre: string; tipo: string } | null;
+  aproximado: boolean;
+  enOrden: TaxiDeLaVista[];
+  alLadoATodos: TaxiDeLaVista[];
+  alLadoTotal: number;
+  masCercano: TaxiDeLaVista | null;
+  libresEnCercania: number;
+  masLejos: TaxiDeLaVista | null;
+  conOtraOferta: number;
+  cercaniaMaxKm: number;
+  turnoSeg: number;
+}
+
+/** Cada cuánto se vuelve a preguntar mientras hay punto: la flota se mueve y las colas cambian. */
+const REFRESCO_DE_LA_VISTA_MS = 8_000;
+
 /**
- * El mapa de «Nueva carrera» con el cuadro del taxi más cercano (14/12/2026).
+ * El mapa de «Nueva carrera» con el cuadro de a quién le llega la carrera
+ * (14/12/2026, dibujo aprobado). El cuadro lo arma el servidor con el mismo
+ * orden del despacho: al lado, turnos del barrio o paradero, cercanía. Si
+ * esa consulta falla, queda el cálculo de antes (el libre más cercano).
  *
  * Es el único pedazo de la pantalla que lee la flota: los taxis se mueven
  * hasta 2,5 veces por segundo y, cuando lo hacía la página entera, cada
@@ -1817,6 +1852,9 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
   onMarcar,
   pago,
   servicio,
+  tipo,
+  reservando,
+  directoA,
   taxiQueYaVa,
 }: {
   punto?: Point;
@@ -1824,6 +1862,10 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
   onMarcar: (p: Point) => void;
   pago: (typeof MEDIOS_DE_PAGO)[number];
   servicio: Servicio | 'normal';
+  tipo: VehicleType;
+  reservando: boolean;
+  /** El taxi pedido con «Un móvil en particular»; null si no. */
+  directoA: string | null;
   /** El taxi de la carrera que el cliente ya tiene; `undefined` si no hay. */
   taxiQueYaVa?: string | null;
 }) {
@@ -1831,6 +1873,7 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
   const exigencias = useMemo(() => ({ medioPago: pago, servicio: servicio === 'normal' ? null : servicio }), [pago, servicio]);
   const queExige = resumenDeExigencias(exigencias);
 
+  // El cálculo de antes: solo si la vista del servidor no llega.
   const cercanos = useMemo(() => {
     if (!punto) return [];
     // Solo los que podrían tomarla: con ese medio de pago y ese servicio.
@@ -1842,6 +1885,124 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
   }, [drivers, punto, exigencias]);
   const masCercano = cercanos[0];
 
+  // La vista del despacho, de este punto y estas exigencias.
+  const [vista, setVista] = useState<{ clave: string; lugar: string; datos: VistaDelDespacho } | null>(null);
+  // Si ya llegó una vista de la clave de ahora (para no preguntar con la pestaña oculta).
+  const vista0 = useRef(false);
+  const lat = punto?.lat;
+  const lng = punto?.lng;
+  const claveDeLaVista = lat === undefined || lng === undefined ? null : `${lat},${lng},${pago},${servicio},${tipo},${provisional}`;
+  useEffect(() => {
+    // Sin punto se olvida la última: la del punto siguiente no puede mostrar la de otro cliente.
+    if (claveDeLaVista === null || lat === undefined || lng === undefined) {
+      setVista(null);
+      return;
+    }
+    let corte: AbortController | null = null;
+    let vivo = true;
+    vista0.current = false;
+    let enVuelo = false;
+    const preguntar = () => {
+      // Con una consulta lenta en camino no se corta para empezar otra: si
+      // no, con el servidor lento nunca llegaría ninguna.
+      if (enVuelo) return;
+      // Con la pestaña oculta no se pregunta: al volver, el siguiente refresco.
+      if (document.hidden && vista0.current) return;
+      enVuelo = true;
+      const esta = new AbortController();
+      corte = esta;
+      const senal = esta.signal;
+      // Sin respuesta en 15 s se da por perdida: no deja de preguntar para siempre.
+      const vencida = window.setTimeout(() => {
+        vencido = true;
+        esta.abort();
+      }, 15_000);
+      let vencido = false;
+      api
+        .post<VistaDelDespacho>(
+          '/v1/admin/rides/vista-del-despacho',
+          {
+            point: { lat, lng },
+            // El punto marcado es exacto; el de la dirección escrita lo vuelve a ubicar el servidor al crear.
+            nivel: provisional ? null : 'exacta',
+            vehicleType: tipo,
+            medioPago: pago,
+            servicio: servicio === 'normal' ? null : servicio,
+          },
+          undefined,
+          senal,
+        )
+        .then((datos) => {
+          if (vivo) {
+            vista0.current = true;
+            setVista({ clave: claveDeLaVista, lugar: `${lat},${lng}`, datos });
+          }
+        })
+        // Sin la vista queda el libre más cercano: el cuadro no se queda vacío
+        // ni dice algo viejo como si fuera de ahora.
+        .catch(() => {
+          // La cortada al salir no cuenta como falla; la que no contestó, sí.
+          if (vivo && (!senal.aborted || vencido)) setVista(null);
+        })
+        .finally(() => {
+          window.clearTimeout(vencida);
+          enVuelo = false;
+        });
+    };
+    // Un respiro: si la operadora sigue marcando, no se pregunta por cada clic.
+    const primera = window.setTimeout(preguntar, 250);
+    const cada = window.setInterval(preguntar, REFRESCO_DE_LA_VISTA_MS);
+    // Al volver a la pestaña, de una vez: lo de hace minutos no se muestra como de ahora.
+    const alVolver = () => {
+      if (!document.hidden) preguntar();
+    };
+    document.addEventListener('visibilitychange', alVolver);
+    return () => {
+      vivo = false;
+      document.removeEventListener('visibilitychange', alVolver);
+      window.clearTimeout(primera);
+      window.clearInterval(cada);
+      corte?.abort();
+    };
+  }, [claveDeLaVista, lat, lng, pago, servicio, tipo, provisional]);
+  // Mientras llega la nueva queda la última, atenuada: sin parpadear al cálculo de antes.
+  // Solo del mismo punto: la de otro punto nombraría taxis de otro lado.
+  const datos = claveDeLaVista !== null && vista && vista.lugar === `${lat},${lng}` ? vista.datos : null;
+  const cargando = datos !== null && vista?.clave !== claveDeLaVista;
+
+  // El que va primero, para resaltarlo en el mapa (mismo orden que el cuadro).
+  const primero = datos
+    ? (datos.enOrden.find((t) => t.por === 'al_lado') ?? datos.alLadoATodos[0] ?? datos.enOrden[0] ?? datos.masCercano)
+    : null;
+  const pedido = directoA ? drivers.find((d) => d.id === directoA) : undefined;
+  const movilPedidoLibre = !!pedido && pedido.status === 'AVAILABLE' && conductorPuede(pedido, exigencias);
+  const movil = (id: string, code: string) => {
+    const d = drivers.find((x) => x.id === id);
+    return d ? rotulo(d) : code;
+  };
+
+  // Lo que mide el cuadro negro, para que el mapa no encuadre debajo de él.
+  const cuadro = useRef<HTMLDivElement>(null);
+  const [altoDelCuadro, setAltoDelCuadro] = useState(130);
+  useEffect(() => {
+    const el = cuadro.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const medir = new ResizeObserver(() => setAltoDelCuadro(Math.round(el.offsetHeight)));
+    medir.observe(el);
+    return () => medir.disconnect();
+  }, [punto !== undefined]);
+
+  const resaltado =
+    taxiQueYaVa !== undefined
+      ? taxiQueYaVa
+      : directoA
+        ? directoA
+        : datos && (!cargando || vista?.lugar === `${lat},${lng}`)
+          ? // Mismo punto (cambió el pago o el tipo): el del cuadro, aunque esté actualizando.
+            (primero?.driverId ?? datos.masLejos?.driverId ?? null)
+          : // Mientras llega la vista del punto nuevo, el cercano de aquí, no el del punto anterior.
+            (masCercano?.driver.id ?? null);
+
   return (
           <div className="relative min-h-80 flex-1">
             {/* MapLibre le pone `position: relative` a su contenedor: el que
@@ -1852,18 +2013,51 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
                 provisional={provisional}
                 onMarcar={onMarcar}
                 drivers={drivers}
-                resaltado={taxiQueYaVa !== undefined ? taxiQueYaVa : (masCercano?.driver.id ?? null)}
-                // El más cercano cambia con la flota: el mapa no se reencuadra por eso.
+                resaltado={resaltado}
+                // El que va primero cambia con la flota: el mapa no se reencuadra por eso.
                 seguirResaltado={taxiQueYaVa !== undefined}
-                // El cuadro negro de abajo: mide unos 130 px con el margen.
-                margenAbajo={punto ? 140 : undefined}
+                // El cuadro negro de abajo, más el aire entre los dos.
+                margenAbajo={punto ? altoDelCuadro + 12 : undefined}
                 className="size-full"
               />
             </div>
             {/* Sin dirección no tapa el mapa (04/12/2026): la ayuda ya está en la barra de abajo. */}
             {punto ? (
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg bg-ink px-4 py-3 text-on-ink shadow-lg">
-              {masCercano ? (
+            <div
+              ref={cuadro}
+              className="pointer-events-none absolute inset-x-3 bottom-3 max-h-[60%] overflow-hidden rounded-lg bg-ink px-4 py-3 text-on-ink shadow-lg"
+            >
+              {reservando ? (
+                <p className="mb-1 text-base font-medium text-brand">Reserva: se busca taxi a la hora de salir. Si fuera ahora:</p>
+              ) : taxiQueYaVa !== undefined ? (
+                <p className="mb-1 text-base font-medium text-brand">El cliente ya tiene una carrera. Si pide otra:</p>
+              ) : null}
+              {directoA ? (
+                <>
+                  <p className="text-base text-on-ink-muted">Pidió un móvil en particular</p>
+                  <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[1.5rem] font-bold leading-tight">
+                    <span className="tnum rounded-md bg-brand px-2 text-on-brand">Móvil {movil(directoA, '')}</span>
+                    <span>se le asigna al crear</span>
+                  </p>
+                  {movilPedidoLibre ? null : (
+                    <p className="mt-1 flex items-center gap-1.5 text-base font-medium text-brand">
+                      <AlertTriangle className="size-4 shrink-0" />
+                      No está libre{queExige ? ` o no tiene ${queExige}` : ''}: si no se le puede asignar, la carrera sigue buscando taxi.
+                    </p>
+                  )}
+                  {movilPedidoLibre || !datos ? null : (
+                    <div className={`mt-2 border-t border-white/15 pt-2 ${cargando ? 'opacity-60' : ''}`}>
+                      <CuadroDelDespacho vista={datos} provisional={provisional} queExige={queExige} movil={movil} />
+                    </div>
+                  )}
+                </>
+              ) : datos ? (
+                <div className={cargando ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
+                  {/* Lo atenuado es lo de antes del último cambio: se dice. */}
+                  {cargando ? <p className="text-sm text-on-ink-muted">Actualizando…</p> : null}
+                  <CuadroDelDespacho vista={datos} provisional={provisional} queExige={queExige} movil={movil} />
+                </div>
+              ) : masCercano ? (
                 <>
                   <p className="text-base text-on-ink-muted">
                     Taxi libre más cercano{queExige ? ` con ${queExige}` : ''}
@@ -1886,3 +2080,128 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
           </div>
   );
 });
+
+/**
+ * Lo que dice el cuadro negro, del dibujo aprobado: dónde cae el cliente,
+ * quién va primero y por qué, quién sigue si no acepta y cuántos hay por
+ * cercanía. Turno en amarillo y negro, cercanía en naranja: los mismos
+ * colores de las ofertas en la app del conductor.
+ */
+function CuadroDelDespacho({
+  vista,
+  provisional,
+  queExige,
+  movil,
+}: {
+  vista: VistaDelDespacho;
+  provisional: boolean;
+  queExige: string | null;
+  movil: (id: string, code: string) => string;
+}) {
+  const lugar = vista.cola ? `${vista.cola.tipo === 'paradero' ? 'Paradero' : 'Barrio'} ${vista.cola.nombre}` : 'Sin barrio con turnos';
+  // El punto de la dirección escrita lo vuelve a ubicar el servidor al crear: puede cambiar.
+  const como = vista.aproximado ? 'dirección aproximada' : provisional ? 'según la dirección escrita (puede cambiar al crear)' : 'punto marcado';
+  const km = vista.cercaniaMaxKm.toLocaleString('es-CO', { maximumFractionDigits: 1 });
+  // Los pasos en el orden del despacho: los enturnados que están al lado, uno a
+  // uno; los demás de al lado, todos a la vez; luego los turnos, uno a uno.
+  type Paso = { uno: TaxiDeLaVista } | { grupo: TaxiDeLaVista[]; total: number };
+  const pasos: Paso[] = [
+    ...vista.enOrden.filter((t) => t.por === 'al_lado').map((uno) => ({ uno })),
+    ...(vista.alLadoATodos.length > 0 ? [{ grupo: vista.alLadoATodos, total: vista.alLadoTotal }] : []),
+    ...vista.enOrden.filter((t) => t.por === 'turno').map((uno) => ({ uno })),
+  ];
+  const [primero, segundo] = pasos;
+  const cerca = vista.masCercano;
+  const chipTurno = 'tnum rounded-md bg-brand px-2 text-on-brand';
+  const chipCercania = 'tnum rounded-md bg-estado-buscando px-2 text-white';
+  const porQue = (t: TaxiDeLaVista) =>
+    t.por === 'al_lado' ? `está al lado (${t.distanciaM} m)` : t.puesto ? `${t.puesto}.º en turno` : 'en turno';
+  const cuantosAlLado = (total: number) => (total === 1 ? 'el que está al lado' : `los ${total} que están al lado, a la vez`);
+
+  return (
+    <>
+      <p className="truncate text-base text-on-ink-muted">
+        {lugar} · {como}
+        {queExige ? ` · con ${queExige}` : ''}
+      </p>
+      {primero ? (
+        <>
+          {'uno' in primero ? (
+            <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[1.5rem] font-bold leading-tight">
+              <span className={chipTurno}>Móvil {movil(primero.uno.driverId, primero.uno.code)}</span>
+              <span>
+                {porQue(primero.uno)} · llega en {primero.uno.etaMin} min
+              </span>
+            </p>
+          ) : (
+            <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[1.5rem] font-bold leading-tight">
+              {/* Al lado sin turno: no es una oferta de turno, va en naranja. */}
+              <span className={chipCercania}>Móvil {movil(primero.grupo[0].driverId, primero.grupo[0].code)}</span>
+              <span>
+                está al lado ({primero.grupo[0].distanciaM} m)
+                {primero.total > 1 ? ` y ${primero.total - 1} más` : ''}
+              </span>
+            </p>
+          )}
+          <p className="text-base text-on-ink-muted">
+            {'uno' in primero ? `Tiene ${vista.turnoSeg} s para aceptar` : primero.total === 1
+                ? `Se le ofrece al que está al lado: tiene ${vista.turnoSeg} s para aceptar`
+                : `Se les ofrece a los ${primero.total} que están al lado, a la vez: gana el primero que acepte`}
+          </p>
+          {segundo ? (
+            <p className="mt-1 border-t border-white/15 pt-1 text-base">
+              {'uno' in primero || primero.total === 1 ? 'Si no acepta:' : 'Si nadie acepta:'}{' '}
+              {'uno' in segundo ? (
+                <>
+                  <span className="font-semibold">Móvil {movil(segundo.uno.driverId, segundo.uno.code)}</span> ({porQue(segundo.uno)})
+                </>
+              ) : (
+                <>{cuantosAlLado(segundo.total)}</>
+              )}
+            </p>
+          ) : null}
+        </>
+      ) : cerca ? (
+        <>
+          <p className="text-base text-on-ink-muted">Sin turnos que llamar: el más cercano que acepte</p>
+          <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[1.5rem] font-bold leading-tight">
+            <span className={chipCercania}>Móvil {movil(cerca.driverId, cerca.code)}</span>
+            <span>llega en {cerca.etaMin} min</span>
+            <span className="text-lg font-normal text-on-ink-muted">a {distancia(cerca.distanciaM / 1000)}</span>
+          </p>
+        </>
+      ) : vista.masLejos ? (
+        <>
+          <p className="flex items-center gap-1.5 text-base text-on-ink-muted">
+            <AlertTriangle className="size-4 shrink-0" />
+            {vista.conOtraOferta > 0
+              ? `Los de cerca atienden otra oferta: se les avisa a los más cercanos que haya`
+              : `Nadie libre a menos de ${km} km: se les avisa a los más cercanos que haya`}
+          </p>
+          <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[1.5rem] font-bold leading-tight">
+            <span className={chipCercania}>Móvil {movil(vista.masLejos.driverId, vista.masLejos.code)}</span>
+            <span>llega en {vista.masLejos.etaMin} min</span>
+            <span className="text-lg font-normal text-on-ink-muted">a {distancia(vista.masLejos.distanciaM / 1000)}</span>
+          </p>
+        </>
+      ) : (
+        <p className="mt-0.5 flex items-center gap-2 text-lg font-semibold">
+          <AlertTriangle className="size-5 shrink-0" />
+          {vista.conOtraOferta > 0
+            ? 'Los libres de cerca están atendiendo otra oferta: se sigue buscando.'
+            : `No hay taxis libres${queExige ? ` con ${queExige}` : ''} a menos de ${km} km.`}
+        </p>
+      )}
+      {primero ? (
+        <p className="mt-1 text-base">
+          Luego por cercanía:{' '}
+          <span className="rounded-md bg-estado-buscando px-1.5 text-white">
+            {vista.libresEnCercania === 0
+              ? `ninguno libre a menos de ${km} km`
+              : `${vista.libresEnCercania} ${vista.libresEnCercania === 1 ? 'libre' : 'libres'} a menos de ${km} km`}
+          </span>
+        </p>
+      ) : null}
+    </>
+  );
+}

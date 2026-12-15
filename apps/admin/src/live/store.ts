@@ -361,7 +361,7 @@ const AVISOS_SIN_LETRERO = new Set(['no_driver', 'line_down']);
  * aunque la pestaña esté tapada y `requestAnimationFrame` no corra: al volver
  * se pinta una sola vez, con el punto bueno de cada taxi.
  */
-const movimientos = new Map<string, Point>();
+const movimientos = new Map<string, { point: Point; rumbo: number | null }>();
 /*
  * Cada cuánto se aplican (27/11/2026). Antes era una vez por cuadro: con la
  * flota en la calle, toda la pantalla de Operación se volvía a calcular
@@ -371,8 +371,10 @@ const movimientos = new Map<string, Point>();
 const TANDA_DE_MOVIMIENTOS_MS = 400;
 let frameMovimientos: number | undefined;
 
-function encolarMovimiento(driverId: string, point: Point): void {
-  movimientos.set(driverId, point);
+function encolarMovimiento(driverId: string, point: Point, rumbo?: number | null): void {
+  // Un rumbo nulo no borra el que ya se sabía: solo dice que en este tramo no cambió.
+  const antes = movimientos.get(driverId);
+  movimientos.set(driverId, { point, rumbo: rumbo ?? antes?.rumbo ?? null });
   if (frameMovimientos !== undefined) return;
 
   frameMovimientos = window.setTimeout(() => {
@@ -383,8 +385,10 @@ function encolarMovimiento(driverId: string, point: Point): void {
     movimientos.clear();
     emit({
       drivers: state.drivers.map((driver) => {
-        const punto = lote.get(driver.id);
-        return punto ? { ...driver, position: punto, positionAgeSeconds: 0 } : driver;
+        const mov = lote.get(driver.id);
+        return mov
+          ? { ...driver, position: mov.point, positionAgeSeconds: 0, rumbo: mov.rumbo ?? driver.rumbo ?? null }
+          : driver;
       }),
     });
   }, TANDA_DE_MOVIMIENTOS_MS);
@@ -588,7 +592,7 @@ export function startLive(): () => void {
     },
 
     onDriverMoved: (event) => {
-      encolarMovimiento(event.driverId, { lat: event.lat, lng: event.lng });
+      encolarMovimiento(event.driverId, { lat: event.lat, lng: event.lng }, event.rumbo);
     },
 
     onDriverChanged: () => scheduleFlota(),

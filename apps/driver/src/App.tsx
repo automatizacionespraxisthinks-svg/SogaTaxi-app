@@ -994,6 +994,8 @@ export function App() {
       // De qué carrera es la etapa, para que la recuperación no se adelante.
       const carrera = /^\/v1\/driver\/rides\/([^/]+)\//.exec(path)?.[1];
       if (carrera) etapasEnVuelo.current.set(carrera, (etapasEnVuelo.current.get(carrera) ?? 0) + 1);
+      // La etapa salió, pero la carrera ya estaba cerrada (no «Finalizar», que lleva al resumen).
+      let releer = false;
       try {
         const result = await send(path, body);
         // Salió detrás de la cola y el servidor la rechazó (03/12/2026): el
@@ -1006,6 +1008,14 @@ export function App() {
           finalizadaAqui.current = { id: carrera, en: performance.now() };
         }
         optimistic();
+        // Si el servidor contesta con la carrera ya terminada por la oficina, se
+        // relee (la cancelada da error y la relee el `catch`). Si salió junto con la cola, la respuesta no
+        // llega aquí: también se relee, para no quedarse en una carrera cerrada.
+        const respuesta = result.status === 'sent' ? (result.data as { status?: string } | undefined) : null;
+        releer =
+          !path.endsWith('/finish') &&
+          respuesta !== null &&
+          (respuesta === undefined || ['COMPLETED', 'CANCELLED'].includes(respuesta.status ?? ''));
         if (result.status === 'queued') {
           setNotice('Guardado: se enviará al volver la señal.');
         }
@@ -1021,6 +1031,13 @@ export function App() {
         enCurso.current.delete(path);
         setEnviando(enCurso.current.size > 0);
       }
+      /*
+       * Se vuelve a leer la carrera (14/12/2026) solo si el servidor la
+       * devolvió cerrada: la oficina la terminó o la canceló mientras esta
+       * etapa iba en vuelo, y el aviso del servidor llegó cuando todavía no
+       * se podía mirar. Así el teléfono no se queda en una carrera cerrada.
+       */
+      if (releer) void restore();
     },
     [restore],
   );

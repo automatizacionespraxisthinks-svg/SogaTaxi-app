@@ -176,7 +176,9 @@ async function main(): Promise<void> {
     await llamar(`/v1/driver/rides/${deCurso}/arrived`, { token: enCurso!.token, body: {} });
     await llamar(`/v1/driver/rides/${deCurso}/board`, { token: enCurso!.token, body: {} });
     for (const otro of [yo!, quieto!, andando!]) await llamar('/v1/driver/shift/resume', { token: otro.token, body: {} });
-    // `andando` sube hacia el norte: su rumbo debe ser 0.
+    // `andando` sube hacia el norte: su rumbo debe ser 0. Los dos puntos van
+    // seguidos: con más de un minuto entre ellos el servidor lo toma por parado.
+    await ubicar(andando!, cerca(-0.003, 0.002));
     await ubicar(andando!, cerca(-0.0025, 0.002));
 
     console.log('\n1. Lo que ve el primero');
