@@ -104,11 +104,20 @@ export class RolesService {
 
     await this.db.transaction(async (tx) => {
       const [existe] = await tx
-        .select({ key: roles.key })
+        .select({ key: roles.key, name: roles.name })
         .from(roles)
         .where(sql`${roles.key} = ${key} or lower(${roles.name}) = lower(${input.name.trim()})`)
         .limit(1);
-      if (existe) throw new AppError('NAME_TAKEN', `Ya existe un rol llamado «${input.name.trim()}»`);
+      if (existe) {
+        // La clave sale del nombre con que nació (15/12/2026): si después lo
+        // renombraron, en la lista no se ve ninguno con el nombre pedido.
+        throw new AppError(
+          'NAME_TAKEN',
+          existe.name.toLowerCase() === input.name.trim().toLowerCase()
+            ? `Ya existe un rol llamado «${existe.name}»`
+            : `Ese nombre lo usó antes el rol «${existe.name}». Use otro.`,
+        );
+      }
 
       await this.identity.confirmarConSegundoFactor(tx as unknown as Database, actor.id, input.codigo);
 

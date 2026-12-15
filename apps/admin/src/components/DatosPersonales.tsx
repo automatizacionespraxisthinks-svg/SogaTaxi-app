@@ -42,6 +42,10 @@ export function DatosPersonales() {
   const [descargando, setDescargando] = useState(false);
   const [suprimir, setSuprimir] = useState(false);
 
+  /** Después de suprimir: se busca por el teléfono de ese cliente, que ya no existe, y salía «no hay ningún cliente» (15/12/2026). */
+  const marcarSuprimido = () =>
+    setTitular((t) => (t ? { ...t, nombre: null, suprimidoAt: new Date().toISOString(), telefono: '' } : t));
+
   const buscar = async () => {
     setBuscando(true);
     setError(null);
@@ -158,7 +162,7 @@ export function DatosPersonales() {
           onCerrar={() => setSuprimir(false)}
           onHecho={() => {
             setSuprimir(false);
-            void buscar();
+            marcarSuprimido();
           }}
         />
       ) : null}
@@ -235,7 +239,7 @@ function ConfirmarSupresion({
     >
       <div className="space-y-4">
         {titular.abiertas > 0 ? (
-          <Banner tone="warning">Tiene una carrera abierta: espere a que termine o cancélela primero.</Banner>
+          <Banner tone="warning">Tiene una carrera abierta o una reserva: espere a que termine o cancélela primero.</Banner>
         ) : null}
         <SectionLabel>{titular.telefono}</SectionLabel>
         <Field label="Motivo o número de la solicitud" htmlFor="motivo-supresion">

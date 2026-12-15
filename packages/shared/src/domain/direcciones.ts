@@ -60,6 +60,8 @@ export interface DireccionLeida {
    * diagonal).
    */
   esquinaSupuesta?: boolean;
+  /** La otra forma de partir un cruce y una puerta que venían pegados: «212» es 2-12 o 21-2. */
+  otraLectura?: DireccionLeida;
   /** Lo que se le pregunta a Google: solo la dirección, en palabras completas. */
   nucleo: string;
 }
@@ -241,11 +243,90 @@ function viasMalEscritas(t: string): string {
   );
 }
 
+/*
+ * Las formas en que llegan las direcciones copiadas de Google Maps o del
+ * programa de despacho anterior (15/12/2026). De 26.430 carreras reales,
+ * 2.180 estaban completas pero escritas así, y no se leían:
+ *
+ *  - el sur en medio: «Cra. 18 # 4 SUR-14», «carrera 14A 7 sur 45»;
+ *  - el cruce y la puerta juntos: «Cra. 14 #1721» es «# 17-21», «Cl. 16
+ *    #936» es «# 9-36». Con tres cifras, una es del cruce: la puerta casi
+ *    siempre lleva dos;
+ *  - la esquina sin el «con»: «carrera 11 2A esquina», «Carrera 13 # 2A»;
+ *  - la vía de letra y número sin el «#»: «carrera 10A2 41A 13».
+ *
+ * Trabaja sobre el texto ya normalizado.
+ */
+const VIA_ESCRITA = `(${TIPOS})\\s+\\d{1,3}(?!\\d)(?:\\s?[a-h](?:[1-3a-h](?=\\s*(?:#|con\\b|bis\\b|sur\\b)))?(?![a-z0-9]))?(?:\\s*bis\\b)?(?:\\s*[a-h](?![a-z0-9]))?(?:\\s+(?:sur|este|norte|oeste)\\b)?`;
+const CRUCE_ESCRITO = '\\d{1,3}(?!\\d)(?:\\s?[a-h](?![a-z0-9]))?(?:\\s*bis\\b)?(?:\\s*[a-h](?![a-z0-9]))?';
+/** Detrás de un número, estas palabras dicen que NO es la otra vía: «calle 5 2 pasajeros». */
+const CUENTA_OTRA_COSA =
+  '(?:con|x|y|entre|por|a|al|o|bis|sur|este|norte|oeste|piso|pisos|casa|casas|cuadra|cuadras|minuto|minutos|min|hora|horas|am|pm|persona|personas|pasajero|pasajeros|taxi|taxis|carro|carros|movil|moviles|maleta|maletas|metro|metros|mts|mt|m|km|apto|apartamento|torre|bloque|interior|local|etapa|manzana|lote|nino|ninos|adulto|adultos|de)';
+
+/**
+ * Las formas de partir un cruce y una puerta que vienen pegados (15/12/2026),
+ * la más probable primero: «712» es 7-12, pero «212» puede ser 2-12 o 21-2.
+ * Cuál existe lo dicen las puertas del DANE: de 22.000 combinaciones, solo 87
+ * valen de las dos formas. Con dos cifras, solo si no hay una vía con ese
+ * número: «76» es 7-6, «14» es la carrera 14.
+ */
+function separarPegados(n: string): Array<[number, number]> {
+  const en = (cifras: number): Array<[number, number]> => {
+    const [cruce, puerta] = [n.slice(0, cifras), n.slice(cifras)];
+    if (!puerta || puerta.length > 3 || /^0\d\d/.test(puerta) || Number(cruce) < 1 || Number(cruce) > CRUCE_MAS_ALTO) return [];
+    return [[Number(cruce), Number(puerta)]];
+  };
+  if (n.length === 2) return Number(n) > CRUCE_MAS_ALTO ? en(1) : [];
+  return n.length === 3 ? [...en(1), ...en(2)] : [...en(2), ...en(1)];
+}
+
+/** Lo que cruza una transversal o una diagonal en las placas de Sogamoso; `QUE_CRUZA` solo tiene la cuadrícula. */
+const CRUZA_LA_INCLINADA: Partial<Record<TipoDeVia, TipoDeVia>> = { transversal: 'calle', diagonal: 'carrera' };
+
+function formasDeOtrosProgramas(texto: string, lectura: 0 | 1): string {
+  const via = VIA_ESCRITA;
+  let t = texto;
+  // «Carrera 10A 2 42A 12» trae tres números: el 2 es de la vía, la 10A2.
+  t = t.replace(new RegExp(`(\\b(?:${TIPOS})\\s+\\d{1,3})\\s?([a-h])\\s?([1-3])\\s+(?=\\d{1,3}(?:\\s?[a-h])?[\\s-]+\\d{1,3}(?![\\d-]))`, 'g'), '$1$2$3 ');
+  t = t.replace(new RegExp(`(\\b(?:${TIPOS})\\s+\\d{1,3}[a-h][1-3])\\s+(?=\\d{1,3}(?:\\s?[a-h])?[\\s-]+\\d{1,3}\\b)`, 'g'), '$1 # ');
+  // El sur en medio de la placa pasa al final, que es donde lo lee la placa.
+  t = t.replace(new RegExp(`(\\b${via})\\s*#?\\s*(${CRUCE_ESCRITO})\\s+sur\\s*(?:-\\s*)?(\\d{1,3})(?![\\d-])(?:\\s+sur\\b)?`, 'g'), '$1 # $3-$4 sur');
+  /*
+   * El cruce y la puerta juntos: «# 1721», «carrera 17 1188». Con dos o tres
+   * cifras y sin «#», solo si ahí termina la dirección («carrera 14 712,
+   * Sogamoso»), para no leer «calle 5 200 metros».
+   */
+  t = t.replace(new RegExp(`(\\b${via})\\s*(?:#\\s*(\\d{2,5})|\\s(\\d{4,5})|\\s(\\d{2,3})(?=\\s*(?:$|[,;])))(?![\\d-])(?!\\s*-)`, 'g'), (todo: string, v: string, _tipo: string, a?: string, b?: string, c?: string) => {
+    const partes = separarPegados((a ?? b ?? c)!)[lectura];
+    return partes ? `${v} # ${partes[0]}-${partes[1]}` : todo;
+  });
+  // «Calle 30 transversal 26 17»: la esquina de la 30 con la transversal 26. Como
+  // «# 26-17» saldría a la carrera 26, que es otra y queda a 3 km.
+  t = t.replace(new RegExp(`(\\b${via})\\s+(transversal|diagonal)\\s+(${CRUCE_ESCRITO})[\\s-]+\\d{1,3}(?![\\d-])(?!\\s*-)`, 'g'), '$1 con $3 $4,');
+  // La puerta detrás de un cruce con letra o con sur: «calle 2 sur 10a15», «carrera 11 5s75».
+  t = t.replace(new RegExp(`(\\b${via})\\s+(\\d{1,2})([a-h])(\\d{1,3})(?=\\s*(?:$|[,;]))`, 'g'), '$1 # $3$4-$5');
+  t = t.replace(new RegExp(`(\\b${via})\\s+(\\d{1,2})\\s+sur\\s+(\\d{1,3})(?=\\s*(?:$|[,;]))`, 'g'), '$1 # $3-$4 sur');
+  // La esquina sin el «con». Si el segundo número lleva «sur», la otra vía se nombra entera para no perderlo.
+  t = t.replace(
+    new RegExp(`(\\b${via})\\s*(?:#\\s*|\\s)(${CRUCE_ESCRITO})(\\s+sur\\b)?(?=\\s*(?:$|[,.;])|\\s+(?!${CUENTA_OTRA_COSA}\\b)[a-z]{2,})`, 'g'),
+    (todo: string, v: string, tipo: string, cruce: string, sur?: string) => {
+      const inclinada = CRUZA_LA_INCLINADA[tipo as TipoDeVia];
+      const otra = QUE_CRUZA[tipo as TipoDeVia] ?? inclinada;
+      if (!otra || Number.parseInt(cruce, 10) === 0) return todo;
+      if (inclinada) return `${v} con ${otra} ${cruce}${sur ? ' sur' : ''},`;
+      return sur ? `${v} con ${otra} ${cruce} sur,` : `${v} con ${cruce}`;
+    },
+  );
+  return t;
+}
+/** La calle de número más alto de Sogamoso es la 68: con más, las dos primeras cifras no son el cruce. */
+const CRUCE_MAS_ALTO = 68;
+
 /**
  * La dirección con las abreviaturas en palabras completas, en minúsculas y
  * sin tildes: «Kra. 11 N° 14 – 20» → «carrera 11 # 14-20».
  */
-export function normalizarDireccion(texto: string): string {
+export function normalizarDireccion(texto: string, lectura: 0 | 1 = 0): string {
   let t = sinTildes(texto).toLowerCase();
 
   // Guiones largos.
@@ -270,6 +351,17 @@ export function normalizarDireccion(texto: string): string {
    * caía en la calle 16 del norte, a 4 km.
    */
   t = t.replace(/(\d)(sur|este|norte|oeste)\b/g, '$1 $2');
+  /*
+   * Lo mismo con la letra o el «bis» de por medio (15/12/2026): «calle 2Bsur»,
+   * «calle 22Bbis», «calle 1ABIS SUR», y la «s» sola detrás de la letra:
+   * «calle 6Cs # 15-41» es la 6C Sur. «##» es un «#» repetido.
+   */
+  t = t.replace(/(\d\s?[a-h]?)bis(?=[\s#,.-]|$|sur\b)/g, '$1 bis ');
+  t = t.replace(/(\d[a-h]|\bbis)\s?(sur|este)\b/g, '$1 $2');
+  t = t.replace(/(\d[a-h]?)s(?=\s*(?:#|-|,|$|\d))/g, '$1 sur');
+  // «Carrera 2Bs # 8-32 # 8»: el cruce repetido al final sobra.
+  t = t.replace(/(#\s*(\d{1,3}[a-h]?)\s*-\s*\d{1,4})\s*#\s*\2(?![\da-z-])/g, '$1');
+  t = t.replace(/#(?:\s*#)+/g, '#');
 
   // «guion» dicho en palabras y «nmro»: «calle 49 numero 12a guion 79».
   t = t.replace(/(\d\s*[a-h]?)\s+guion\s+(?=\d)/g, '$1-');
@@ -328,6 +420,7 @@ export function normalizarDireccion(texto: string): string {
   // «14 - 20» → «14-20» y «#14» → «# 14».
   t = t.replace(/(\d[a-z]?)\s*-\s*(?=\d)/g, '$1-');
   t = t.replace(/\s*#\s*/g, ' # ');
+  t = formasDeOtrosProgramas(t.replace(/\s+/g, ' ').trim(), lectura);
 
   return t.replace(/\s+/g, ' ').trim();
 }
@@ -382,7 +475,13 @@ const esquinaDe = (via: ViaLeida, otra: ViaLeida): DireccionLeida => ({
  * Acepta el texto ya normalizado o sin normalizar.
  */
 export function leerDireccion(texto: string): DireccionLeida | null {
-  const t = normalizarDireccion(texto);
+  const leida = leerNormalizada(normalizarDireccion(texto));
+  // Con el cruce y la puerta pegados puede haber otra forma de partirlos.
+  const otra = leida?.puerta !== undefined ? leerNormalizada(normalizarDireccion(texto, 1)) : null;
+  return leida && otra?.puerta !== undefined && otra.nucleo !== leida.nucleo ? { ...leida, otraLectura: otra } : leida;
+}
+
+function leerNormalizada(t: string): DireccionLeida | null {
 
   /*
    * Primero la dirección con número de puerta, que es la más precisa:
@@ -395,7 +494,7 @@ export function leerDireccion(texto: string): DireccionLeida | null {
    * «calle 19 # 17-15» y se aceptaba una respuesta en la 17, a media cuadra.
    */
   const placa = new RegExp(
-    `\\b${VIA}\\s*(?:#|-)?\\s*(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?\\s*(?:-|\\s)\\s*(\\d{1,4})(?!\\d)(?:\\s+(sur\\b|este(?=\\s*(?:$|[,.;]))))?`,
+    `\\b${VIA}\\s*(?:#|-)?\\s*(\\d{1,3})(?!\\d)(?:\\s*([a-h])(?![a-z]))?(?:\\s*(bis)\\b)?\\s*(?:-|\\s)\\s*(\\d{1,4})(?!\\d)(?:\\s*,?\\s*(sur\\b|este(?=\\s*(?:$|[,.;]))))?`,
   ).exec(t);
   if (placa) {
     const via = viaDe(placa, 1);

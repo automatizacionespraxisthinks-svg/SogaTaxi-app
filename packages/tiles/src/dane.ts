@@ -28,6 +28,14 @@ import { fileURLToPath } from 'node:url';
 const MUNICIPIO = process.env.DANE_MUNICIPIO ?? '15759';
 const SALIDA = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'apps', 'api', 'datos', 'direcciones-dane-sogamoso.json');
 
+/**
+ * Los municipios cercanos (15/12/2026): Nobsa, Firavitoba, Tibasosa,
+ * Corrales, Monguí, Tópaga, Gámeza, Iza y Duitama. Van en otro archivo, por
+ * municipio, porque la misma «calle 5 # 3-20» existe en todos.
+ */
+const VECINOS = new Set(['15491', '15272', '15806', '15215', '15466', '15820', '15296', '15362', '15238']);
+const SALIDA_VECINOS = join(dirname(SALIDA), 'direcciones-dane-vecinos.json');
+
 /** Una dirección: [cruce, letra, bis, cuadrante del cruce, placa, lat, lng]. */
 type Fila = [number, string, 0 | 1, string, number, number, number];
 
@@ -48,19 +56,29 @@ interface Propiedades {
   cudr_vigen: string;
 }
 
-const soloDigitos = (v: string) => /^\d+$/.test(v);
+const soloDigitos = (v: string | null) => v !== null && /^\d+$/.test(v);
 const redondear = (n: number) => Math.round(n * 1e6) / 1e6;
 
+const FUENTE = 'DANE · Marco Geoestadístico Nacional · Nivel Geográfico Direcciones';
+const VERSION = process.env.DANE_VERSION ?? 'MGN 2025';
+const enOrden = (vias: Map<string, Fila[]>): Record<string, Fila[]> =>
+  Object.fromEntries(
+    [...vias.entries()]
+      .sort(([a], [b]) => a.localeCompare(b, 'es', { numeric: true }))
+      .map(([clave, filas]) => [clave, filas.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]) || a[4] - b[4])]),
+  );
+
 async function main(): Promise<void> {
-  const marca = `"mpio_cdpmp": "${MUNICIPIO}"`;
   const vias = new Map<string, Fila[]>();
+  const deLosVecinos = new Map<string, Map<string, Fila[]>>();
   let leidas = 0;
   let total = 0;
   let omitidas = 0;
 
   for await (const linea of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
     leidas += 1;
-    if (!linea.includes(marca)) continue;
+    const codigo = /"mpio_cdpmp": "(\d{5})"/.exec(linea)?.[1];
+    if (codigo !== MUNICIPIO && !VECINOS.has(codigo ?? '')) continue;
     const p = (JSON.parse(linea.trim().replace(/,$/, '')) as { properties: Propiedades }).properties;
     /*
      * Fuera lo que la API no sabría leer: una vía sin número, una placa que
@@ -70,10 +88,21 @@ async function main(): Promise<void> {
       omitidas += 1;
       continue;
     }
-    const clave = `${p.vipal_tipo} ${Number(p.num_vipal)}${p.letr_vipal}${p.bis_vipal ? ' BIS' : ''}${p.cudr_vipal ? ` ${p.cudr_vipal}` : ''}`;
-    const fila: Fila = [Number(p.num_vigen), p.letr_vigen, p.bis_vigen ? 1 : 0, p.cudr_vigen, Number(p.num_placa), redondear(p.lati_placa), redondear(p.long_placa)];
+    const clave = `${p.vipal_tipo} ${Number(p.num_vipal)}${p.letr_vipal ?? ''}${p.bis_vipal ? ' BIS' : ''}${p.cudr_vipal ? ` ${p.cudr_vipal}` : ''}`;
+    const fila: Fila = [Number(p.num_vigen), p.letr_vigen ?? '', p.bis_vigen ? 1 : 0, p.cudr_vigen ?? '', Number(p.num_placa), redondear(p.lati_placa), redondear(p.long_placa)];
+    if (codigo !== MUNICIPIO) {
+      const suyas = deLosVecinos.get(codigo!) ?? new Map<string, Fila[]>();
+      deLosVecinos.set(codigo!, suyas.set(clave, [...(suyas.get(clave) ?? []), fila]));
+      continue;
+    }
     vias.set(clave, [...(vias.get(clave) ?? []), fila]);
     total += 1;
+  }
+
+  if (deLosVecinos.size > 0) {
+    const municipios = Object.fromEntries([...deLosVecinos.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([codigo, suyas]) => [codigo, enOrden(suyas)]));
+    writeFileSync(SALIDA_VECINOS, JSON.stringify({ fuente: FUENTE, version: VERSION, generado: new Date().toISOString().slice(0, 10), municipios }));
+    console.log(`${deLosVecinos.size} municipios cercanos → ${SALIDA_VECINOS}`);
   }
 
   if (total === 0) {
@@ -82,20 +111,15 @@ async function main(): Promise<void> {
     return;
   }
 
-  const ordenadas = Object.fromEntries(
-    [...vias.entries()]
-      .sort(([a], [b]) => a.localeCompare(b, 'es', { numeric: true }))
-      .map(([clave, filas]) => [clave, filas.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]) || a[4] - b[4])]),
-  );
   writeFileSync(
     SALIDA,
     JSON.stringify({
-      fuente: 'DANE · Marco Geoestadístico Nacional · Nivel Geográfico Direcciones',
-      version: process.env.DANE_VERSION ?? 'MGN 2025',
+      fuente: FUENTE,
+      version: VERSION,
       municipio: MUNICIPIO,
       generado: new Date().toISOString().slice(0, 10),
       total,
-      vias: ordenadas,
+      vias: enOrden(vias),
     }),
   );
   console.log(`${total} direcciones en ${vias.size} vías (${omitidas} omitidas) → ${SALIDA}`);

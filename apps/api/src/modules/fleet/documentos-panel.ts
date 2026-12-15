@@ -296,8 +296,8 @@ export class PanelDeDocumentosService {
         vehicleId: recordatoriosDeDocumentos.vehicleId,
         venceEl: recordatoriosDeDocumentos.venceEl,
         veces: sql<number>`count(*)::int`,
-        visto: sql<string | null>`max(${recordatoriosDeDocumentos.seenAt})::text`,
-        ultimo: sql<string | null>`max(${recordatoriosDeDocumentos.shownAt})::text`,
+        visto: sql<string | null>`to_char(max(${recordatoriosDeDocumentos.seenAt}) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
+        ultimo: sql<string | null>`to_char(max(${recordatoriosDeDocumentos.shownAt}) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
       })
       .from(recordatoriosDeDocumentos)
       .groupBy(recordatoriosDeDocumentos.clave, recordatoriosDeDocumentos.driverId, recordatoriosDeDocumentos.vehicleId, recordatoriosDeDocumentos.venceEl);

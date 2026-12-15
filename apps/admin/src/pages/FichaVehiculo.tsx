@@ -8,13 +8,16 @@ import { Button, EmptyState, Input, Select, StatusPill, cn, useToast } from '@ta
 import { ApiError, api } from '../api/client';
 import { usePuede } from '../api/queries';
 import { useRefrescarDocumentos } from '../api/documentos';
+import { paraBuscar } from '../api/texto';
 import { useLive } from '../live/store';
+import { AvisoAlSalir } from '../components/AvisoAlSalir';
 import { EliminarVehiculo } from '../components/EliminarVehiculo';
 import { CamposExtraDeLaFicha, camposExtraCambiados, camposExtraValidos, soloCamposEnUso, useCamposExtra } from '../components/CamposExtra';
 import { PastillaDePapeles, estadoDeFecha, fechaCorta } from '../components/Papeles';
 import {
   BarraDeCambios,
   Dato,
+  fechaValida,
   Excepcion,
   Seccion,
   TablaDeDocumentos,
@@ -209,23 +212,21 @@ export function FichaVehiculo() {
     return lista;
   }, [b, original, f, campos]);
 
-  useEffect(() => {
-    if (!editando || cambios.length === 0) return;
-    const avisar = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', avisar);
-    return () => window.removeEventListener('beforeunload', avisar);
-  }, [editando, cambios.length]);
-
   const errores = useMemo(() => {
     if (!b || !original) return {} as Record<string, string>;
     const e: Record<string, string> = {};
-    if (b.plate.trim().length < 5) e.plate = 'La placa tiene al menos 5 caracteres';
+    // Solo lo que se tocó: un dato viejo fuera de rango no debe trabar lo demás.
+    if (b.plate !== original.plate && b.plate.trim().length < 5) e.plate = 'La placa tiene al menos 5 caracteres';
     const cap = Number(b.capacity);
-    if (!Number.isInteger(cap) || cap < 1 || cap > 20) e.capacity = 'De 1 a 20';
-    if (b.modelYear && (!/^\d{4}$/.test(b.modelYear) || Number(b.modelYear) < 1980 || Number(b.modelYear) > 2035)) e.modelYear = 'Un año entre 1980 y 2035';
-    if (b.weightKg && (!/^\d+$/.test(b.weightKg) || Number(b.weightKg) < 300 || Number(b.weightKg) > 10_000)) e.weightKg = 'En kilos, entre 300 y 10.000';
+    if (b.capacity !== original.capacity && (!Number.isInteger(cap) || cap < 1 || cap > 20)) e.capacity = 'De 1 a 20';
+    if (b.modelYear && b.modelYear !== original.modelYear && (!/^\d{4}$/.test(b.modelYear) || Number(b.modelYear) < 1980 || Number(b.modelYear) > 2035)) e.modelYear = 'Un año entre 1980 y 2035';
+    if (b.weightKg && b.weightKg !== original.weightKg && (!/^\d+$/.test(b.weightKg) || Number(b.weightKg) < 300 || Number(b.weightKg) > 10_000)) e.weightKg = 'En kilos, entre 300 y 10.000';
     if (b.ownerPhone && b.ownerPhone !== original.ownerPhone && !/^\+57\d{10}$/.test(telefonoColombiano(b.ownerPhone))) e.ownerPhone = 'Son 10 dígitos';
     if (b.ownerCedula && b.ownerCedula !== original.ownerCedula && !/^\d{6,10}$/.test(b.ownerCedula)) e.ownerCedula = 'Entre 6 y 10 dígitos, sin puntos';
+    if (!fechaValida(b.registeredOn)) e.registeredOn = 'La fecha de matrícula no es una fecha';
+    for (const [clave, d] of Object.entries(b.docs)) {
+      if (!fechaValida(d.venceEl)) e[`doc-${clave}`] = 'Una fecha de vencimiento no es una fecha';
+    }
     if (!camposExtraValidos(campos, 'vehiculo', b.extra)) e.extra = 'Revise los otros datos';
     return e;
   }, [b, original, campos]);
@@ -315,7 +316,14 @@ export function FichaVehiculo() {
     return (
       <div className="p-5">
         <Volver />
-        {ficha.isError ? (
+        {ficha.isError && !(ficha.error instanceof ApiError && ficha.error.status === 404) ? (
+          <EmptyState
+            icon={<Car className="size-4" />}
+            title="No se pudo cargar la ficha"
+            description={ficha.error instanceof ApiError ? ficha.error.message : 'Revise la conexión.'}
+            action={<Button loading={ficha.isFetching} onClick={() => void ficha.refetch()}>Reintentar</Button>}
+          />
+        ) : ficha.isError ? (
           <EmptyState
             icon={<Car className="size-4" />}
             title="No se encontró ese vehículo"
@@ -335,12 +343,13 @@ export function FichaVehiculo() {
   // Lo primero que se le vence, con lo que hay escrito ahora.
   const proxima = Object.values(b.docs)
     .map((d) => d.venceEl)
-    .filter(Boolean)
+    .filter((v) => v && fechaValida(v))
     .sort()[0];
   const papeles = estadoDeFecha(proxima ?? null, ventana);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <AvisoAlSalir hayCambios={editando && cambios.length > 0} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="px-5 pt-4">
           <Volver />
@@ -361,7 +370,10 @@ export function FichaVehiculo() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill tone={f.active ? 'positive' : 'neutral'} inverse>{f.active ? 'Activo' : 'Inactivo'}</StatusPill>
-            <PastillaDePapeles fecha={proxima ?? null} ventana={ventana} className="bg-surface" />
+            {/* Sobre la franja negra: «Sin fecha» es transparente y no se veía (15/12/2026). */}
+            <span className="inline-flex rounded-full bg-surface">
+              <PastillaDePapeles fecha={proxima ?? null} ventana={ventana} />
+            </span>
             {gestionar && !editando ? (
               <Button variant="primary" icon={<Pencil className="size-4" />} onClick={empezarAEditar}>
                 Editar
@@ -377,6 +389,8 @@ export function FichaVehiculo() {
           </p>
         ) : null}
 
+        {/* Mientras guarda no se escribe: al terminar se cierra la edición y se perdería. */}
+        <fieldset disabled={guardando} className="min-w-0">
         <div className="grid gap-4 p-5 xl:grid-cols-2">
           <div className="space-y-4">
             <Seccion titulo="Identificación" icono={<Car className="size-4" />}>
@@ -401,7 +415,7 @@ export function FichaVehiculo() {
                 <Dato etiqueta="Modelo (año)" valor={b.modelYear} editando={editando} onCambiar={(v) => pon('modelYear')(v.replace(/\D/g, ''))} cambiado={cambio('modelYear')} error={err('modelYear')} tipo="tel" maxLength={4} />
                 <Dato etiqueta="Pasajeros" valor={b.capacity} editando={editando} onCambiar={(v) => pon('capacity')(v.replace(/\D/g, ''))} cambiado={cambio('capacity')} error={err('capacity')} tipo="tel" maxLength={2} />
                 <Dato etiqueta="Combustible" valor={b.fuel} editando={editando} onCambiar={pon('fuel')} cambiado={cambio('fuel')} maxLength={30} placeholder="Gasolina" />
-                <Dato etiqueta="Matrícula" valor={b.registeredOn} mostrar={fechaCorta(b.registeredOn)} editando={editando} onCambiar={pon('registeredOn')} cambiado={cambio('registeredOn')} tipo="date" />
+                <Dato etiqueta="Matrícula" valor={b.registeredOn} mostrar={fechaCorta(b.registeredOn)} editando={editando} onCambiar={pon('registeredOn')} cambiado={cambio('registeredOn')} error={err('registeredOn')} tipo="fecha" pasado />
               </div>
               <button
                 type="button"
@@ -534,6 +548,7 @@ export function FichaVehiculo() {
             </Seccion>
           </div>
         </div>
+        </fieldset>
       </div>
 
       {editando ? <BarraDeCambios cambios={cambios} error={error} guardando={guardando} onDescartar={descartar} onGuardar={() => void guardar()} /> : null}
@@ -572,11 +587,11 @@ function QuienLoManeja({
   const devolver = (o: { id: string; role: Rol }) =>
     onCambiar([...lista.map((c) => (o.role === 'conductor' && c.role === 'conductor' ? { ...c, role: 'relevador' as const } : c)), o]);
 
-  const needle = buscar.trim().toLowerCase();
+  const needle = paraBuscar(buscar);
   const candidatos = needle.length < 2
     ? []
     : [...quien.entries()]
-        .filter(([id, p]) => !lista.some((c) => c.id === id) && (p.name.toLowerCase().includes(needle) || p.code.includes(needle)))
+        .filter(([id, p]) => !lista.some((c) => c.id === id) && (paraBuscar(p.name).includes(needle) || p.code.includes(needle)))
         // El código exacto primero: buscar «103» no debe enterrarlo bajo «1103».
         .sort(([, a], [, b]) => Number(b.code === needle) - Number(a.code === needle) || Number(b.active) - Number(a.active))
         .slice(0, 8);

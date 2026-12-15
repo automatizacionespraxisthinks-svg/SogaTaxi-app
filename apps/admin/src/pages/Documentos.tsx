@@ -63,7 +63,7 @@ export function Documentos() {
         ) : null}
       </div>
 
-      {agenda.isError ? (
+      {agenda.isError && !agenda.data ? (
         <EmptyState title="No se pudo cargar" description="Revise la conexión. Se vuelve a intentar sola." action={<Button onClick={() => void agenda.refetch()}>Reintentar</Button>} />
       ) : !agenda.data ? (
         <p className="text-base text-ink-muted">Revisando los documentos de la flota…</p>

@@ -74,17 +74,36 @@ export function RideDetail({ ride }: { ride: Ride }) {
    * doscientas filas sería un desperdicio cuando solo se abre una. Se piden
    * al abrir el detalle, y el store los guarda en la misma carrera.
    */
+  const [sinDetalle, setSinDetalle] = useState(false);
+  const pedirDetalle = () => {
+    setSinDetalle(false);
+    void loadRideDetail(ride.id).catch(() => setSinDetalle(true));
+  };
   useEffect(() => {
     // Mientras la ficha esté abierta, el listado no la saca del estado (03/12/2026).
     const soltar = mantenerFicha(ride.id);
-    void loadRideDetail(ride.id).catch(() => undefined);
+    pedirDetalle();
     return soltar;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ride.id]);
   const driver = ride.driverId ? drivers.find((d) => d.id === ride.driverId) : undefined;
 
   return (
     <div className="space-y-5">
       <Header ride={ride} driver={driver} />
+
+      {sinDetalle ? (
+        <Banner
+          tone="warning"
+          action={
+            <Button size="sm" onClick={pedirDetalle}>
+              Reintentar
+            </Button>
+          }
+        >
+          No se pudo cargar todo el detalle: la búsqueda y la bitácora pueden verse vacías.
+        </Banner>
+      ) : null}
 
       <div ref={pestanas}>
         <Tabs
@@ -119,8 +138,9 @@ export function RideDetail({ ride }: { ride: Ride }) {
 }
 
 function Header({ ride, driver }: { ride: Ride; driver?: Driver }) {
+  // Solo mientras va a recogerlo: en una terminada decía dónde anda hoy ese taxi (15/12/2026).
   const distance =
-    ride.pickup.point && driver?.position ? haversineKm(driver.position, ride.pickup.point) : undefined;
+    ride.status === 'ASSIGNED' && ride.pickup.point && driver?.position ? haversineKm(driver.position, ride.pickup.point) : undefined;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -371,6 +391,10 @@ function RideActions({ ride }: { ride: Ride }) {
   // Cancelar pide un segundo clic (29/11/2026): uno solo, sin querer, le
   // quitaba el taxi al cliente. La confirmación se deshace sola a los 4 s.
   const [confirmandoCancelar, setConfirmandoCancelar] = useState(false);
+  const [cancelando, setCancelando] = useState(false);
+  // Un doble clic no es una confirmación (15/12/2026): como en «Terminar», el
+  // segundo toque cuenta pasado un momento.
+  const pidioCancelar = useRef(0);
   useEffect(() => {
     if (!confirmandoCancelar) return;
     const t = window.setTimeout(() => setConfirmandoCancelar(false), 4000);
@@ -383,6 +407,8 @@ function RideActions({ ride }: { ride: Ride }) {
   const available = drivers.filter(
     (d) => d.status === 'AVAILABLE' && !d.suspendidoHasta && conductorPuede(d, ride),
   );
+  // El que se eligió pudo ocuparse mientras tanto: entonces no hay nadie elegido.
+  const elegido = available.some((d) => d.id === choice) ? choice : '';
   const exige = resumenDeExigencias(ride);
   const allowed = transitionsFrom(ride.status, 'operator');
   if (allowed.length === 0) return null;
@@ -501,12 +527,17 @@ function RideActions({ ride }: { ride: Ride }) {
           <Button
             variant="danger"
             icon={<Ban className="size-3.5" />}
+            loading={cancelando}
             onClick={() => {
+              if (cancelando) return;
               if (!confirmandoCancelar) {
+                pidioCancelar.current = Date.now();
                 setConfirmandoCancelar(true);
                 return;
               }
+              if (Date.now() - pidioCancelar.current < 600) return;
               setConfirmandoCancelar(false);
+              setCancelando(true);
               void actions
                 .cancel(ride.id, 'Cancelada por la oficina')
                 .then(() =>
@@ -522,7 +553,8 @@ function RideActions({ ride }: { ride: Ride }) {
                     title: 'No se pudo cancelar',
                     description: error instanceof Error ? error.message : undefined,
                   }),
-                );
+                )
+                .finally(() => setCancelando(false));
             }}
           >
             {confirmandoCancelar ? '¿Cancelar la carrera? Toque otra vez' : 'Cancelar'}
@@ -548,7 +580,7 @@ function RideActions({ ride }: { ride: Ride }) {
                 className="flex-1"
                 htmlFor="assign-driver"
               >
-                <Select id="assign-driver" value={choice} disabled={asignandoA} onChange={(e) => setChoice(e.target.value)}>
+                <Select id="assign-driver" value={elegido} disabled={asignandoA} onChange={(e) => setChoice(e.target.value)}>
                   <option value="">Elija un conductor…</option>
                   {available.map((d) => (
                     <option key={d.id} value={d.id}>
@@ -559,13 +591,13 @@ function RideActions({ ride }: { ride: Ride }) {
               </Field>
               <Button
                 variant="primary"
-                disabled={!choice}
+                disabled={!elegido}
                 loading={asignandoA}
                 onClick={() => {
-                  if (asignandoA) return;
+                  if (asignandoA || !elegido) return;
                   setAsignandoA(true);
                   void actions
-                    .assign(ride.id, choice)
+                    .assign(ride.id, elegido)
                     .then(() => {
                       setAssigning(false);
                       setChoice('');
@@ -1081,7 +1113,11 @@ function Bitacora({ ride }: { ride: Ride }) {
             <div className={cn('min-w-0 flex-1', !last && 'pb-4')}>
               <p className="text-base font-medium text-ink">{RIDE_STATUS_LABEL[entry.to]}</p>
               <p className="text-caption text-ink-muted">
-                {ACTOR_LABEL[entry.actor]} · {entry.actorName} ·{' '}
+                {/* La asignación a mano queda a nombre del conductor que la recibe, no de quien la hizo. */}
+                {entry.actor === 'operator' && entry.to === 'ASSIGNED'
+                  ? `La oficina se la asignó a ${entry.actorName}`
+                  : `${ACTOR_LABEL[entry.actor]} · ${entry.actorName}`}{' '}
+                ·{' '}
                 <time title={formatDateTime(entry.at)}>{formatTime(entry.at)}</time>
               </p>
               {entry.note ? <p className="mt-0.5 text-caption text-ink-secondary">{entry.note}</p> : null}

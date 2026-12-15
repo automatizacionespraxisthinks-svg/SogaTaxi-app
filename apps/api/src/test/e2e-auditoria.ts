@@ -103,7 +103,7 @@ async function main(): Promise<void> {
     apiKeyId,
     prefix,
     await hashSecret(secret),
-    JSON.stringify(['rides:read', 'rides:write']),
+    JSON.stringify(['rides:read', 'rides:write', 'rides:list']),
   ]);
   apiKey = `tax_${prefix}_${secret}`;
   await pool.query(

@@ -12,7 +12,7 @@ import {
   isValidLogin,
   normalizeLogin,
 } from '@tax/shared';
-import { Banner, Button, Card, Field, Input, Sheet, Skeleton, cn, transition, useToast } from '@tax/ui';
+import { Banner, Button, Card, EmptyState, Field, Input, Sheet, Skeleton, cn, transition, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { useSesion } from '../api/queries';
 import { CodigoDeConfirmacion, SelectorDeRol, type RolAsignable } from './Permisos';
@@ -381,7 +381,12 @@ export function UsuariosAdmin() {
       setClave({ nombre: u.name, login: r.email, password: r.password, expiresAt: r.expiresAt, nueva: false });
       await refrescar();
     },
-    onError: () => toast.push({ tone: 'critical', title: 'No se pudo reiniciar la contraseña' }),
+    onError: (causa: unknown) =>
+      toast.push({
+        tone: 'critical',
+        title: 'No se pudo reiniciar la contraseña',
+        description: causa instanceof ApiError ? causa.message : undefined,
+      }),
   });
 
   const cambiarEstado = useMutation({
@@ -477,6 +482,9 @@ export function UsuariosAdmin() {
   const enLinea = activos.filter((u) => u.enLinea).length;
 
   const cerrarPanel = () => {
+    // Generando una contraseña no se cierra: llegaría sin nadie mirándola, y
+    // aparecería al abrir a otra persona (15/12/2026).
+    if (reiniciar.isPending) return;
     setPanel(null);
     setClave(null);
   };
@@ -502,7 +510,8 @@ export function UsuariosAdmin() {
           </div>
         </td>
         <td className="px-3 py-3">
-          {u.gestionable && u.active ? (
+          {/* También a las desactivadas: sin eso no se podía liberar un rol para borrarlo (15/12/2026). */}
+          {u.gestionable ? (
             <div className="relative inline-block">
               <select
                 aria-label={`Rol de ${u.name}`}
@@ -559,7 +568,7 @@ export function UsuariosAdmin() {
         </td>
         <td className="py-3 pl-3 pr-4">
           <div className="flex flex-wrap justify-end gap-2">
-            {(u.gestionable || esYo) && u.active ? (
+            {u.gestionable && !esYo && u.active ? (
               <Button size="sm" icon={<KeyRound className="size-4" />} onClick={() => setPanel({ tipo: 'reiniciar', usuario: u })}>
                 Nueva contraseña
               </Button>
@@ -629,7 +638,17 @@ export function UsuariosAdmin() {
         ) : null}
 
         <Card flush className="overflow-hidden">
-          {usuarios.isLoading ? (
+          {usuarios.isError && !usuarios.data ? (
+            <EmptyState
+              title="No se pudieron cargar los usuarios"
+              description={usuarios.error instanceof ApiError ? usuarios.error.message : 'Revise la conexión.'}
+              action={
+                <Button loading={usuarios.isFetching} onClick={() => void usuarios.refetch()}>
+                  Reintentar
+                </Button>
+              }
+            />
+          ) : usuarios.isLoading ? (
             <Skeleton className="m-4 h-48" />
           ) : (
             <div className="overflow-x-auto">

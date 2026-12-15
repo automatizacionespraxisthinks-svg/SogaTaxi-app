@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
+import { Navigate, Route, Routes, createBrowserRouter, useLocation, useRouteError } from 'react-router';
+import { RouterProvider } from 'react-router/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import type { Permiso } from '@tax/shared';
@@ -141,13 +142,29 @@ function LiveWorkspace({ userName }: { userName: string }) {
   useEffect(() => startLive(), []);
 
   return (
-    <BrowserRouter>
-      <AppShell userName={userName}>
-        <AnimatedRoutes />
-      </AppShell>
-    </BrowserRouter>
+    <AppShell userName={userName}>
+      <AnimatedRoutes />
+    </AppShell>
   );
 }
+
+/** Un fallo al dibujar lo atiende el `ErrorBoundary` de siempre, no el del enrutador. */
+function Relanzar(): never {
+  throw useRouteError();
+}
+
+/*
+ * Una sola ruta que lo cubre todo (15/12/2026): las secciones siguen en
+ * `AnimatedRoutes`. Con este enrutador, y no con `BrowserRouter`, el panel
+ * puede preguntar antes de salir de una ficha con cambios (`AvisoAlSalir`).
+ */
+const router = createBrowserRouter([
+  {
+    path: '*',
+    element: <AuthGate>{(user) => <LiveWorkspace userName={user.name} />}</AuthGate>,
+    errorElement: <Relanzar />,
+  },
+]);
 
 export function App() {
   return (
@@ -155,7 +172,9 @@ export function App() {
       {/* `reducedMotion="user"` honra la preferencia del sistema en toda la app. */}
       <MotionConfig reducedMotion="user">
         <ToastProvider>
-          <AuthGate>{(user) => <LiveWorkspace userName={user.name} />}</AuthGate>
+          {/* Sin transiciones (15/12/2026): con ellas, cada actualización en vivo
+              volvía a aplazar el cambio de pestaña y el clic tardaba en verse. */}
+          <RouterProvider router={router} useTransitions={false} />
         </ToastProvider>
       </MotionConfig>
     </QueryClientProvider>

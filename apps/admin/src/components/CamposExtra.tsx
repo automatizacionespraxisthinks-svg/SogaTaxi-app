@@ -5,6 +5,7 @@ import type { CampoExtra } from '@tax/shared';
 import { MAX_CAMPOS_EXTRA, TIPO_DE_CAMPO_EXTRA, valorDeCampoExtraValido } from '@tax/shared';
 import { Banner, Button, Card, CardHeader, Field, Input, Select, StatusPill, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
+import { EntradaDeFecha } from './FichaPiezas';
 
 /**
  * Campos adicionales (26/11/2026): los datos que la oficina quiere guardar de
@@ -42,16 +43,19 @@ export function CamposExtraDeLaFicha({
             key={campo.id}
             label={campo.nombre}
             htmlFor={`extra-${campo.id}`}
-            hint={mal ? (campo.tipo === 'numero' ? 'Solo números' : 'Revise el valor') : undefined}
+            hint={mal && campo.tipo !== 'fecha' ? (campo.tipo === 'numero' ? 'Solo números' : 'Revise el valor') : undefined}
           >
-            <Input
-              id={`extra-${campo.id}`}
-              type={campo.tipo === 'fecha' ? 'date' : 'text'}
-              inputMode={campo.tipo === 'numero' ? 'decimal' : undefined}
-              maxLength={200}
-              value={valor}
-              onChange={(e) => onCambiar({ ...valores, [campo.id]: e.target.value })}
-            />
+            {campo.tipo === 'fecha' ? (
+              <EntradaDeFecha id={`extra-${campo.id}`} valor={valor} onCambiar={(v) => onCambiar({ ...valores, [campo.id]: v })} />
+            ) : (
+              <Input
+                id={`extra-${campo.id}`}
+                inputMode={campo.tipo === 'numero' ? 'decimal' : undefined}
+                maxLength={200}
+                value={valor}
+                onChange={(e) => onCambiar({ ...valores, [campo.id]: e.target.value })}
+              />
+            )}
           </Field>
         );
       })}

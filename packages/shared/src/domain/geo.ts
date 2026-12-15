@@ -232,3 +232,36 @@ export function estimateEtaMinutes(
 ): number {
   return Math.max(1, Math.round(((distanceKm * tortuosity) / averageSpeedKmh) * 60));
 }
+
+/** Las veinte letras y cifras de los códigos de ubicación de Google (Open Location Code). */
+const LETRAS_DEL_CODIGO = '23456789CFGHJMPQRVWX';
+/** La plaza de Sogamoso: un código corto vale para el sitio más cercano a ella. */
+const CERCA_DE: Point = { lat: 5.7148, lng: -72.9279 };
+/** Un código que lleve más lejos que esto no es de por aquí. */
+const CODIGO_MAS_LEJANO_KM = 30;
+
+/**
+ * El punto de un código de ubicación de Google (15/12/2026): «P3G2+MG,
+ * Tibasosa» o completo, «67P7P3G2+MG». Google Maps lo da donde no hay
+ * nomenclatura, y no es una pista: es el punto mismo, en una casilla de unos
+ * 14 metros. Null si el texto no trae ninguno o queda lejos de Sogamoso.
+ */
+export function puntoDeCodigoPlus(texto: string): Point | null {
+  const hallado = new RegExp(`(?<![A-Z0-9])([${LETRAS_DEL_CODIGO}]{4})?([${LETRAS_DEL_CODIGO}]{4})\\+([${LETRAS_DEL_CODIGO}]{2})(?![A-Z0-9])`).exec(texto.toUpperCase());
+  if (!hallado) return null;
+  const resto = hallado[2]! + hallado[3]!;
+  // Lo que el código dice dentro de su grado: cada par de letras afina veinte veces.
+  let lat = 0;
+  let lng = 0;
+  for (let i = 0, paso = 1 / 20; i < 6; i += 2, paso /= 20) {
+    lat += LETRAS_DEL_CODIGO.indexOf(resto[i]!) * paso;
+    lng += LETRAS_DEL_CODIGO.indexOf(resto[i + 1]!) * paso;
+  }
+  const media = 1 / 8000 / 2;
+  const cerca = (dentroDelGrado: number, referencia: number) => {
+    const base = Math.floor(referencia) + dentroDelGrado + media;
+    return [base - 1, base, base + 1].reduce((a, b) => (Math.abs(b - referencia) < Math.abs(a - referencia) ? b : a));
+  };
+  const punto = { lat: cerca(lat, CERCA_DE.lat), lng: cerca(lng, CERCA_DE.lng) };
+  return haversineKm(punto, CERCA_DE) <= CODIGO_MAS_LEJANO_KM ? punto : null;
+}

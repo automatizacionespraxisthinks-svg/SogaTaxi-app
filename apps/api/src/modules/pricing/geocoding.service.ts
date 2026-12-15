@@ -13,8 +13,7 @@ import {
   textoDeVia,
   type DireccionLeida,
   type Point,
-  type ViaLeida,
-} from '@tax/shared';
+  type ViaLeida, puntoDeCodigoPlus } from '@tax/shared';
 import { REDIS, redisKeys } from '../../redis/redis.module';
 import { loadEnv } from '../../config/env';
 import { ZonesService } from './zones.service';
@@ -25,7 +24,7 @@ import { BarriosService } from './barrios.service';
 import type { BarrioDicho } from './barrios';
 import { unirFuentes, type NivelDeUbicacion, type PuntoUnido } from './unir-fuentes';
 import { cercaDelMunicipio, dentroDelMunicipio } from '../../db/limite-municipal';
-import { centroDelPueblo, esMunicipioVecino, municipioVecinoDe, puebloNombrado, type MunicipioVecino, type Pueblo } from '../../db/municipios-vecinos';
+import { centroDelPueblo, esMunicipioAtendido, municipioAtendidoDe, puebloNombrado, quedaEnElMunicipio, type MunicipioConocido, type PuebloConocido } from '../../db/municipios-vecinos';
 
 export interface DireccionResuelta {
   point: Point;
@@ -470,9 +469,10 @@ export class GeocodingService implements OnModuleInit {
    *  1b. Dentro del límite del municipio (`limite-municipal.ts`): también,
    *     y tampoco se le paga a Google. Con zonas por barrio es lo normal.
    *  1c. Dentro de Nobsa o de Firavitoba, por el límite oficial del DANE
-   *     (`municipios-vecinos.ts`): también se recoge allí (10/12/2026).
+   *     (`municipios-vecinos.ts`): también se recoge allí (10/12/2026). Y en el
+   *     casco de Tibasosa, Corrales o Monguí (15/12/2026).
    *  2. Google, con geocodificación inversa: el municipio del punto. Si dice
-   *     Sogamoso, Nobsa o Firavitoba, entra; si dice otro (Tibasosa, Duitama), no.
+   *     Sogamoso o uno de esos, entra; si dice otro (Duitama, Iza), no.
    *  3. Si Google no puede contestar (sin clave, caído, sin resultado), la
    *     cercanía al límite: entra si está a no más de `TOLERANCIA_DEL_LIMITE_KM`
    *     del borde, por si el trazo está corrido. Hasta el 02/12/2026 decidía
@@ -494,14 +494,16 @@ export class GeocodingService implements OnModuleInit {
     /*
      * Nobsa (con Nazareth) y Firavitoba (pieza 6, aprobado el 10/12/2026):
      * también se recoge allí. Lo dice el límite oficial del DANE, sin
-     * preguntarle a Google. Los demás municipios se siguen rechazando.
+     * preguntarle a Google. Desde el 15/12/2026, también el casco de
+     * Tibasosa, Corrales y Monguí; sus veredas las dice Google, abajo. Los
+     * demás municipios se siguen rechazando.
      */
-    const vecino = municipioVecinoDe(point);
+    const vecino = municipioAtendidoDe(point);
     if (vecino) return { dentro: true, como: 'limite', municipio: vecino };
 
     const { municipio, motivo } = await this.municipioDe(point);
     if (municipio) {
-      const dentro = esElMunicipio(municipio) || esMunicipioVecino(municipio) !== null;
+      const dentro = esElMunicipio(municipio) || esMunicipioAtendido(municipio) !== null;
       this.logger.log({ point, municipio, motivo, dentro }, 'Punto fuera de las zonas: municipio según Google');
       return { dentro, como: 'google', municipio };
     }
@@ -667,6 +669,30 @@ export class GeocodingService implements OnModuleInit {
     return { resuelta: null, motivo: 'descartada', detalle: `El punto ${porQue}` };
   }
 
+  /**
+   * «Carrera 10 212» puede ser la # 2-12 o la # 21-2 (15/12/2026). Se escoge
+   * con las puertas del DANE y con lo que se midió contra el código postal de
+   * 3.300 direcciones así: con tres cifras que empiezan en 1 o 2 casi siempre
+   * son las vías 10 a 29 (171 de 203), y desde el 3 la primera cifra sola. Con
+   * cuatro cifras son dos y dos (1.220 de 1.260): la otra forma, solo si de
+   * esta no se conoce ni la cuadra. Si las dos existen y quedan lejos, el
+   * punto no es seguro: sale como aproximado (`dosLecturas`).
+   */
+  private laLecturaQueExiste(leida: DireccionLeida | null): (DireccionLeida & { lecturaElegida?: boolean; dosLecturas?: boolean }) | null {
+    const otra = leida?.otraLectura;
+    if (!leida || !otra || !this.dane) return leida;
+    const puntos = { placa: 2, cuadra: 1, aproximada: 0 } as const;
+    const [una, dos] = [this.dane.ubicar(leida), this.dane.ubicar(otra)];
+    const [laPrimera, laOtra] = [una, dos].map((r) => (r ? puntos[r.precision] : -1)) as [number, number];
+    const tresCifras = (otra.puerta ?? 0) < 100;
+    const gana =
+      tresCifras && (leida.cruce?.numero ?? 0) <= 2 && laOtra >= puntos.cuadra
+        ? true
+        : laPrimera < puntos.cuadra && laOtra > laPrimera && (laPrimera >= 0 || !this.callejero?.ubicar(leida.nucleo));
+    const dosLecturas = tresCifras && laPrimera >= puntos.cuadra && laOtra >= puntos.cuadra && haversineKm(una!.point, dos!.point) * 1000 > LECTURAS_DISTINTAS_M;
+    return { ...(gana ? { ...otra, lecturaElegida: true } : leida), dosLecturas };
+  }
+
   private async resolverSinContar(
     direccion: string,
     conEsquinas = true,
@@ -680,10 +706,18 @@ export class GeocodingService implements OnModuleInit {
      * «coincidencia parcial». Si no trae nomenclatura completa (un sitio
      * con nombre, una vereda), va el texto con las abreviaturas resueltas.
      */
+    /*
+     * El código de ubicación de Google, «P3G2+MG Tibasosa» (15/12/2026): es
+     * el punto escrito en letras, con unos 14 m de precisión. Llega copiado
+     * de Google Maps, sobre todo en las afueras, donde no hay nomenclatura.
+     */
+    const delCodigo = puntoDeCodigoPlus(direccion);
+    if (delCodigo) return { resuelta: { point: delCodigo, formatted: direccion, exacta: true, nivel: 'confiable' }, motivo: 'callejero' };
+
     const enPueblo = puebloNombrado(direccion);
     if (enPueblo) return this.enOtroMunicipio(enPueblo.sinElPueblo, enPueblo.pueblo, enPueblo.municipio);
 
-    const leida = leerDireccion(direccion);
+    const leida = this.laLecturaQueExiste(leerDireccion(direccion));
     const consulta = leida?.nucleo ?? normalizarDireccion(direccion);
     if (consulta.length < 4) return { resuelta: null, motivo: 'corta' };
 
@@ -696,7 +730,7 @@ export class GeocodingService implements OnModuleInit {
      * del callejero entra cuando Google no la conoce, en lugar de pagarle
      * las esquinas, o cuando Google no está.
      */
-    const delCallejero = this.callejero?.ubicar(direccion, pistas) ?? null;
+    const delCallejero = this.callejero?.ubicar(leida?.lecturaElegida ? leida.nucleo : direccion, pistas) ?? null;
 
     /*
      * Ubicación híbrida (11/12/2026, método aprobado el 10/12). Una dirección
@@ -722,7 +756,19 @@ export class GeocodingService implements OnModuleInit {
         else delDane = null;
       }
       const unida = unirFuentes(delDane, delMapa);
+      if (unida && leida.dosLecturas) return conLasFuentes({ ...unida, nivel: 'aproximada', como: 'el número pegado se puede leer de dos formas' }, leida.nucleo);
       if (unida) return conLasFuentes(unida, leida.nucleo);
+      /*
+       * La vía de al lado (15/12/2026): «carrera 17A», «calle 30 bis» o
+       * «carrera 10B1» que ninguna fuente conoce quedan junto a la 17, la 30 y
+       * la 10B. Medido con 6.100 puertas del DANE: yerra de 50 a 105 m en la
+       * mitad de los casos y menos de 365 m en 95 de cada 100. Sirve para
+       * escoger el taxi, siempre como aproximada.
+       */
+      for (const vecina of conLaViaDeAlLado(leida)) {
+        const cerca = unirFuentes(this.dane.ubicar(vecina, enElBarrio), null);
+        if (cerca) return conLasFuentes({ ...cerca, nivel: 'aproximada', como: 'sobre la vía de al lado' }, leida.nucleo);
+      }
       return { resuelta: null, motivo: 'sin_resultado', detalle: 'Ni el DANE ni el mapa de calles conocen esa dirección' };
     }
 
@@ -892,20 +938,27 @@ export class GeocodingService implements OnModuleInit {
   }
 
   /**
-   * Una dirección que nombra a Nobsa, Nazareth o Firavitoba (pieza 6,
-   * 11/12/2026). El DANE y el mapa de calles que tiene el sistema son solo de
-   * Sogamoso, y allá existe la misma «calle 5 # 3-20»: buscarla en ellos
-   * mandaría el taxi a Sogamoso. Se le pregunta solo a Google, diciéndole el
-   * municipio, y su respuesta vale únicamente si cae en ese municipio. Si no
-   * la conoce, la carrera queda «en duda» y se le pide la ubicación al
-   * cliente, como con cualquier dirección sin ubicar.
+   * Una dirección que nombra un pueblo cercano (pieza 6, 11/12/2026;
+   * ampliado el 15/12). En Sogamoso existe la misma «calle 5 # 3-20», así que
+   * solo se busca en los datos de ese pueblo y, si no está, en Google
+   * diciéndole el municipio: su respuesta vale únicamente si cae allá. Si
+   * nadie la conoce se le pide la ubicación al cliente, como con cualquier
+   * dirección sin ubicar.
    */
-  private async enOtroMunicipio(sinElPueblo: string, pueblo: Pueblo, municipio: MunicipioVecino): Promise<Respuesta> {
+  private async enOtroMunicipio(sinElPueblo: string, pueblo: PuebloConocido, municipio: MunicipioConocido): Promise<Respuesta> {
     const leida = leerDireccion(sinElPueblo);
     const consulta = leida?.nucleo ?? normalizarDireccion(sinElPueblo);
     const detalle = `La dirección es de ${pueblo}`;
     // Solo «Nobsa», sin calle ni sitio: no hay qué ubicar.
     if (consulta.length < 4) return { resuelta: null, motivo: 'sin_resultado', detalle: `${detalle}, pero no dice en qué parte` };
+    /*
+     * Desde el 15/12/2026 primero las direcciones oficiales y las calles de
+     * ese pueblo, con el mismo método que en Sogamoso. Google queda para los
+     * sitios con nombre y lo que ellas no conozcan.
+     */
+    const delMapa = this.callejero?.ubicarEn(pueblo, sinElPueblo) ?? null;
+    const local = leida ? unirFuentes(this.dane?.ubicarEn(pueblo, leida) ?? null, delMapa) : null;
+    if (local) return conLasFuentes(local, `${leida!.nucleo}, ${pueblo}`);
     if (!this.env.GOOGLE_GEOCODING_API_KEY) return { resuelta: null, motivo: 'sin_clave', detalle };
 
     const clave = `${pueblo.toLowerCase()}: ${consulta}`;
@@ -930,7 +983,7 @@ export class GeocodingService implements OnModuleInit {
   private async preguntarAGoogle(
     consulta: string,
     para: 'direcciones' | 'pruebas',
-    opciones: { limiteMs?: number; soloCruce?: boolean; pueblo?: Pueblo; municipio?: MunicipioVecino } = {},
+    opciones: { limiteMs?: number; soloCruce?: boolean; pueblo?: PuebloConocido; municipio?: MunicipioConocido } = {},
   ): Promise<Respuesta> {
     const espera = Math.min(GeocodingService.TIEMPO_LIMITE_MS, opciones.limiteMs ?? GeocodingService.TIEMPO_LIMITE_MS);
     // En otro municipio la búsqueda se sesga hacia su casco (unos 3 km a la redonda), no hacia Sogamoso.
@@ -1104,7 +1157,7 @@ export class GeocodingService implements OnModuleInit {
    * Devolver `null` deja la carrera «sin ubicar» y el agente le pide la
    * ubicación al cliente, que además es más precisa.
    */
-  private comprobar(consulta: string, candidato: GoogleResultado, vecino?: MunicipioVecino): Point | null {
+  private comprobar(consulta: string, candidato: GoogleResultado, vecino?: MunicipioConocido): Point | null {
     if (!candidato.geometry?.location) return null;
     const point: Point = { lat: candidato.geometry.location.lat, lng: candidato.geometry.location.lng };
     const tipos = candidato.types ?? [];
@@ -1149,7 +1202,7 @@ export class GeocodingService implements OnModuleInit {
      * municipio no basta: en los bordes se equivoca.
      */
     if (vecino) {
-      if (municipioVecinoDe(point) !== vecino) {
+      if (!quedaEnElMunicipio(point, vecino)) {
         this.logger.warn({ consulta, point, vecino }, 'El geocodificador salió del municipio que nombró el cliente');
         return null;
       }
@@ -1203,6 +1256,9 @@ export class GeocodingService implements OnModuleInit {
  * geocodificador. `exacta` es lo que ya entendía el resto del sistema: la
  * puerta, y no un punto deducido.
  */
+/** Con las dos formas de leer un número pegado más lejos que esto, no se sabe a cuál va. */
+const LECTURAS_DISTINTAS_M = 300;
+
 function conLasFuentes(u: PuntoUnido, nucleo: string): Respuesta {
   const formatted = u.nivel === 'aproximada' ? `${nucleo} (aproximada: ${u.como})` : nucleo;
   return {
@@ -1307,6 +1363,29 @@ export function direccionDeResultados(resultados: GoogleResultado[], punto?: Poi
     }
   }
   return null;
+}
+
+/**
+ * La misma dirección con las vías principales de al lado, de la que menos
+ * cambia a la que más: sin «bis», sin la segunda letra («10B1» → «10B»), sin
+ * la letra del cruce, sin la de la vía y sin ninguna.
+ */
+export function conLaViaDeAlLado(leida: DireccionLeida): DireccionLeida[] {
+  type Via = { letra?: string; bis?: boolean };
+  const sinBis = <T extends Via>(v: T): T => ({ ...v, bis: undefined, letra: v.letra?.[0] });
+  const sinLetra = <T extends Via>(v: T): T => ({ ...v, bis: undefined, letra: undefined });
+  const cambiar = (via: <T extends Via>(v: T) => T, otra: <T extends Via>(v: T) => T): DireccionLeida => ({
+    ...leida,
+    via: via(leida.via),
+    ...(leida.cruce ? { cruce: otra(leida.cruce) } : {}),
+    ...(leida.esquina ? { esquina: otra(leida.esquina) } : {}),
+  });
+  const huella = (d: DireccionLeida) => JSON.stringify([d.via, d.cruce, d.esquina], (_, v) => v || undefined);
+  const vistas = new Set([huella(leida)]);
+  return [cambiar(sinBis, sinBis), cambiar(sinBis, sinLetra), cambiar(sinLetra, sinBis), cambiar(sinLetra, sinLetra)].filter((d) => {
+    const h = huella(d);
+    return !vistas.has(h) && vistas.add(h);
+  });
 }
 
 /** El municipio donde se presta el servicio. */

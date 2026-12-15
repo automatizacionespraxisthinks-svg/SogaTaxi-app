@@ -10,9 +10,9 @@ import type { FeatureCollection } from 'geojson';
 import { User } from 'lucide-react';
 import type { Driver, Ride } from '@tax/shared';
 import { DRIVER_STATUS_LABEL, RIDE_STATUS_LABEL } from '@tax/shared';
-import { cn } from '@tax/ui';
+import { Button, cn } from '@tax/ui';
 import { useLive } from '../live/store';
-import { CENTRO_DEL_MAPA, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
+import { CENTRO_DEL_MAPA, MAPA_EN_ESPANOL, TILES_URL, buildStyle, readPalette, registerPmtiles, reiniciarPmtiles, token } from '../map/style';
 import { colorDeLaCarrera, colorDelTaxi, rotulo } from '../map/taxis';
 import { TAMANO_DEL_CARRO, imagenDelCarro, ponerCarros, rumboDe } from '../map/carro';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -226,7 +226,22 @@ export interface MapCanvasProps {
   className?: string;
 }
 
-export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: MapCanvasProps) {
+/** «Reintentar» lo monta de nuevo, sin recargar la página (15/12/2026). */
+export function MapCanvas(props: MapCanvasProps) {
+  const [intento, setIntento] = useState(0);
+  return (
+    <Mapa
+      key={intento}
+      {...props}
+      onReintentar={() => {
+        reiniciarPmtiles();
+        setIntento((n) => n + 1);
+      }}
+    />
+  );
+}
+
+function Mapa({ rides, selectedRideId, onSelectRide, className, onReintentar }: MapCanvasProps & { onReintentar: () => void }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap>(undefined);
   const [ready, setReady] = useState(false);
@@ -276,6 +291,7 @@ export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: Ma
 
     const palette = readPalette();
     const instance = new MapLibreMap({
+      locale: MAPA_EN_ESPANOL,
       container: container.current,
       style: buildStyle(TILES_URL, palette),
       center: CENTRO_DEL_MAPA,
@@ -291,6 +307,15 @@ export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: Ma
 
     instance.addControl(new NavigationControl({ showCompass: false }), 'top-right');
 
+    // El archivo del mapa respondió: un trozo que falle después se vuelve a
+    // pedir solo, y no tapa el mapa entero.
+    let responde = false;
+    instance.on('sourcedata', (event) => {
+      if (event.sourceId !== 'base' || event.sourceDataType !== 'metadata') return;
+      responde = true;
+      setFailed(false);
+    });
+
     instance.on('error', (event: { error?: { message?: string } }) => {
       const message = String(event.error?.message ?? '');
 
@@ -302,7 +327,7 @@ export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: Ma
       if (import.meta.env.DEV) console.warn('[mapa]', message, event);
 
       // Que falte un azulejo suelto no es alarma; que falte el archivo, sí.
-      if (message.includes('pmtiles') || message.includes('sogamoso')) setFailed(true);
+      if (!responde && (message.includes('pmtiles') || message.includes('sogamoso') || message.includes('Failed to fetch'))) setFailed(true);
     });
 
     /** Las capas propias se montan sobre el estilo, y se remontan al cambiarlo. */
@@ -798,10 +823,14 @@ export function MapCanvas({ rides, selectedRideId, onSelectRide, className }: Ma
 
       {failed ? (
         <div className="absolute inset-0 flex items-center justify-center bg-surface-sunk p-6 text-center">
-          <p className="max-w-sm text-caption text-ink-muted">
-            Falta el mapa de Sogamoso. Genéralo con{' '}
-            <code className="font-mono text-ink">pnpm --filter @tax/tiles build:tiles</code>.
-          </p>
+          <div className="space-y-3">
+            <p className="max-w-sm text-base text-ink-secondary">
+              No se pudo cargar el mapa. Las carreras y los taxis siguen funcionando. Revise la conexión.
+            </p>
+            <Button size="sm" onClick={onReintentar}>
+              Reintentar
+            </Button>
+          </div>
         </div>
       ) : null}
 

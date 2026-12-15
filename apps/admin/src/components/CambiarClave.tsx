@@ -164,7 +164,7 @@ export function CambiarClave() {
             ) : null}
 
             <Field
-              label="Repite la nueva"
+              label="Repita la nueva"
               htmlFor="repetida"
               required
               error={repetida && !coinciden ? 'No coinciden.' : undefined}

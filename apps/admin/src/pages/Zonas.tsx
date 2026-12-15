@@ -5,6 +5,7 @@ import { MapPin, Plus } from 'lucide-react';
 import type { Place } from '@tax/shared';
 import { Button, Card, EmptyState, Input, StatusPill, Tabs } from '@tax/ui';
 import { usePlaces, usePuede } from '../api/queries';
+import { paraBuscar } from '../api/texto';
 import { useLive } from '../live/store';
 import { FormularioLugar, FormularioZona } from '../components/FormulariosCatalogo';
 import { DespachoPorTurnos } from '../components/zonas/Turnos';
@@ -71,6 +72,8 @@ export function Zonas() {
       {tab === 'lugares' ? (
         <Lugares
           places={places.data ?? []}
+          cargando={places.isLoading}
+          onReintentar={places.isError && !places.data ? () => void places.refetch() : undefined}
           onAbrir={lugaresEditables ? (lugar) => setLugarAbierto(lugar) : undefined}
           onNuevo={lugaresEditables ? () => setLugarAbierto('nuevo') : undefined}
         />
@@ -93,15 +96,29 @@ export function Zonas() {
 
 function Lugares({
   places,
+  cargando,
+  onReintentar,
   onAbrir,
   onNuevo,
 }: {
   places: Place[];
+  cargando: boolean;
+  /** Con él, no se pudo leer el catálogo: no es que esté vacío. */
+  onReintentar?: () => void;
   /** Sin él, el catálogo es de solo lectura. */
   onAbrir?: (lugar: Place) => void;
   onNuevo?: () => void;
 }) {
   const [query, setQuery] = useState('');
+
+  if (cargando) return <p className="text-base text-ink-muted">Cargando los lugares…</p>;
+  if (onReintentar) {
+    return (
+      <Card>
+        <EmptyState title="No se pudieron cargar los lugares" description="Revise la conexión." action={<Button onClick={onReintentar}>Reintentar</Button>} />
+      </Card>
+    );
+  }
 
   if (places.length === 0) {
     return (
@@ -122,13 +139,13 @@ function Lugares({
     );
   }
 
-  const buscada = query.trim().toLowerCase();
+  const buscada = paraBuscar(query);
   const rows = places
     .filter(
       (place) =>
         !buscada ||
-        place.name.toLowerCase().includes(buscada) ||
-        place.aliases.some((alias) => alias.toLowerCase().includes(buscada)),
+        paraBuscar(place.name).includes(buscada) ||
+        place.aliases.some((alias) => paraBuscar(alias).includes(buscada)),
     )
     .sort((a, b) => b.uses - a.uses);
 

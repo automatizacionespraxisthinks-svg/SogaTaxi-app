@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -14,11 +14,13 @@ import {
   resumenDeExigencias,
   ETAPA_DE_BUSQUEDA_LABEL,
 } from '@tax/shared';
-import { BANDA_DE_ESTADO, Button, Card, EmptyState, Input, Segmented, Sheet, StatusPill, cn } from '@tax/ui';
-import { api } from '../api/client';
+import { BANDA_DE_ESTADO, Button, Card, EmptyState, Segmented, Sheet, StatusPill, cn, useToast } from '@tax/ui';
+import { ApiError, api } from '../api/client';
 import { toRide, type ApiRide } from '../api/mappers';
 import { useExportar } from '../api/exportaciones';
 import { usePuede } from '../api/queries';
+import { RangoDeFechas } from '../components/Filtros';
+import { Buscador } from '../components/Buscador';
 import { RideDetail } from '../components/RideDetail';
 import { BotonRelanzar } from '../components/BotonRelanzar';
 import { Reservas } from '../components/Reservas';
@@ -99,6 +101,8 @@ function celular(telefono: string, completo: boolean): string {
   return digitos.length === 10 ? `${digitos.slice(0, 3)} ${digitos.slice(3, 6)} ${digitos.slice(6)}` : digitos;
 }
 
+const FILAS_POR_TANDA = 150;
+
 /** «Yolanda P.»: el nombre de la operadora, corto para la columna. */
 function nombreCorto(nombre: string): string {
   const [primero, segundo] = nombre.trim().split(/\s+/);
@@ -111,6 +115,7 @@ export function Carreras() {
   const location = useLocation();
   const { exportar, generando } = useExportar();
   const puede = usePuede();
+  const toast = useToast();
   const puedeExportar = puede('reportes.exportar');
   const puedeRelanzar = puede('carreras.despachar');
 
@@ -130,6 +135,8 @@ export function Carreras() {
   const zoneId = params.get('zona') ?? '';
   // Llega desde Operadoras («Ver sus carreras»): solo las que registró esa persona.
   const operadora = /^[0-9a-f-]{36}$/i.test(params.get('operadora') ?? '') ? params.get('operadora')! : '';
+  // Con el mismo «No incluir pruebas» de Operadoras: así las cuentas coinciden.
+  const sinPruebas = operadora !== '' && params.get('pruebas') === 'no';
   const rango = rangoDe(periodo, params.get('desde') ?? '', params.get('hasta') ?? '');
   const incluyeHoy = rango.hasta >= haceDias(0);
   const variosDias = rango.desde !== rango.hasta;
@@ -157,11 +164,12 @@ export function Carreras() {
   }, [query]);
 
   const consulta = useQuery({
-    queryKey: ['carreras', rango.desde, rango.hasta, buscado, operadora],
+    queryKey: ['carreras', rango.desde, rango.hasta, buscado, operadora, sinPruebas],
     queryFn: async () => {
       const q = new URLSearchParams({ desde: rango.desde, hasta: rango.hasta, limit: '1000' });
       if (buscado) q.set('q', buscado);
       if (operadora) q.set('creadaPor', operadora);
+      if (sinPruebas) q.set('sinPruebas', 'true');
       return (await api.get<ApiRide[]>(`/v1/admin/rides?${q.toString()}`)).map(toRide);
     },
     // Lo de hoy se mueve; lo de ayer ya no.
@@ -174,15 +182,21 @@ export function Carreras() {
    * todas las que esperan, de la más próxima a la más lejana.
    */
   const pendientes = useQuery({
-    queryKey: ['reservas'],
-    queryFn: async () =>
-      (await api.get<ApiRide[]>('/v1/admin/rides?status=SCHEDULED&limit=500'))
+    // Con la búsqueda y la persona, como las demás (15/12/2026); el periodo no las filtra.
+    queryKey: ['reservas', buscado, operadora, sinPruebas],
+    queryFn: async () => {
+      const q = new URLSearchParams({ status: 'SCHEDULED', limit: '500' });
+      if (buscado) q.set('q', buscado);
+      if (operadora) q.set('creadaPor', operadora);
+      if (sinPruebas) q.set('sinPruebas', 'true');
+      return (await api.get<ApiRide[]>(`/v1/admin/rides?${q.toString()}`))
         .map(toRide)
-        .sort((a, b) => (a.scheduledFor ?? '').localeCompare(b.scheduledFor ?? '')),
+        .sort((a, b) => (a.scheduledFor ?? '').localeCompare(b.scheduledFor ?? ''));
+    },
     refetchInterval: 15_000,
     placeholderData: (previo) => previo,
   });
-  const reservas = pendientes.data ?? [];
+  const reservas = (pendientes.data ?? []).filter((r) => !zoneId || r.zoneId === zoneId);
   const actualizar = () => {
     void pendientes.refetch();
     void consulta.refetch();
@@ -237,6 +251,26 @@ export function Carreras() {
   );
   const activo = FILTROS.find((f) => f.value === filtro) ?? FILTROS[0]!;
   const filas = useMemo(() => base.filter(activo.match), [base, activo]);
+  /*
+   * Se dibujan de a 150 al bajar (15/12/2026): con 1.000 carreras, cambiar de
+   * pestaña dejaba la pantalla quieta más de un segundo.
+   */
+  const lista = [rango.desde, rango.hasta, filtro, buscado, operadora, zoneId].join('|');
+  const [dibujo, setDibujo] = useState({ lista, filas: FILAS_POR_TANDA });
+  const dibujadas = dibujo.lista === lista ? dibujo.filas : FILAS_POR_TANDA;
+  const finDeTanda = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    const marca = finDeTanda.current;
+    if (!marca) return;
+    const vigia = new IntersectionObserver(
+      (vistas) => {
+        if (vistas.some((v) => v.isIntersecting)) setDibujo({ lista, filas: dibujadas + FILAS_POR_TANDA });
+      },
+      { root: marca.closest('main'), rootMargin: '1500px 0px' },
+    );
+    vigia.observe(marca);
+    return () => vigia.disconnect();
+  }, [lista, dibujadas, filas.length]);
 
   const verReservas = filtro === 'reservas';
   // La ficha con todo su detalle (la que trae `vivas`) antes que la fila del listado.
@@ -247,7 +281,21 @@ export function Carreras() {
     null;
   // Una carrera abierta por su enlace puede no estar en el periodo que se ve.
   useEffect(() => {
-    if (rideId && !selected) void loadRideDetail(rideId).catch(() => undefined);
+    if (!rideId || selected) return;
+    let vivo = true;
+    void loadRideDetail(rideId).catch((causa: unknown) => {
+      if (!vivo) return;
+      toast.push({
+        tone: 'warning',
+        title: 'No se pudo abrir esa carrera',
+        description: causa instanceof ApiError ? causa.message : 'Revise la conexión y vuelva a intentarlo.',
+      });
+    });
+    return () => {
+      vivo = false;
+    };
+    // `toast` no cambia de una vez a otra.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rideId, selected]);
 
   return (
@@ -264,25 +312,9 @@ export function Carreras() {
           ]}
         />
         {periodo === 'rango' ? (
-          <div className="flex items-center gap-1.5">
-            <input
-              type="date"
-              aria-label="Desde"
-              value={rango.desde}
-              max={haceDias(0)}
-              onChange={(e) => cambiar({ desde: e.target.value })}
-              className="h-9 rounded-md border border-line bg-surface px-2 text-base text-ink"
-            />
-            <span className="text-ink-muted">a</span>
-            <input
-              type="date"
-              aria-label="Hasta"
-              value={rango.hasta}
-              max={haceDias(0)}
-              onChange={(e) => cambiar({ hasta: e.target.value })}
-              className="h-9 rounded-md border border-line bg-surface px-2 text-base text-ink"
-            />
-          </div>
+          // El mismo selector de Reportes: las dos fechas se aplican juntas. Antes
+          // el periodo cambiaba solo mientras se escribía (15/12/2026).
+          <RangoDeFechas desde={rango.desde} hasta={rango.hasta} hoy={haceDias(0)} onCambiar={(r) => cambiar(r)} />
         ) : null}
         <Segmented
           value={filtro}
@@ -294,9 +326,10 @@ export function Carreras() {
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-60 flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted" />
-          <Input
-            value={query}
-            onChange={(e) => cambiar({ q: e.target.value })}
+          <Buscador
+            valor={query}
+            maxLength={80}
+            onCambiar={(q) => cambiar({ q })}
             placeholder="Código, cliente, celular, dirección, móvil, placa o conductor…"
             className="pl-8"
             aria-label="Buscar carreras"
@@ -306,11 +339,12 @@ export function Carreras() {
         {operadora ? (
           <button
             type="button"
-            onClick={() => cambiar({ operadora: '' })}
+            onClick={() => cambiar({ operadora: '', pruebas: '' })}
             title="Quitar este filtro y ver las de todos"
             className="flex h-9 items-center gap-1.5 rounded-md bg-ink px-3 text-base font-medium text-on-ink"
           >
             Registradas por {consulta.data?.[0]?.createdByName ?? 'esa persona'}
+            {sinPruebas ? ' · sin pruebas' : ''}
             <span aria-hidden className="text-lg leading-none">×</span>
           </button>
         ) : null}
@@ -333,12 +367,18 @@ export function Carreras() {
           <Button
             icon={<Download className="size-3.5" />}
             loading={generando('carreras-xlsx')}
-            title="Excel con las carreras de los últimos 30 días que cumplen estos filtros"
+            title={verReservas ? 'Excel con las reservas que esperan' : 'Excel con las carreras del periodo y los filtros que está viendo'}
             onClick={() =>
               void exportar({
                 kind: 'carreras',
                 format: 'xlsx',
-                days: 30,
+                // Lo mismo que se ve (15/12/2026): antes eran siempre 30 días, sin
+                // la persona que las registró y con otra búsqueda.
+                desde: rango.desde,
+                hasta: rango.hasta,
+                createdBy: operadora || undefined,
+                excludeTests: sinPruebas || undefined,
+                sinTaxi: filtro === 'sin-taxi' ? true : filtro === 'canceladas' ? false : undefined,
                 statuses:
                   filtro === 'todas'
                     ? undefined
@@ -395,7 +435,7 @@ export function Carreras() {
               </tr>
             </thead>
             <tbody>
-              {filas.map((ride) => (
+              {filas.slice(0, dibujadas).map((ride) => (
                 <Fila
                   key={ride.id}
                   ride={ride}
@@ -405,6 +445,11 @@ export function Carreras() {
                   onAbrir={() => navigate({ pathname: `/carreras/${ride.id}`, search: location.search })}
                 />
               ))}
+              {filas.length > dibujadas ? (
+                <tr ref={finDeTanda} aria-hidden>
+                  <td colSpan={7} className="h-12" />
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>

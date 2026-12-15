@@ -84,6 +84,8 @@ const listQuerySchema = z.object({
   q: z.string().trim().max(80).optional(),
   /** Solo las que registró esta persona de la oficina. */
   creadaPor: z.string().uuid().optional(),
+  /** Sin los teléfonos ni los conductores marcados como de prueba. */
+  sinPruebas: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 });
 
 const cancelSchema = z.object({ reason: z.string().min(3, 'El motivo es obligatorio') });
@@ -208,7 +210,7 @@ export class AdminRidesController {
 
   @Get()
   list(@Query(zodBody(listQuerySchema)) query: z.infer<typeof listQuerySchema>) {
-    return this.rides.list(query.status, query.limit, { desde: query.desde, hasta: query.hasta, q: query.q, creadaPor: query.creadaPor });
+    return this.rides.list(query.status, query.limit, { desde: query.desde, hasta: query.hasta, q: query.q, creadaPor: query.creadaPor, sinPruebas: query.sinPruebas });
   }
 
   @Get(':rideId')

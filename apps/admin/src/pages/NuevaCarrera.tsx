@@ -52,6 +52,7 @@ import { BotonRelanzar } from '../components/BotonRelanzar';
 import { NotaDelCliente, type NotaGuardada } from '../components/NotaDelCliente';
 import { leerCoordenadas } from '../components/SelectorDePunto';
 import { actions, leerLive, useLive } from '../live/store';
+import { sinSeparar } from '../api/texto';
 import { movilDe, rotulo } from '../map/taxis';
 
 /**
@@ -125,6 +126,10 @@ interface Pendiente {
   /** Cuándo se creó, para contar los segundos de búsqueda. */
   at: number;
 }
+
+/** «45» es el móvil «045» (15/12/2026): la operadora no escribe el cero. */
+const mismoMovil = (movil: string | null | undefined, escrito: string): boolean =>
+  Boolean(movil) && (movil === escrito || (/^\d+$/.test(movil!) && /^\d+$/.test(escrito) && Number(movil) === Number(escrito)));
 
 const LLAVE_DE_PENDIENTES = 'nueva-carrera:pendientes';
 
@@ -275,7 +280,7 @@ export function NuevaCarrera() {
   const [direccionDelMapa, setDireccionDelMapa] = useState<string | null>(null);
   /** El punto lo puso la operadora con un clic en el mapa. */
   const [puntoDelMapa, setPuntoDelMapa] = useState(false);
-  /** El municipio del punto, si cae fuera de donde se recoge (Sogamoso, Nobsa, Nazareth y Firavitoba). */
+  /** El municipio del punto, si cae fuera de donde se recoge (Sogamoso, Nobsa, Nazareth, Firavitoba, Tibasosa, Corrales y Monguí). */
   const [puntoFuera, setPuntoFuera] = useState<string | null>(null);
   /** Para descartar la respuesta de un punto que ya se movió. */
   const consultaDelPunto = useRef(0);
@@ -435,7 +440,31 @@ export function NuevaCarrera() {
     };
   }, [telefonoCompleto, telefonoNormalizado, consulta]);
 
-  const activas = cliente?.activas ?? [];
+  /*
+   * Sus carreras en curso, con el estado en vivo (15/12/2026): quedaban como
+   * estaban al marcar el celular, y se le decía «buscando taxi» a un cliente
+   * que ya lo tenía, o «ya tiene una carrera» cuando ya había terminado.
+   */
+  const alMarcar = cliente?.activas ?? [];
+  const huellaDeActivas = useLive((s) =>
+    alMarcar
+      .map((a) => {
+        const r = s.rides.find((x) => x.id === a.id);
+        return r ? `${r.status}|${r.driverId ?? ''}|${r.etaMinutes ?? ''}` : '';
+      })
+      .join(';'),
+  );
+  const activas = useMemo(
+    () =>
+      alMarcar.flatMap((a, i) => {
+        const [status, driverId, eta] = (huellaDeActivas.split(';')[i] ?? '').split('|');
+        if (!status) return [a];
+        if (status === 'COMPLETED' || status === 'CANCELLED') return [];
+        return [{ ...a, status: status as RideStatus, driverId: driverId || null, etaMinutes: eta ? Number(eta) : null }];
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cliente, huellaDeActivas],
+  );
   /** Con una carrera en curso se muestra esa carrera, no el formulario. */
   const mostrandoActiva = activas.length > 0 && !otroTaxi;
 
@@ -632,8 +661,10 @@ export function NuevaCarrera() {
     // Pegar un enlace de Google Maps o unas coordenadas pone el punto, no texto.
     const pegado = leerCoordenadas(valor);
     if (pegado) {
+      // Vale como un clic en el mapa (15/12/2026): se conserva al escribir la
+      // dirección. Antes la primera letra lo borraba.
       olvidarElMapa();
-      setPunto(pegado);
+      marcarEnElMapa(pegado);
       return;
     }
     setDireccion(valor);
@@ -672,7 +703,7 @@ export function NuevaCarrera() {
    */
   const idDelMovil = useLive((s) =>
     movilBuscado
-      ? (s.drivers.find((d) => d.status !== 'OFF_SHIFT' && (movilDe(d) === movilBuscado || d.vehicle.plate === movilBuscado.toUpperCase()))?.id ?? null)
+      ? (s.drivers.find((d) => d.status !== 'OFF_SHIFT' && (mismoMovil(movilDe(d), movilBuscado) || sinSeparar(d.vehicle.plate) === sinSeparar(movilBuscado)))?.id ?? null)
       : null,
   );
   const conductorDelMovil = idDelMovil ? leerLive().drivers.find((d) => d.id === idDelMovil) : undefined;
@@ -771,6 +802,10 @@ export function NuevaCarrera() {
           : null;
   const listo = validacion.success && !faltaEnLaReserva && !(movilBuscado && !conductorDelMovil) && !mostrandoActiva;
 
+  // Al corregir algo, el error de antes ya no dice nada: se quita (15/12/2026).
+  const huellaDelPedido = JSON.stringify([pedido, cuando, diaReserva, horaReserva, anticipacion, movilPedido]);
+  useEffect(() => setError(null), [huellaDelPedido]);
+
   /** Guarda la nota del cliente por su celular; `true` si quedó guardada. */
   const guardarNota = async (telefonoDeLaNota: string, texto: string, avisar: boolean): Promise<boolean> => {
     setGuardandoNota(true);
@@ -868,7 +903,7 @@ export function NuevaCarrera() {
       toast.push({
         tone: 'positive',
         title: lista.length > 1 ? `${lista.length} carreras creadas` : 'Carrera creada',
-        description: `${quien} · ya está buscando taxi`,
+        description: destinoDirecto ? `${quien} · se le envía al móvil ${rotulo(destinoDirecto)}` : `${quien} · ya está buscando taxi`,
       });
       // «Un móvil en particular»: se le asigna a ese taxi apenas nace.
       if (destinoDirecto && lista[0]) {
@@ -949,7 +984,7 @@ export function NuevaCarrera() {
         void guardar();
       }}
     >
-      <div className="grid grid-cols-[minmax(0,1fr)] min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,44rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] auto-rows-max min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:auto-rows-auto lg:grid-cols-[minmax(0,44rem)_minmax(0,1fr)]">
         {/* ------------------------------------------------ los tres pasos */}
         <div className="self-start overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
           <Paso numero={1} listo={paso1} actual={pasoActual === 1}>
@@ -1146,7 +1181,7 @@ export function NuevaCarrera() {
                   ) : null}
                   {puntoFuera ? (
                     <p role="alert" className="mt-1 text-caption font-medium text-[var(--t-critical-ink)]">
-                      Ese punto queda en {puntoFuera}, fuera de donde se recoge (Sogamoso, Nobsa, Nazareth y Firavitoba): no se puede crear la carrera ahí.
+                      Ese punto queda en {puntoFuera}, fuera de donde se recoge (Sogamoso, Nobsa, Nazareth, Firavitoba, Tibasosa, Corrales y Monguí): no se puede crear la carrera ahí.
                     </p>
                   ) : null}
                 </div>

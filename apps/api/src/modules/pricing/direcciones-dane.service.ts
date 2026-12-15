@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { DireccionLeida, Point } from '@tax/shared';
+import { municipioDelPueblo, quedaEnElCasco, type PuebloConocido } from '../../db/municipios-vecinos';
 import { DireccionesDane, type DatosDelDane, type UbicadaPorElDane } from './direcciones-dane';
 
 /**
@@ -17,6 +18,7 @@ import { DireccionesDane, type DatosDelDane, type UbicadaPorElDane } from './dir
 export class DireccionesDaneService implements OnModuleInit {
   private readonly logger = new Logger(DireccionesDaneService.name);
   private dane: DireccionesDane | null | undefined;
+  private readonly deLosPueblos = new Map<PuebloConocido, DireccionesDane>();
 
   onModuleInit(): void {
     setImmediate(() => this.cargar());
@@ -33,6 +35,25 @@ export class DireccionesDaneService implements OnModuleInit {
     } catch (error) {
       // Un fallo de esta fuente no puede impedir ubicar la dirección con las demás.
       this.logger.error({ error }, 'Las direcciones del DANE fallaron al ubicar una dirección');
+      return null;
+    }
+  }
+
+  /** Las de los municipios cercanos (15/12/2026), de la misma fuente oficial. */
+  static readonly VECINOS = join(__dirname, '..', '..', '..', 'datos', 'direcciones-dane-vecinos.json');
+
+  /** Lo mismo en un pueblo cercano: solo con las direcciones de su casco, y cargado la primera vez que alguien lo nombra. */
+  ubicarEn(pueblo: PuebloConocido, leida: DireccionLeida): UbicadaPorElDane | null {
+    try {
+      let dane = this.deLosPueblos.get(pueblo);
+      if (!dane) {
+        const { municipios } = JSON.parse(readFileSync(DireccionesDaneService.VECINOS, 'utf8')) as { municipios: Record<string, DatosDelDane['vias']> };
+        dane = new DireccionesDane({ vias: municipios[municipioDelPueblo(pueblo)] ?? {} }, (p) => quedaEnElCasco(p, pueblo));
+        this.deLosPueblos.set(pueblo, dane);
+      }
+      return dane.ubicar(leida);
+    } catch (error) {
+      this.logger.error({ error, pueblo }, 'Las direcciones del DANE fallaron al ubicar una dirección de un pueblo cercano');
       return null;
     }
   }

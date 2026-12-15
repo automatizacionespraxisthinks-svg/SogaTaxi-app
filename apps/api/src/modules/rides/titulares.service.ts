@@ -163,7 +163,8 @@ export class TitularesService {
     const [cuenta] = await this.db
       .select({
         total: sql<number>`count(*)::int`,
-        abiertas: sql<number>`count(*) filter (where ${inArray(rides.status, OPEN_RIDE_STATUSES)})::int`,
+        // Una reserva también cuenta (15/12/2026): todavía hay que llamarlo y llegar.
+        abiertas: sql<number>`count(*) filter (where ${inArray(rides.status, [...OPEN_RIDE_STATUSES, 'SCHEDULED'])})::int`,
         ultima: sql<Date | null>`max(${rides.createdAt})`,
       })
       .from(rides)
@@ -256,10 +257,10 @@ export class TitularesService {
         .select({ id: rides.id, status: rides.status })
         .from(rides)
         .where(eq(rides.customerId, customerId));
-      if (suyas.some((r) => (OPEN_RIDE_STATUSES as string[]).includes(r.status))) {
+      if (suyas.some((r) => r.status === 'SCHEDULED' || (OPEN_RIDE_STATUSES as string[]).includes(r.status))) {
         throw new AppError(
           'VALIDATION_FAILED',
-          'Tiene una carrera abierta: espera a que termine o cancélala antes de suprimir sus datos.',
+          'Tiene una carrera abierta o una reserva: espere a que termine o cancélela antes de suprimir sus datos.',
         );
       }
       const ids = suyas.map((r) => r.id);

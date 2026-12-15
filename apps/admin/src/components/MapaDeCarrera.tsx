@@ -4,7 +4,7 @@ import type { FeatureCollection } from 'geojson';
 import type { Driver, Point, Zone } from '@tax/shared';
 import { haversineKm } from '@tax/shared';
 import { cn } from '@tax/ui';
-import { CENTRO_DEL_MAPA, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
+import { CENTRO_DEL_MAPA, MAPA_EN_ESPANOL, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
 import { colorDelTaxi, rotulo } from '../map/taxis';
 import { ICONO_PILDORA, imagenDelCarro, ponerCarros, ponerPildora, rumboDe } from '../map/carro';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -99,6 +99,7 @@ export function MapaDeCarrera({
     registerPmtiles();
     const colores = readPalette();
     const instancia = new MapLibreMap({
+      locale: MAPA_EN_ESPANOL,
       container: contenedor.current,
       style: buildStyle(TILES_URL, colores),
       center: punto ? [punto.lng, punto.lat] : CENTRO_DEL_MAPA,

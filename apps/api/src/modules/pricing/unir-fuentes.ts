@@ -36,7 +36,9 @@ export const LA_ESTIMACION_CONTRADICE_M = 300;
 
 const m = (a: Point, b: Point) => haversineKm(a, b) * 1000;
 
-export function unirFuentes(dane: UbicadaPorElDane | null, mapa: UbicadaPorElCallejero | null): PuntoUnido | null {
+export function unirFuentes(delDane: UbicadaPorElDane | null, mapa: UbicadaPorElCallejero | null): PuntoUnido | null {
+  // Lo deducido de una cuadra lejana no discute con el mapa: solo entra cuando el mapa no responde.
+  const dane = delDane?.deLejos && mapa ? null : delDane;
   const danePreciso = dane && dane.precision !== 'aproximada' ? dane : null;
   // Del mapa es precisa la esquina y la puerta calculada entre dos esquinas; la puerta dejada en la esquina, no.
   const mapaPreciso = mapa && mapa.como !== 'placa_en_esquina' ? mapa : null;

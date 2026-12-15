@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { contiene, patronDeBusqueda } from '../../common/buscar';
 import {
   RIDE_STATUS_LABEL,
   fechasDelRango,
@@ -119,26 +120,42 @@ export function condicionesDelPeriodo(
   limites: { desde: Date; hasta: Date },
   opciones: { deOfertas?: boolean } = {},
 ): SQL[] {
-  const condiciones: SQL[] = [
-    sql`r.created_at >= ${limites.desde.toISOString()}::timestamptz`,
-    sql`r.created_at < ${limites.hasta.toISOString()}::timestamptz`,
-    // Una reserva sin lanzar (esperando, o cancelada antes de su hora) no
-    // cuenta: todavía no se le ha pedido taxi a nadie (02/12/2026).
-    sql`not (r.scheduled_for is not null and r.reservada_en is null)`,
-  ];
+  // Las reservas que esperan son todas, sin periodo: así se ven en *Carreras*,
+  // y el archivo salía vacío (15/12/2026).
+  const soloReservas = params.statuses?.length === 1 && params.statuses[0] === 'SCHEDULED';
+  const condiciones: SQL[] = soloReservas
+    ? []
+    : [
+        sql`r.created_at >= ${limites.desde.toISOString()}::timestamptz`,
+        sql`r.created_at < ${limites.hasta.toISOString()}::timestamptz`,
+        // Una reserva sin lanzar (esperando, o cancelada antes de su hora) no
+        // cuenta: todavía no se le ha pedido taxi a nadie (02/12/2026).
+        sql`not (r.scheduled_for is not null and r.reservada_en is null)`,
+      ];
   const enLista = (valores: string[]) => sql.join(valores.map((v) => sql`${v}`), sql`, `);
 
   if (params.statuses?.length) condiciones.push(sql`r.status::text in (${enLista(params.statuses)})`);
+  // «Canceladas» y «Sin taxi» como las separa *Carreras*: la que cerró el
+  // sistema porque nadie la tomó es de las segundas (15/12/2026).
+  if (params.sinTaxi === true) condiciones.push(sql`(r.status <> 'CANCELLED' or r.cancelled_by = 'system')`);
+  if (params.sinTaxi === false) condiciones.push(sql`r.cancelled_by is distinct from 'system'`);
+  if (params.createdBy) condiciones.push(sql`r.created_by = ${params.createdBy}::uuid`);
   if (params.zoneId) condiciones.push(sql`r.zone_id = ${params.zoneId}::uuid`);
   if (params.zoneIds?.length) condiciones.push(sql`r.zone_id::text in (${enLista(params.zoneIds)})`);
   // Por el ámbito de la carrera y no por el de su zona: las que no tienen zona dibujada también cuentan (03/12/2026).
   if (params.zoneKind) condiciones.push(sql`r.ambito = ${params.zoneKind}`);
   if (params.lines?.length) condiciones.push(sql`r.line in (${enLista(params.lines)})`);
   if (params.query?.trim()) {
-    // La misma búsqueda que el panel: código, cliente, teléfono o dirección.
-    const aguja = `%${params.query.trim()}%`;
+    // La misma búsqueda que el panel (`RidesService.list`): código, cliente,
+    // celular, dirección, conductor, placa o móvil (15/12/2026).
+    const escrito = params.query.trim();
+    const aguja = patronDeBusqueda(escrito);
+    const digitos = escrito.replace(/\D/g, '');
     condiciones.push(
-      sql`(r.code ilike ${aguja} or c.name ilike ${aguja} or c.phone ilike ${aguja} or r.pickup_text ilike ${aguja})`,
+      sql`(r.code ilike ${aguja} or ${contiene(sql`c.name`, aguja)} or ${contiene(sql`r.pickup_text`, aguja)}
+           or exists (select 1 from drivers db where db.id = r.driver_id and ${contiene(sql`db.name`, aguja)})
+           or exists (select 1 from vehicles vb where vb.id = r.vehicle_id and (vb.plate ilike ${aguja} or vb.internal_number ilike ${aguja}))
+           ${digitos.length >= 4 ? sql`or c.phone ilike ${`%${digitos}%`}` : sql``})`,
     );
   }
   if (params.excludeTests) condiciones.push(sql`not c.es_prueba`);
@@ -469,7 +486,8 @@ export function resumir(filas: FilaCarrera[], dias?: string[], abandonos: Abando
     const z = porZona.get(zona) ?? { zona, tipo: f.zonaTipo ?? '—', carreras: 0, finalizadas: 0, sinTaxi: 0, canceladas: 0 };
     z.carreras += 1;
     if (f.estado === 'COMPLETED') z.finalizadas += 1;
-    if (f.estado === 'CANCELLED') z.canceladas += 1;
+    // Sin las que se cerraron por falta de taxi: esas van en «Sin taxi» (15/12/2026).
+    if (CANCELADA(f)) z.canceladas += 1;
     // Las que se quedaron sin conductor: dice dónde falta flota (29/11/2026).
     if (SIN_TAXI(f)) z.sinTaxi += 1;
     porZona.set(zona, z);
@@ -494,7 +512,7 @@ export function resumir(filas: FilaCarrera[], dias?: string[], abandonos: Abando
         c.finalizadas += 1;
         c.km += f.distanciaKm ?? 0;
       }
-      if (f.estado === 'CANCELLED') c.canceladas += 1;
+      if (CANCELADA(f)) c.canceladas += 1;
       if (f.estado === 'CANCELLED' && f.canceladaPor === 'driver') c.canceladasPorEl += 1;
       if (f.duracionMinutos !== null) c.duraciones.push(f.duracionMinutos);
       if (f.llegadaSegundos !== null) c.llegadas.push(f.llegadaSegundos);

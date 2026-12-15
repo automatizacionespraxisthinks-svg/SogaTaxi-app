@@ -10,6 +10,7 @@ import {
 } from '@tax/shared';
 import { Button, Skeleton, Switch, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../../api/client';
+import { AvisoAlSalir } from '../AvisoAlSalir';
 import { BarraDeCambios } from '../FichaPiezas';
 import { Paso } from './Paso';
 
@@ -29,7 +30,7 @@ const metros = (m: number) => (m >= 1000 ? `${String(Math.round(m / 100) / 10).r
 export function DespachoPorTurnos({ editable }: { editable: boolean }) {
   const ajustes = useAjustesDeDespacho();
 
-  if (ajustes.isError) {
+  if (ajustes.isError && !ajustes.data) {
     return (
       <div className="tone-critical rounded-lg border-2 border-[var(--danger-fill)] bg-surface p-5 shadow-sm">
         <p className="flex items-center gap-2 text-lg font-semibold text-danger">
@@ -159,6 +160,7 @@ function Turnos({ guardados, editable }: { guardados: AjustesDespacho; editable:
 
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
+      <AvisoAlSalir hayCambios={editable && cambios.length > 0} />
       <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div className="lg:border-r lg:border-line">
           <div className="border-b border-line px-4 py-3">

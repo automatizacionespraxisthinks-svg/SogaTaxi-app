@@ -12,6 +12,7 @@ import { useRefrescarDocumentos } from '../api/documentos';
 import { useCifrasDeHoy } from '../api/informes';
 import { useLive } from '../live/store';
 import { movilDe } from '../map/taxis';
+import { AvisoAlSalir } from '../components/AvisoAlSalir';
 import {
   AccesoDelConductor,
   EditorDeVehiculos,
@@ -239,7 +240,10 @@ export function FichaConductor() {
   const campos = useCamposExtra().data ?? [];
   const camposDelConductor = campos.filter((c) => c.entidad === 'conductor' && c.activo);
   const dispositivos = useDispositivos(driverId, gestionar);
-  const celular = (dispositivos.data ?? []).find((d) => !d.revokedAt);
+  // El activo; si no hay, el último que usó: ya entró alguna vez (15/12/2026).
+  const celular =
+    (dispositivos.data ?? []).find((d) => !d.revokedAt) ??
+    [...(dispositivos.data ?? [])].sort((a, b) => (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? ''))[0];
 
   const ficha = useQuery({
     queryKey: ['ficha-conductor', driverId],
@@ -326,14 +330,6 @@ export function FichaConductor() {
     }
     return lista;
   }, [b, original, f, campos]);
-
-  // Salir con cambios sin guardar avisa: el navegador pregunta antes de cerrar.
-  useEffect(() => {
-    if (!editando || cambios.length === 0) return;
-    const avisar = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', avisar);
-    return () => window.removeEventListener('beforeunload', avisar);
-  }, [editando, cambios.length]);
 
   /* ---------------------------------------------------------- errores --- */
 
@@ -595,7 +591,14 @@ export function FichaConductor() {
     return (
       <div className="p-5">
         <Volver />
-        {ficha.isError || (!cargando && !driver) ? (
+        {ficha.isError && !(ficha.error instanceof ApiError && ficha.error.status === 404) ? (
+          <EmptyState
+            icon={<UserRound className="size-4" />}
+            title="No se pudo cargar la ficha"
+            description={ficha.error instanceof ApiError ? ficha.error.message : 'Revise la conexión.'}
+            action={<Button loading={ficha.isFetching} onClick={() => void ficha.refetch()}>Reintentar</Button>}
+          />
+        ) : ficha.isError || (!cargando && !driver) ? (
           <EmptyState
             icon={<UserRound className="size-4" />}
             title="No se encontró ese conductor"
@@ -655,6 +658,7 @@ export function FichaConductor() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <AvisoAlSalir hayCambios={editando && cambios.length > 0} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-6xl px-5 pb-8">
           <div className="pt-4">
@@ -713,8 +717,8 @@ export function FichaConductor() {
             <Cifra etiqueta="En turno desde" valor={driver.shiftStartedAt ? formatTime(driver.shiftStartedAt) : 'Sin turno'} />
             <Cifra
               etiqueta="App del conductor"
-              valor={celular?.lastSeenAt ? formatRelative(celular.lastSeenAt) : gestionar ? (dispositivos.isLoading ? '…' : 'Nunca ha entrado') : '—'}
-              nota={celular?.lastSeenAt ? 'última vez que se vio el celular' : undefined}
+              valor={celular?.lastSeenAt ? formatRelative(celular.lastSeenAt) : dispositivos.data ? (celular ? 'Sin actividad' : 'Nunca ha entrado') : dispositivos.isLoading && gestionar ? '…' : '—'}
+              nota={celular?.revokedAt ? 'sesión cerrada: debe volver a entrar' : celular?.lastSeenAt ? 'última vez que se vio el celular' : undefined}
             />
           </div>
 
@@ -786,6 +790,8 @@ export function FichaConductor() {
             />
           </div>
 
+          {/* Mientras guarda no se escribe: al terminar se cierra la edición y se perdería. */}
+          <fieldset disabled={guardando} className="min-w-0">
           {/* ---------------------------------------------------- Datos --- */}
           {pestana === 'datos' ? (
             <div ref={datosRef} onKeyDown={editando ? enterALaSiguiente : undefined} className="mt-5">
@@ -1267,6 +1273,7 @@ export function FichaConductor() {
               <TurnosYServicios driverId={f.id} />
             </div>
           ) : null}
+          </fieldset>
         </div>
       </div>
 

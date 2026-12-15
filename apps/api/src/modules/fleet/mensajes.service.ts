@@ -351,6 +351,8 @@ export class MensajesService {
              (select count(*)::int from driver_messages n
                where n.driver_id = m.driver_id and n.de = 'conductor' and n.read_at is null) as sin_leer
         from driver_messages m
+        -- Sin los eliminados: no salen en la lista y su número rojo quedaba pegado (15/12/2026).
+        join drivers d on d.id = m.driver_id and d.eliminado_at is null
        order by m.driver_id, m.created_at desc
     `);
     return {

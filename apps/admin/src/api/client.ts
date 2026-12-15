@@ -256,12 +256,25 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
  * caducó. Con `fetch` se comprueba la respuesta y el error se ve en el panel.
  */
 async function download(path: string, fileName: string): Promise<void> {
-  const response = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
+  } catch {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Sin conexión con el servidor',
+      status: 0,
+      code: 'NETWORK',
+      detail: 'No hay conexión con el servidor. Revise el internet de la oficina y vuelva a intentarlo.',
+    });
+  }
   if (!response.ok) {
     const problem = (await response.json().catch(() => null)) as Partial<ProblemDocument> | null;
+    // Igual que las demás peticiones: con la sesión vencida se vuelve al acceso.
+    if (response.status === 401) volverAlAcceso();
     throw new ApiError({
       type: problem?.type ?? 'about:blank',
-      title: problem?.title ?? response.statusText,
+      title: problem?.title || response.statusText || 'No se pudo descargar: intente de nuevo en un momento',
       status: response.status,
       code: problem?.code ?? 'INTERNAL',
       detail: problem?.detail,

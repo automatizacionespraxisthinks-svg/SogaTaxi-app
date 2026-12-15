@@ -142,7 +142,7 @@ async function main(): Promise<void> {
   apiKeyId = uuidv7();
   await pool.query(
     `insert into api_keys (id, name, prefix, key_hash, scopes) values ($1, 'prueba-grupo-b', $2, $3, $4)`,
-    [apiKeyId, prefix, await hashSecret(secret), JSON.stringify(['rides:read', 'rides:write'])],
+    [apiKeyId, prefix, await hashSecret(secret), JSON.stringify(['rides:read', 'rides:write', 'rides:list'])],
   );
   apiKey = `tax_${prefix}_${secret}`;
 
@@ -305,6 +305,11 @@ async function main(): Promise<void> {
     ).rows[0];
     assert(Boolean(evento), 'la cancelación dejó su aviso al cliente');
     await pool.query(`update outbox_events set status = 'dead', attempts = 8, last_error = 'HTTP 502' where event_id = $1`, [
+      evento!.event_id,
+    ]);
+    // La lista trae los 100 más recientes: lo que dejaron muerto las demás
+    // pruebas de hoy (no hay n8n en local) taparía al viejo de este caso.
+    await pool.query(`update outbox_events set created_at = created_at - interval '1 day' where status = 'dead' and created_at > now() - interval '24 hours' and event_id <> $1`, [
       evento!.event_id,
     ]);
     // Uno viejo: de hace tres horas, ya no le sirve a nadie.

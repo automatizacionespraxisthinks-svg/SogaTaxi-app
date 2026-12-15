@@ -177,7 +177,7 @@ export function Reportes() {
 
       <Tabs value={ver} onChange={setVer} options={PESTANAS} />
 
-      {tablero.isError ? (
+      {tablero.isError && !t ? (
         <Card>
           <EmptyState
             icon={<AlertTriangle className="size-4" />}
@@ -1081,11 +1081,21 @@ function ExportQueue() {
   return (
     <Card className="space-y-3">
       <CardHeader
-        title="Exportaciones"
+        title="Descargas"
         subtitle="Se generan en segundo plano para no frenar la operación"
       />
 
-      {exportaciones.isLoading ? (
+      {exportaciones.isError && !exportaciones.data ? (
+        <EmptyState
+          title="No se pudieron cargar las descargas"
+          description="Revise la conexión."
+          action={
+            <Button loading={exportaciones.isFetching} onClick={() => void exportaciones.refetch()}>
+              Reintentar
+            </Button>
+          }
+        />
+      ) : exportaciones.isLoading ? (
         <Skeleton className="h-24" />
       ) : filas.length === 0 ? (
         <EmptyState
@@ -1137,7 +1147,7 @@ function ExportQueue() {
       )}
 
       <p className="text-micro text-ink-muted">
-        Se guardan 7 días y luego se borran solas. Llevan nombres y teléfonos de clientes: compártelas
+        Se guardan 7 días y luego se borran solas. Llevan nombres y teléfonos de clientes: compártalas
         solo con quien las necesite.
       </p>
     </Card>

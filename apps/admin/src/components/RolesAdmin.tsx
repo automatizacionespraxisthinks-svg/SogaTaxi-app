@@ -8,7 +8,7 @@ import {
   completarPermisos,
   type Permiso,
 } from '@tax/shared';
-import { Banner, Button, Card, Field, Input, Sheet, Skeleton, Switch, cn, useToast } from '@tax/ui';
+import { Banner, Button, Card, EmptyState, Field, Input, Sheet, Skeleton, Switch, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../api/client';
 import { useSesion } from '../api/queries';
 import { BarraDeCambios } from './FichaPiezas';
@@ -160,7 +160,17 @@ export function RolesAdmin() {
         </div>
 
         <Card flush className="overflow-hidden">
-          {roles.isLoading ? (
+          {roles.isError && !roles.data ? (
+            <EmptyState
+              title="No se pudieron cargar los roles"
+              description={roles.error instanceof ApiError ? roles.error.message : 'Revise la conexión.'}
+              action={
+                <Button loading={roles.isFetching} onClick={() => void roles.refetch()}>
+                  Reintentar
+                </Button>
+              }
+            />
+          ) : roles.isLoading ? (
             <Skeleton className="m-4 h-96" />
           ) : (
             <div className="overflow-x-auto">
@@ -259,6 +269,9 @@ export function RolesAdmin() {
           <EditorDeRol
             key={editor.tipo === 'editar' ? editor.rol.key : 'nuevo'}
             rol={editor.tipo === 'editar' ? editor.rol : undefined}
+            // Los interruptores ya movidos en la tabla se ven también aquí: antes,
+            // cambiarle el nombre al rol los perdía callado (15/12/2026).
+            movidos={editor.tipo === 'editar' ? borrador[editor.rol.key] : undefined}
             onListo={() => {
               // Lo que se guarde en la ventana manda sobre lo movido en la tabla.
               if (editor.tipo === 'editar') setBorrador(({ [editor.rol.key]: _, ...resto }) => resto);
@@ -359,14 +372,14 @@ function AreaDeTabla({
 }
 
 /** Crear un rol o editar uno. Sin `rol`, es nuevo. */
-function EditorDeRol({ rol, onListo }: { rol?: Rol; onListo: () => void }) {
+function EditorDeRol({ rol, movidos, onListo }: { rol?: Rol; movidos?: Permiso[]; onListo: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const mios = useSesion().data?.user.permissions ?? [];
 
   const [nombre, setNombre] = useState(rol?.name ?? '');
   const [descripcion, setDescripcion] = useState(rol?.description ?? '');
-  const [permisos, setPermisos] = useState<Permiso[]>(rol?.permissions ?? []);
+  const [permisos, setPermisos] = useState<Permiso[]>(movidos ?? rol?.permissions ?? []);
   const [codigo, setCodigo] = useState('');
   const [error, setError] = useState<string>();
   const [confirmarBorrado, setConfirmarBorrado] = useState(false);

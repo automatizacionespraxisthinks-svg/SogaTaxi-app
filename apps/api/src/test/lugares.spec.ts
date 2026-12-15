@@ -104,6 +104,18 @@ describe('catálogo de lugares', () => {
     expect(buscarLugar('voy a la terminal de Duitama', LUGARES)?.lugar.id).toBe('duitama');
   });
 
+  it('otro sitio que solo comparte el nombre no es ese lugar (15/12/2026)', () => {
+    const l = (x: string, name: string, aliases: string[]) => ({ id: x, name, aliases, uses: 0 });
+    const AQUI = [l('plaza', 'Plaza de la Villa', ['la plaza']), l('capilla', 'Capilla de Santa Bárbara', ['santa barbara']), l('hospital', 'Hospital Regional', ['hospital']), l('ara', 'Ara de la Carrera 11 Sur', ['ara']), l('ermita', 'Hotel La Ermita', ['la ermita'])];
+    const es = (t: string) => buscarLugar(t, AQUI)?.lugar.id ?? null;
+    for (const t of ['Hotel Cacique Plaza 2', 'Conjunto Santa Bárbara 1', 'Edificio Murano Plaza', 'Hospital Médico Veterinario', 'Ara frente al SENA']) expect(es(t), t).toBeNull();
+    expect(es('edificio blanco frente al hospital')).toBe('hospital');
+    expect(es('Hospital Regional, urgencias')).toBe('hospital');
+    expect(es('Hotel La Ermita')).toBe('ermita');
+    expect(es('virgen de Santa Bárbara')).toBe('capilla');
+    expect(es('almacén Ara')).toBe('ara');
+  });
+
   it('no inventa: sin coincidencia no hay lugar', () => {
     expect(buscarLugar('Calle 25 #18-40', LUGARES)).toBeNull();
   });

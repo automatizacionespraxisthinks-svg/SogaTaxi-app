@@ -4,7 +4,7 @@ import { haversineKm, leerDireccion, normalizarDireccion, normalizarParaBuscar, 
 import { DB, type Database } from '../../db/db.module';
 import { driverPositions, rideStatusHistory, rides } from '../../db/schema';
 import { cercaDelMunicipio } from '../../db/limite-municipal';
-import { municipioVecinoDe, puebloNombrado } from '../../db/municipios-vecinos';
+import { puebloNombrado, quedaEnElMunicipio } from '../../db/municipios-vecinos';
 
 /**
  * Direcciones aprendidas de los conductores (05/12/2026).
@@ -82,7 +82,7 @@ export interface Recogida {
  */
 export function enSuMunicipio(texto: string, punto: Point): boolean {
   const enPueblo = puebloNombrado(texto);
-  if (enPueblo) return municipioVecinoDe(punto) === enPueblo.municipio;
+  if (enPueblo) return quedaEnElMunicipio(punto, enPueblo.municipio);
   return cercaDelMunicipio(punto, 0.5);
 }
 

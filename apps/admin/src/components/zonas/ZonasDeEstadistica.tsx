@@ -44,6 +44,9 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
     staleTime: 60_000,
   });
 
+  /** Sin el informe no se sabe: va «—», no un cero que parece real (15/12/2026). */
+  const hayCifras = verCifras && Boolean(tablero.data);
+
   const filas = useMemo(() => {
     const porNombre = new Map((tablero.data?.porZona ?? []).map((z) => [z.zona, z]));
     const enTurno = drivers.filter((d) => d.status !== 'OFF_SHIFT' && d.position);
@@ -181,16 +184,16 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
                     <span className="flex items-center gap-1.5 truncate text-ink">
                       <span className="truncate">{f.zona.name}</span>
                       {f.zona.esReferencia ? <Crosshair className="size-3.5 shrink-0 text-ink-muted" aria-label="Punto de partida" /> : null}
-                      <span className="tnum shrink-0 text-ink-muted">· {verCifras ? f.carreras : '—'}</span>
+                      <span className="tnum shrink-0 text-ink-muted">· {hayCifras ? f.carreras : '—'}</span>
                       {f.zona.kind === 'rural' ? <span className="shrink-0 text-micro text-ink-muted">vereda</span> : null}
                     </span>
-                    {verCifras ? (
+                    {hayCifras ? (
                       <span className="mt-1 block h-1.5 rounded-full bg-surface-sunk">
                         <span className="block h-1.5 rounded-full bg-brand-strong" style={{ width: `${Math.max(2, Math.round((f.carreras / maximo) * 100))}%` }} />
                       </span>
                     ) : null}
                   </span>
-                  <span className={cn('tnum text-right', f.sinTaxi > 0 ? 'font-semibold text-danger' : 'text-ink-muted')}>{verCifras ? f.sinTaxi : '—'}</span>
+                  <span className={cn('tnum text-right', f.sinTaxi > 0 ? 'font-semibold text-danger' : 'text-ink-muted')}>{hayCifras ? f.sinTaxi : '—'}</span>
                   <span className="tnum text-right text-ink-secondary">{f.taxis}</span>
                 </button>
               </li>
@@ -223,7 +226,7 @@ export function ZonasDeEstadistica({ editable, verCifras, onNueva }: { editable:
           ) : (
             <p className="border-t border-line px-3 py-2 text-caption text-ink-muted">
               {editable ? 'Toque una zona para resaltarla en el mapa, moverla o usarla de punto de partida.' : 'Toque una zona para resaltarla en el mapa.'}
-              {verCifras ? '' : ' Para ver las cifras hace falta «Ver reportes».'}
+              {verCifras ? (tablero.isError && !tablero.data ? ' No se pudieron cargar las cifras: revise la conexión.' : '') : ' Para ver las cifras hace falta «Ver reportes».'}
             </p>
           )}
         </div>

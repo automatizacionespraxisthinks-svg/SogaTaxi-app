@@ -140,11 +140,14 @@ async function main(): Promise<void> {
     const fuera = await pedir({ text: 'Plaza de los Libertadores', point: DUITAMA });
     assert(fuera.status >= 400 && fuera.body.code === 'OUT_OF_COVERAGE', `Duitama: ${String(fuera.body.code)} (HTTP ${fuera.status})`, fuera.body);
 
-    console.log('\n6b. En Nobsa, Nazareth y Firavitoba sí se recoge (pieza 6)');
+    console.log('\n6b. En los municipios cercanos atendidos sí se recoge');
     for (const [pueblo, point] of [
       ['Nobsa', { lat: 5.7697, lng: -72.9401 }],
       ['Nazareth', { lat: 5.7682, lng: -72.8965 }],
       ['Firavitoba', { lat: 5.6689, lng: -72.9936 }],
+      ['Tibasosa', { lat: 5.7472, lng: -72.9997 }],
+      ['Corrales', { lat: 5.8294, lng: -72.844 }],
+      ['Monguí', { lat: 5.7236, lng: -72.8492 }],
     ] as const) {
       const r = await pedir({ text: `Parque principal, ${pueblo}`, point });
       assert(r.status === 201, `${pueblo}: la carrera se crea (HTTP ${r.status} ${String(r.body.code ?? '')})`, r.body);
@@ -157,9 +160,9 @@ async function main(): Promise<void> {
     const deNobsa = await pedir({ text: 'Calle 5 # 3-20, Nobsa' });
     const enSogamoso = deNobsa.status === 201 && typeof deNobsa.body.pickupLat === 'number' && (deNobsa.body.pickupLat as number) < 5.744 && deNobsa.body.pickupSource !== 'sin_ubicar';
     assert(!enSogamoso, `una dirección escrita de Nobsa no se ubica en Sogamoso (HTTP ${deNobsa.status}, ${String(deNobsa.body.pickupSource ?? deNobsa.body.code)})`, deNobsa.body);
-    const tibasosa = await pedir({ text: 'Parque principal', point: { lat: 5.7472, lng: -72.9997 } });
-    assert(tibasosa.status >= 400 && tibasosa.body.code === 'OUT_OF_COVERAGE', `Tibasosa se sigue rechazando: ${String(tibasosa.body.code)} (HTTP ${tibasosa.status})`);
-    assert(/Nobsa, Nazareth y Firavitoba/.test(String(tibasosa.body.detail ?? tibasosa.body.message ?? JSON.stringify(tibasosa.body))), 'y el mensaje dice dónde sí se recoge', tibasosa.body);
+    const iza = await pedir({ text: 'Parque principal', point: { lat: 5.6122, lng: -72.9795 } });
+    assert(iza.status >= 400 && iza.body.code === 'OUT_OF_COVERAGE', `Iza se sigue rechazando: ${String(iza.body.code)} (HTTP ${iza.status})`);
+    assert(/Tibasosa, Corrales y Monguí/.test(String(iza.body.detail ?? iza.body.message ?? JSON.stringify(iza.body))), 'y el mensaje dice dónde sí se recoge', iza.body);
 
     console.log('\n7. Ninguna carrera de la prueba quedó sin lado');
     const { rows: lados } = await pool.query<{ ambito: string; n: number }>(

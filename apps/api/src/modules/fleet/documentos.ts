@@ -3,6 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
+import { fechaIsoValida } from '@tax/shared';
 import { AppError } from '../../common/problem';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { zodBody } from '../../common/zod.pipe';
@@ -34,7 +35,7 @@ import { FleetService } from './fleet.service';
 const fecha = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha va como AAAA-MM-DD')
-  .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), 'Esa fecha no existe');
+  .refine(fechaIsoValida, 'Esa fecha no existe');
 
 const nuevoTipoSchema = z.object({
   nombre: z.string().trim().min(3, 'Escriba el nombre del documento').max(60),
@@ -128,8 +129,20 @@ export class DocumentosService {
   async crearTipo(entrada: z.infer<typeof nuevoTipoSchema>, quien: Quien) {
     const clave = claveDe(entrada.nombre);
     if (!clave) throw new AppError('VALIDATION_FAILED', 'Ese nombre no sirve: use letras o números.');
-    const [ya] = await this.db.select({ id: tiposDeDocumento.id }).from(tiposDeDocumento).where(eq(tiposDeDocumento.clave, clave)).limit(1);
-    if (ya) throw new AppError('VALIDATION_FAILED', `Ya existe un documento llamado «${entrada.nombre}».`);
+    const [ya] = await this.db.select().from(tiposDeDocumento).where(eq(tiposDeDocumento.clave, clave)).limit(1);
+    /*
+     * Uno que se dejó de exigir vuelve con sus fechas (15/12/2026): antes
+     * decía «ya existe», no se veía en ninguna parte y no había cómo
+     * recuperarlo desde el panel.
+     */
+    if (ya && !ya.activo && ya.entidad === entrada.entidad) {
+      await this.cambiarTipo(ya.id, { activo: true, avisa: entrada.avisa, bloquea: entrada.bloquea }, quien);
+      return { id: ya.id, clave };
+    }
+    if (ya) {
+      const dueno = ya.entidad === 'conductor' ? 'del conductor' : 'del vehículo';
+      throw new AppError('VALIDATION_FAILED', `Ya existe un documento ${dueno} llamado «${ya.nombre}». Use otro nombre.`);
+    }
     const [{ maximo } = { maximo: 0 }] = await this.db.select({ maximo: sql<number>`coalesce(max(${tiposDeDocumento.orden}), 0)::int` }).from(tiposDeDocumento);
     const id = uuidv7();
     await this.db.insert(tiposDeDocumento).values({ id, clave, ...entrada, orden: maximo + 10 });

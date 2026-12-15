@@ -12,7 +12,6 @@ import {
 import {
   Card,
   EmptyState,
-  Input,
   Segmented,
   Stat,
   StatusPill,
@@ -20,7 +19,9 @@ import {
   cn,
 } from '@tax/ui';
 import { api } from '../api/client';
+import { paraBuscar, sinSeparar } from '../api/texto';
 import { useLive } from '../live/store';
+import { Buscador } from '../components/Buscador';
 import { usePuede } from '../api/queries';
 import { useCifrasDeHoy } from '../api/informes';
 import { NuevoConductorBoton } from '../components/ConductorAdmin';
@@ -30,6 +31,17 @@ import { movilDe } from '../map/taxis';
 import { PastillaDePapeles, estadoDeFecha } from '../components/Papeles';
 
 type Filter = 'turno' | 'disponibles' | 'carrera' | 'problema' | 'con-app' | 'sin-app' | 'sin-cedula' | 'todos';
+
+/**
+ * En turno y sin ubicación hace más de un minuto. Si el celular no ha mandado
+ * ninguna, se cuenta desde que abrió el turno (15/12/2026): antes salía
+ * «Disponible» sin ninguna señal de que no tenía GPS.
+ */
+function sinGpsReciente(d: Driver): boolean {
+  if (d.status === 'OFF_SHIFT') return false;
+  if (d.positionAgeSeconds != null) return d.positionAgeSeconds > 60;
+  return d.shiftStartedAt ? Date.now() - new Date(d.shiftStartedAt).getTime() > 60_000 : true;
+}
 
 /**
  * Lo que la oficina tiene que atender ya: suspendido, papeles vencidos, sin
@@ -42,7 +54,7 @@ function problemaUrgente(d: Driver): boolean {
     Boolean(d.suspendidoHasta) ||
     d.vehicle.active === false ||
     estadoDeFecha(d.papelesVence).estado === 'vencido' ||
-    (d.status !== 'OFF_SHIFT' && (d.positionAgeSeconds ?? 0) > 60)
+    sinGpsReciente(d)
   );
 }
 
@@ -67,7 +79,7 @@ function tieneProblema(d: Driver): boolean {
 
 const FILTERS: { value: Filter; label: string; match: (d: Driver) => boolean }[] = [
   { value: 'turno', label: 'En turno', match: (d) => d.status !== 'OFF_SHIFT' },
-  { value: 'disponibles', label: 'Disponibles', match: (d) => d.status === 'AVAILABLE' },
+  { value: 'disponibles', label: 'Disponibles', match: (d) => d.active !== false && d.status === 'AVAILABLE' },
   { value: 'carrera', label: 'En carrera', match: (d) => d.status === 'ON_RIDE' },
   { value: 'problema', label: 'Con problema', match: (d) => d.active !== false && tieneProblema(d) },
   /*
@@ -123,6 +135,7 @@ export function Vehiculos() {
  */
 export function Conductores() {
   const drivers = useLive((s) => s.drivers);
+  const cargando = useLive((s) => s.loading);
   const navigate = useNavigate();
   // En la dirección: al volver de una ficha, la lista queda como estaba.
   const [params, setParams] = useSearchParams();
@@ -186,7 +199,8 @@ export function Conductores() {
   const idsPorCedula = useMemo(() => new Set(porCedula.data?.ids ?? []), [porCedula.data]);
 
   const rows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = paraBuscar(query);
+    const placaBuscada = sinSeparar(query);
     const digitos = needle.replace(/\D/g, '');
     // Buscando, se mira toda la flota —también los desactivados—, no solo el filtro.
     const base = needle ? drivers : drivers.filter((d) => active.match(d));
@@ -196,11 +210,11 @@ export function Conductores() {
         (d) =>
           !needle ||
           idsPorCedula.has(d.id) ||
-          d.name.toLowerCase().includes(needle) ||
+          paraBuscar(d.name).includes(needle) ||
           d.code.includes(needle) ||
-          d.vehicle.plate.toLowerCase().includes(needle) ||
+          sinSeparar(d.vehicle.plate).includes(placaBuscada) ||
           (digitos.length >= 4 && d.phone.replace(/\D/g, '').includes(digitos)) ||
-          (d.moviles ?? []).some((m) => m.placa.toLowerCase().includes(needle) || m.interno?.includes(needle)),
+          (d.moviles ?? []).some((m) => sinSeparar(m.placa).includes(placaBuscada) || m.interno?.includes(needle)),
       )
       .sort((a, b) =>
         orden === 'nombre'
@@ -211,9 +225,7 @@ export function Conductores() {
       );
   }, [drivers, active, query, orden, hoyDe, idsPorCedula]);
 
-  const stale = drivers.filter(
-    (d) => d.status !== 'OFF_SHIFT' && (d.positionAgeSeconds ?? 0) > 60,
-  ).length;
+  const stale = drivers.filter(sinGpsReciente).length;
 
   /*
    * Conductores y vehículos son dos cuentas distintas (26/11/2026). La
@@ -272,9 +284,9 @@ export function Conductores() {
             />
             <div className="relative min-w-52 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
+              <Buscador
+                valor={query}
+                onCambiar={setQuery}
                 placeholder="Móvil, nombre, cédula, placa, código o celular…"
                 className="pl-8"
                 aria-label="Buscar conductores"
@@ -288,7 +300,7 @@ export function Conductores() {
             >
               <option value="movil">Ordenar: móvil</option>
               <option value="nombre">Ordenar: nombre</option>
-              <option value="carreras">Ordenar: carreras de hoy</option>
+              {puede('reportes.ver') ? <option value="carreras">Ordenar: carreras de hoy</option> : null}
             </select>
             {gestionar ? <NuevoConductorBoton /> : null}
           </div>
@@ -297,8 +309,8 @@ export function Conductores() {
             <Card>
               <EmptyState
                 icon={<Car className="size-4" />}
-                title="Ningún conductor coincide"
-                description="Ajuste el filtro o limpie la búsqueda."
+                title={drivers.length === 0 && cargando ? 'Cargando los conductores…' : 'Ningún conductor coincide'}
+                description={drivers.length === 0 && cargando ? undefined : 'Ajuste el filtro o limpie la búsqueda.'}
               />
             </Card>
           ) : (
@@ -323,6 +335,7 @@ export function Conductores() {
                         key={driver.id}
                         driver={driver}
                         hoy={hoyDe.get(driver.id)}
+                        hayCifras={Boolean(cifrasHoy.data)}
                         onAbrir={() => navigate(`/conductores/${driver.id}`)}
                       />
                     ))}
@@ -349,15 +362,18 @@ export function Conductores() {
 function FilaDeConductor({
   driver,
   hoy,
+  hayCifras,
   onAbrir,
 }: {
   driver: Driver;
   hoy?: FilaConductorInforme;
+  /** Sin permiso de Reportes, o mientras cargan, no se sabe: va «—», no un 0. */
+  hayCifras: boolean;
   onAbrir: () => void;
 }) {
   const suspendido = Boolean(driver.suspendidoHasta);
   const inactivo = driver.active === false;
-  const sinSenal = driver.status !== 'OFF_SHIFT' && (driver.positionAgeSeconds ?? 0) > 60;
+  const sinSenal = sinGpsReciente(driver);
   const problema = !inactivo && problemaUrgente(driver);
   const faltan = inactivo ? [] : datosQueFaltan(driver);
   const movil = movilFijo(driver);
@@ -428,7 +444,7 @@ function FilaDeConductor({
             </span>
           </>
         ) : (
-          <span className="text-ink-muted">0</span>
+          <span className="text-ink-muted">{hayCifras ? 0 : '—'}</span>
         )}
       </td>
       <td className="whitespace-nowrap px-3 py-2">

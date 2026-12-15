@@ -76,7 +76,7 @@ export function CifrasPrincipales({ actual, anterior }: { actual: TableroInforme
         titulo="Terminadas"
         valor={terminadas}
         unidad="%"
-        delta={a ? cambio(terminadas, porcentaje(a.finalizadas, a.creadas), 'puntos') : null}
+        delta={a && a.creadas > 0 && c.creadas > 0 ? cambio(terminadas, porcentaje(a.finalizadas, a.creadas), 'puntos') : null}
         detalle={`${c.finalizadas.toLocaleString('es-CO')} carreras`}
       />
       <Cifra
@@ -251,7 +251,8 @@ function Barras({
       {filas.length === 0 ? (
         <p className="px-4 py-4 text-base text-ink-muted">Sin carreras en el periodo.</p>
       ) : (
-        <table className="w-full text-left text-base">
+        <div className="overflow-x-auto">
+        <table className="w-full min-w-[30rem] text-left text-base">
           <thead className="text-micro uppercase tracking-[0.05em] text-ink-muted">
             <tr>
               <th className="px-4 py-2 font-medium" />
@@ -280,6 +281,7 @@ function Barras({
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );

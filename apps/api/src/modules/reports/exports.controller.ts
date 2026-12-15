@@ -22,6 +22,8 @@ const solicitudSchema = z
     statuses: z.array(z.enum(RIDE_STATUSES)).max(RIDE_STATUSES.length).optional(),
     zoneId: z.string().uuid().optional(),
     query: z.string().trim().max(80).optional(),
+    sinTaxi: z.boolean().optional(),
+    createdBy: z.string().uuid().optional(),
     /** Los filtros del tablero de Reportes. */
     zoneIds: z.array(z.string().uuid()).max(50).optional(),
     zoneKind: z.enum(['urbano', 'rural']).optional(),

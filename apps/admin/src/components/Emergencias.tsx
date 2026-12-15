@@ -62,6 +62,8 @@ export function Emergencias() {
   /** Las que esta persona tiene desplegadas. */
   const [abiertas, setAbiertas] = useState<Set<string>>(() => new Set());
   const [cerrada, setCerrada] = useState<string | null>(null);
+  /** No se pudo marcar como atendida: sigue sonando, y hay que decir por qué. */
+  const [fallo, setFallo] = useState<string | null>(null);
   const vivo = useRef(true);
 
   const cargar = useCallback(async () => {
@@ -122,10 +124,13 @@ export function Emergencias() {
 
   const atender = async (e: Emergencia) => {
     desplegar(e.id, true);
+    setFallo(null);
     try {
       const atendida = await api.post<Emergencia>(`/v1/admin/emergencias/${e.id}/atender`, {});
       setLista((antes) => antes.map((x) => (x.id === e.id ? atendida : x)));
-    } catch {
+    } catch (causa) {
+      // 404: otra persona ya la cerró, y al recargar desaparece.
+      if (!(causa instanceof ApiError && causa.status === 404)) setFallo('No se pudo marcar como atendida. Revise la conexión y toque «Atender» otra vez.');
       void cargar();
     }
   };
@@ -136,6 +141,7 @@ export function Emergencias() {
       {cerrada ? (
         <p className="m-3 rounded-lg bg-ink px-4 py-3 text-on-ink">✓ Emergencia cerrada. El móvil {cerrada} vuelve a recibir servicios.</p>
       ) : null}
+      {fallo && sinAtender ? <p className="m-3 rounded-lg bg-ink px-4 py-3 text-on-ink">{fallo}</p> : null}
       {lista.map((e) => (
         <Una
           key={e.id}
@@ -288,7 +294,7 @@ function Cierre({ e, onVolver, onCerrada }: { e: Emergencia; onVolver: () => voi
     } catch (err) {
       // Otra persona la cerró primero: para esta pantalla también quedó cerrada.
       if (err instanceof ApiError && err.status === 404) onCerrada();
-      else setError('No se pudo cerrar. Revise la conexión e intente de nuevo.');
+      else setError(err instanceof ApiError && err.status !== 0 ? err.message : 'No se pudo cerrar. Revise la conexión e intente de nuevo.');
       setOcupado(false);
     }
   };

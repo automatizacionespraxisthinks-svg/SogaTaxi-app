@@ -5,7 +5,7 @@ import { Crosshair } from 'lucide-react';
 import type { Point, Zone } from '@tax/shared';
 import { poligonoCircular } from '@tax/shared';
 import { Input, cn } from '@tax/ui';
-import { CENTRO_DEL_MAPA, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
+import { CENTRO_DEL_MAPA, MAPA_EN_ESPANOL, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 const VACIO: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -16,8 +16,14 @@ const VACIO: FeatureCollection = { type: 'FeatureCollection', features: [] };
  * llegan las ubicaciones a la oficina, por WhatsApp o copiadas del mapa.
  */
 export function leerCoordenadas(texto: string): Point | null {
-  const t = decodeURIComponent(texto);
-  const patrones = [/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /[?&](?:q|query|ll|destination)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /^\s*(-?\d+\.\d+)\s*[,;\s]\s*(-?\d+\.\d+)\s*$/];
+  let t = texto;
+  try {
+    t = decodeURIComponent(texto);
+  } catch {
+    // Un «%» suelto no es un enlace: se lee tal cual, en vez de fallar callado.
+  }
+  // Primero `!3d…!4d…`, que es el sitio marcado: `@` es solo el centro de la vista (15/12/2026).
+  const patrones = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /@(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /[?&](?:q|query|ll|destination)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /^\s*(-?\d+\.\d+)\s*[,;\s]\s*(-?\d+\.\d+)\s*$/];
   for (const patron of patrones) {
     const m = t.match(patron);
     if (m) {
@@ -78,6 +84,7 @@ export function SelectorDePunto({
     if (!contenedor.current || mapa.current) return;
     registerPmtiles();
     const instancia = new MapLibreMap({
+      locale: MAPA_EN_ESPANOL,
       container: contenedor.current,
       style: buildStyle(TILES_URL, readPalette()),
       center: valor ? [valor.lng, valor.lat] : CENTRO_DEL_MAPA,
@@ -221,7 +228,7 @@ export function SelectorDePunto({
               usarPegado();
             }
           }}
-          placeholder="…o pega un enlace de Google Maps o «5.7148, -72.9279»"
+          placeholder="…o pegue un enlace de Google Maps o «5.7148, -72.9279»"
           aria-label="Enlace o coordenadas"
           className="flex-1"
         />

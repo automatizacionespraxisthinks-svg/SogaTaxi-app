@@ -57,6 +57,12 @@ export interface UbicadaPorElDane {
    * dirección está, pero sobre la diagonal o transversal del mismo número.
    */
   dePuerta?: boolean;
+  /**
+   * `true` cuando se dedujo de una cuadra a más de un cruce de distancia
+   * (15/12/2026): solo vale si ninguna otra fuente responde, y no sirve para
+   * poner en duda lo que diga el mapa.
+   */
+  deLejos?: boolean;
 }
 
 /** Los tipos de vía del DANE. Una avenida con nombre o una circular no tienen equivalente. */
@@ -85,6 +91,16 @@ const CUADRAS_SEGUIDAS_M = 400;
 const CRUCES_SEGUIDOS = 2.5;
 /** La cuadra de al lado, cuando solo hay una: el cruce siguiente o el anterior. */
 const CRUCE_DE_AL_LADO = 1.1;
+/**
+ * Y si tampoco está la de al lado, la siguiente (15/12/2026). Medido
+ * ocultando cada cuadra que el DANE sí tiene: con una a dos cruces el error
+ * es de 221 m de mediana y 561 m en el 95 % de los casos. No sirve para la
+ * puerta, pero sí para escoger el taxi, y es mejor que salir desde la plaza.
+ */
+const CRUCE_MAS_LEJANO = 2.1;
+/** Puertas mal puestas en el catastro: si casi todas las de la cuadra están juntas, las demás no cuentan. */
+const CASI_TODAS = 0.85;
+const MINIMO_DE_PUERTAS_JUNTAS = 4;
 /** Si las dos estimaciones se separan más que esto, no se promedian. */
 const ESTIMACIONES_DISTINTAS_M = 300;
 /** Cuánto puede salirse un punto del límite de Sogamoso y seguir contando. */
@@ -97,6 +113,17 @@ const mediana = (v: number[]): number => {
   return o.length % 2 ? o[medio]! : (o[medio - 1]! + o[medio]!) / 2;
 };
 const centro = (puntos: Point[]): Point => ({ lat: mediana(puntos.map((p) => p.lat)), lng: mediana(puntos.map((p) => p.lng)) });
+/**
+ * Las puertas de una cuadra sin las extraviadas (15/12/2026). En «carrera 11
+ * # 12», del centro, una sola puerta está puesta en el sur, a tres kilómetros,
+ * y por ella se descartaba la cuadra entera. Pasaba en 64 cuadras.
+ */
+function sinExtraviadas<T>(puertas: T[], punto: (p: T) => Point): T[] {
+  if (puertas.length < MINIMO_DE_PUERTAS_JUNTAS) return puertas;
+  const medio = centro(puertas.map(punto));
+  const juntas = puertas.filter((p) => m(punto(p), medio) <= CUADRA_REGADA_M);
+  return juntas.length >= MINIMO_DE_PUERTAS_JUNTAS && juntas.length >= puertas.length * CASI_TODAS ? juntas : puertas;
+}
 const letraEnNumero = (letra: string) => (letra ? Math.min(letra.toUpperCase().charCodeAt(0) - 64, 8) * 0.1 : 0);
 /** El orden de una vía entre sus vecinas: la 13A va después de la 13 y antes de la 14. */
 const orden = (numero: number, letra: string, bis: boolean) => numero + letraEnNumero(letra) + (bis ? 0.05 : 0);
@@ -205,8 +232,16 @@ export class DireccionesDane {
      * La cuadra está pero no se pudo escoger (la misma nomenclatura en dos
      * sectores): tampoco se estima desde las vecinas, que sería escoger uno
      * de los dos sin decirlo.
+     *
+     * Pero la vía que cruza sí puede decidir (15/12/2026): si sus puertas
+     * contra esta vía están todas juntas y quedan junto a uno de los dos
+     * grupos, la esquina es esa. «Carrera 11 # 12-16» sale así en el centro.
      */
-    if (propias.length) return null;
+    if (propias.length) {
+      const porElCruce = this.esquinaPorLaOtra(tipo, via, cruce, (via.cardinal ?? '').toUpperCase());
+      const junto = porElCruce && propias.some((c) => c.puertas.some((p) => m(p.punto, porElCruce) <= CUADRA_REGADA_M));
+      return junto ? { point: porElCruce, precision: 'aproximada', como: 'esquina hallada por la vía que cruza' } : null;
+    }
 
     /*
      * No está la cuadra: lo que se pueda deducir, y nunca más que
@@ -224,7 +259,7 @@ export class DireccionesDane {
 
   /** La puerta pedida dentro de sus cuadras, o la de número más parecido. */
   private enLaCuadra(cuadras: Cuadra[], puerta: number): UbicadaPorElDane | null {
-    const puertas = cuadras.flatMap((c) => c.puertas);
+    const puertas = sinExtraviadas(cuadras.flatMap((c) => c.puertas), (p) => p.punto);
     if (!puertas.length) return null;
 
     const exactas = puertas.filter((p) => p.placa === puerta).map((p) => p.punto);
@@ -309,6 +344,7 @@ export class DireccionesDane {
       .map((c) => ({ ...c, lejos: Math.abs(c.en - x) }))
       .sort((a, b) => a.lejos - b.lejos)[0];
     if (deAlLado && deAlLado.lejos <= CRUCE_DE_AL_LADO) return { point: deAlLado.punto, precision: 'aproximada', como: 'cuadra vecina de la misma vía' };
+    if (deAlLado && deAlLado.lejos <= CRUCE_MAS_LEJANO) return { point: deAlLado.punto, precision: 'aproximada', deLejos: true, como: 'cuadra más cercana que se conoce de la misma vía' };
     return null;
   }
 
@@ -330,7 +366,7 @@ export class DireccionesDane {
             ...(this.vias.get(DireccionesDane.clave(otro, cruce, '')) ?? []).filter((c) => esLaVia(c) && c.cuadrante === cuadrante),
           ]
         : (this.vias.get(DireccionesDane.clave(otro, cruce, '')) ?? []).filter((c) => esLaVia(c) && c.cuadrante !== 'SUR');
-      const puertas = candidatas.flatMap((c) => c.puertas).map((p) => p.punto);
+      const puertas = sinExtraviadas(candidatas.flatMap((c) => c.puertas).map((p) => p.punto), (p) => p);
       if (!puertas.length) continue;
       /*
        * El punto medio de esa cuadra de la otra vía: queda a media cuadra de
@@ -355,9 +391,12 @@ export class DireccionesDane {
     if (!tipoDeLaOtra || !(LA_CRUZAN[tipo] ?? []).includes(tipoDeLaOtra)) return null;
     const cuadrante = (via.cardinal ?? otra.cardinal ?? '').toUpperCase();
     const desde = (t: string, a: ViaLeida, b: ViaLeida): Point | null => {
-      const puertas = this.cuadras(t, { ...a, cardinal: cuadrante ? (cuadrante.toLowerCase() as ViaLeida['cardinal']) : undefined }, b)
-        .flatMap((c) => c.puertas)
-        .map((p) => p.punto);
+      const puertas = sinExtraviadas(
+        this.cuadras(t, { ...a, cardinal: cuadrante ? (cuadrante.toLowerCase() as ViaLeida['cardinal']) : undefined }, b)
+          .flatMap((c) => c.puertas)
+          .map((p) => p.punto),
+        (p) => p,
+      );
       if (!puertas.length) return null;
       const point = centro(puertas);
       return puertas.some((p) => m(p, point) > CUADRA_REGADA_M) ? null : point;
@@ -369,6 +408,10 @@ export class DireccionesDane {
       return { point: { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, precision: 'aproximada', como: 'esquina entre las cuadras de las dos vías' };
     }
     const una = a ?? b;
-    return una ? { point: una, precision: 'aproximada', como: 'esquina por la cuadra de una de las vías' } : null;
+    if (una) return { point: una, precision: 'aproximada', como: 'esquina por la cuadra de una de las vías' };
+    // Ninguna de las dos cuadras está: entre las vecinas, como una placa (15/12/2026).
+    // Solo con la vía que de verdad cruza en la cuadrícula: «calle 30 con transversal 26» no es con la carrera 26.
+    if (tipoDeLaOtra !== LA_CRUZAN[tipo]?.[0]) return null;
+    return this.estimar(tipo, { ...via, ...(cuadrante ? { cardinal: cuadrante.toLowerCase() as ViaLeida['cardinal'] } : {}) }, otra);
   }
 }

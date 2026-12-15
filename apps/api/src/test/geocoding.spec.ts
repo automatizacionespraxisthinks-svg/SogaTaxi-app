@@ -517,8 +517,8 @@ describe('GeocodingService', () => {
         como: 'limite',
         municipio: 'Sogamoso',
       });
-      // Tibasosa, al occidente: fuera del límite, así que ahí sí decide Google.
-      await servicio.cobertura({ lat: 5.7472, lng: -72.9997 });
+      // Duitama: fuera del límite y no atendida, así que ahí sí decide Google.
+      await servicio.cobertura({ lat: 5.826, lng: -73.033 });
       expect(llamadas).toHaveBeenCalledTimes(1);
     });
 
@@ -535,10 +535,26 @@ describe('GeocodingService', () => {
 
     it('los demás municipios se siguen rechazando, y un vecino atendido entra si lo dice Google', async () => {
       const servicio = new GeocodingService(hacerRedis(), hacerZonas({ clasifica: false }));
-      globalThis.fetch = respuestaDeGoogle(MUNICIPIO('Tibasosa'));
-      expect(await servicio.cobertura({ lat: 5.7472, lng: -72.9997 })).toMatchObject({ dentro: false, municipio: 'Tibasosa' });
+      globalThis.fetch = respuestaDeGoogle(MUNICIPIO('Iza'));
+      expect(await servicio.cobertura({ lat: 5.6122, lng: -72.9795 })).toMatchObject({ dentro: false, municipio: 'Iza' });
       globalThis.fetch = respuestaDeGoogle(MUNICIPIO('Nobsa'));
       expect(await servicio.cobertura(EN_EL_HUECO)).toMatchObject({ dentro: true, como: 'google', municipio: 'Nobsa' });
+    });
+
+    it('Tibasosa, Corrales y Monguí: el casco entra sin preguntar y la vereda si lo dice Google (15/12/2026)', async () => {
+      const servicio = new GeocodingService(hacerRedis(), hacerZonas({ clasifica: false }));
+      const llamadas = respuestaDeGoogle(MUNICIPIO('Duitama'));
+      globalThis.fetch = llamadas;
+      for (const [municipio, plaza] of [
+        ['Tibasosa', { lat: 5.7472, lng: -72.9997 }],
+        ['Corrales', { lat: 5.8294, lng: -72.844 }],
+        ['Monguí', { lat: 5.7236, lng: -72.8492 }],
+      ] as const) {
+        expect(await servicio.cobertura(plaza)).toEqual({ dentro: true, como: 'limite', municipio });
+      }
+      expect(llamadas).not.toHaveBeenCalled();
+      globalThis.fetch = respuestaDeGoogle(MUNICIPIO('Mongui'));
+      expect(await servicio.cobertura({ lat: 5.7, lng: -72.83 })).toMatchObject({ dentro: true, como: 'google' });
     });
 
     it('fuera de las zonas entra si Google dice Sogamoso', async () => {

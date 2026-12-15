@@ -10,7 +10,7 @@ import { ApiError, api } from './client';
  * La API las genera en segundo plano y las guarda siete días. Pedir una
  * espera aquí a que esté lista y la descarga sola; si la persona se va a otra
  * página mientras tanto, la descarga y el aviso llegan igual, y además queda
- * en *Reportes › Exportaciones* para bajarla otra vez.
+ * en *Reportes › Descargas* para bajarla otra vez.
  */
 
 export interface Exportacion {
@@ -38,6 +38,10 @@ export interface SolicitudExportacion {
   statuses?: RideStatus[];
   zoneId?: string;
   query?: string;
+  /** Con CANCELLED: `true` las que se quedaron sin taxi; `false`, las canceladas por alguien. */
+  sinTaxi?: boolean;
+  /** Solo las que registró esta persona. */
+  createdBy?: string;
   /** Los filtros del tablero de Reportes. */
   zoneIds?: string[];
   zoneKind?: 'urbano' | 'rural';
@@ -81,7 +85,13 @@ export function useExportar() {
       const limite = Date.now() + 120_000;
       while (enMarcha(fila) && Date.now() < limite) {
         await new Promise((resolver) => setTimeout(resolver, 800));
-        fila = await api.get<Exportacion>(`/v1/reports/exports/${fila.id}`);
+        try {
+          fila = await api.get<Exportacion>(`/v1/reports/exports/${fila.id}`);
+        } catch (causa) {
+          // Un corte de red al preguntar no es que haya fallado: se sigue esperando (15/12/2026).
+          if (!(causa instanceof ApiError) || (causa.status !== 0 && causa.status !== 429 && causa.status < 500)) throw causa;
+          await new Promise((resolver) => setTimeout(resolver, 2000));
+        }
       }
       void qc.invalidateQueries({ queryKey: ['exportaciones'] });
 
@@ -90,7 +100,7 @@ export function useExportar() {
         push({
           tone: 'positive',
           title: `${formato} listo`,
-          description: `${fila.title}. Queda también en Reportes › Exportaciones durante 7 días.`,
+          description: `${fila.title}. Queda también en Reportes › Descargas durante 7 días.`,
         });
       } else if (fila.status === 'failed') {
         push({ tone: 'critical', title: `No se pudo generar el ${formato}`, description: fila.error ?? undefined });
@@ -98,7 +108,7 @@ export function useExportar() {
         push({
           tone: 'info',
           title: `El ${formato} sigue generándose`,
-          description: 'Cuando termine aparecerá en Reportes › Exportaciones.',
+          description: 'Cuando termine aparecerá en Reportes › Descargas.',
         });
       }
     } catch (causa) {

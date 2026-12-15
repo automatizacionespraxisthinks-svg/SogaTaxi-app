@@ -1,4 +1,4 @@
-import { addProtocol, type StyleSpecification } from 'maplibre-gl';
+import { addProtocol, removeProtocol, type StyleSpecification } from 'maplibre-gl';
 import { Protocol } from 'pmtiles';
 
 /**
@@ -298,8 +298,26 @@ export const TILES_URL: string = import.meta.env.VITE_PMTILES_URL ?? '/tiles/sog
 /** La plaza de Sogamoso: centro inicial del mapa. */
 export const CENTRO_DEL_MAPA: [number, number] = [-72.9279, 5.7148];
 
+/** Los botones del mapa, en español: la librería los trae en inglés (15/12/2026). */
+export const MAPA_EN_ESPANOL: Record<string, string> = {
+  'AttributionControl.ToggleAttribution': 'Créditos del mapa',
+  'AttributionControl.MapFeedback': 'Comentarios sobre el mapa',
+  'Map.Title': 'Mapa',
+  'Marker.Title': 'Marca en el mapa',
+  'NavigationControl.ZoomIn': 'Acercar',
+  'NavigationControl.ZoomOut': 'Alejar',
+  'Popup.Close': 'Cerrar',
+};
+
 /** Una sola vez por página: registrar el protocolo dos veces lanza error. */
 let protocolRegistered = false;
+
+/** Para reintentar (15/12/2026): el lector del mapa recuerda el fallo y lo repetiría. */
+export function reiniciarPmtiles(): void {
+  if (!protocolRegistered) return;
+  removeProtocol('pmtiles');
+  protocolRegistered = false;
+}
 
 export function registerPmtiles(): void {
   if (protocolRegistered) return;

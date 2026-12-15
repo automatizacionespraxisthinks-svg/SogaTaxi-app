@@ -119,7 +119,7 @@ async function main(): Promise<void> {
   apiKeyId = uuidv7();
   await pool.query(
     `insert into api_keys (id, name, prefix, key_hash, scopes) values ($1, 'prueba-ajustes', $2, $3, $4)`,
-    [apiKeyId, prefix, await hashSecret(secret), JSON.stringify(['rides:read', 'rides:write'])],
+    [apiKeyId, prefix, await hashSecret(secret), JSON.stringify(['rides:read', 'rides:write', 'rides:list'])],
   );
   apiKey = `tax_${prefix}_${secret}`;
 

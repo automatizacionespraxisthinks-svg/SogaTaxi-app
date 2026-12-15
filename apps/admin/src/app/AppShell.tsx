@@ -30,7 +30,7 @@ import {
 import { WAHA_STATUS_LABEL, WAHA_STATUS_TONE, formatTime, type Permiso, type StatusTone } from '@tax/shared';
 import { Banner, Button, LiveDot, StatusPill, cn, spring, transition, useToast } from '@tax/ui';
 import { actions, leerLive, useLive, type AlertaRecibida } from '../live/store';
-import { api } from '../api/client';
+import { ApiError, api } from '../api/client';
 import { Emergencias } from '../components/Emergencias';
 import { usePuede, useSesion } from '../api/queries';
 import { useAlLlegarMensaje, useConversaciones } from '../api/mensajes';
@@ -141,6 +141,17 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
   useEffect(() => {
     if (connected) setSinConexionOculto(false);
   }, [connected]);
+  // Con unos segundos de espera (15/12/2026): al abrir el panel salía siempre,
+  // mientras conectaba por primera vez.
+  const [caida, setCaida] = useState(false);
+  useEffect(() => {
+    if (connected) {
+      setCaida(false);
+      return;
+    }
+    const espera = window.setTimeout(() => setCaida(true), 4000);
+    return () => window.clearTimeout(espera);
+  }, [connected]);
   const [sinAsignarVistas, setSinAsignarVistas] = useState(0);
   useEffect(() => {
     // Si bajan, el listón baja con ellas: la próxima que quede sin asignar avisa.
@@ -165,7 +176,7 @@ export function AppShell({ children, userName }: { children: ReactNode; userName
         <TopBar title={title} />
 
         <AnimatePresence>
-          {!connected && !sinConexionOculto ? (
+          {caida && !sinConexionOculto ? (
             <motion.div
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
@@ -496,7 +507,8 @@ function Sidebar({
         </AnimatePresence>
       </div>
 
-      <nav className="flex-1 space-y-0.5 px-2 py-2">
+      {/* En pantallas bajas se desplaza: las últimas secciones quedaban sin poder tocarse (15/12/2026). */}
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
         {NAV.filter((item) => !item.permisos || item.permisos.some(puede)).map((item) => (
           <SidebarLink
             key={item.to}
@@ -558,7 +570,19 @@ function Sidebar({
         <button
           type="button"
           onClick={() => {
-            void api.post('/v1/auth/logout').finally(() => window.location.reload());
+            void api
+              .post('/v1/auth/logout')
+              .then(() => window.location.reload())
+              .catch((causa: unknown) => {
+                // Sin internet la sesión sigue abierta en el servidor: hay que decirlo (15/12/2026).
+                if (causa instanceof ApiError && causa.status === 401) window.location.reload();
+                else
+                  avisos.push({
+                    tone: 'critical',
+                    title: 'No se pudo cerrar la sesión',
+                    description: 'Revise la conexión y vuelva a intentarlo: la sesión sigue abierta.',
+                  });
+              });
           }}
           aria-label="Cerrar sesión"
           title={collapsed ? 'Cerrar sesión' : undefined}

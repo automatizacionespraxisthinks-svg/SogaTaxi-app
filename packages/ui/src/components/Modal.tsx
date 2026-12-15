@@ -15,6 +15,11 @@ export interface ModalProps {
   footer?: ReactNode;
   /** `lg` deja sitio a un mapa al lado del formulario. */
   width?: 'md' | 'lg' | 'xl';
+  /**
+   * Escape o un clic fuera no la cierran (15/12/2026): para cuando hay algo
+   * escrito que se perdería. Se sale con sus botones o con la X.
+   */
+  soloConBotones?: boolean;
   children: ReactNode;
 }
 
@@ -25,11 +30,11 @@ export interface ModalProps {
  * lugar. El desenfoque dice «esto está encima, lo de atrás sigue ahí», y
  * Escape o un clic fuera lo cierran sin perder nada de la vista.
  */
-export function Modal({ open, onClose, title, subtitle, footer, width = 'md', children }: ModalProps) {
+export function Modal({ open, onClose, title, subtitle, footer, width = 'md', soloConBotones = false, children }: ModalProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !soloConBotones) onClose();
     };
     document.addEventListener('keydown', onKey);
     const previous = document.body.style.overflow;
@@ -38,7 +43,7 @@ export function Modal({ open, onClose, title, subtitle, footer, width = 'md', ch
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previous;
     };
-  }, [open, onClose]);
+  }, [open, onClose, soloConBotones]);
 
   if (typeof document === 'undefined') return null;
 
@@ -51,7 +56,7 @@ export function Modal({ open, onClose, title, subtitle, footer, width = 'md', ch
             initial="hidden"
             animate="visible"
             exit="exit"
-            onClick={onClose}
+            onClick={soloConBotones ? undefined : onClose}
             className="absolute inset-0 bg-overlay backdrop-blur-[6px]"
           />
           <motion.section

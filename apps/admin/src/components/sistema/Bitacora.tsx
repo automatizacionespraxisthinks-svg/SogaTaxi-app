@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Fingerprint, Search, X } from 'lucide-react';
 import { formatDateTime, formatRelative, hoyLocal, rangoDePeriodo } from '@tax/shared';
 import { Button, Card, EmptyState, Input, Segmented, Skeleton, cn } from '@tax/ui';
-import { api } from '../../api/client';
+import { ApiError, api } from '../../api/client';
 import { plazoEnPalabras, useAuditVerification, usePlazos, type AuditEntry } from '../../api/queries';
 
 /**
@@ -36,6 +36,15 @@ const SOBRE: Record<string, string> = {
   driver_devices: 'Celulares de conductores',
   driver_positions: 'Posiciones',
   campos_extra: 'Campos adicionales',
+  direcciones_fijadas: 'Direcciones guardadas',
+  direcciones_con_problemas: 'Direcciones por revisar',
+  driver_messages: 'Mensajes',
+  driver_shifts: 'Turnos de trabajo',
+  emergencias: 'Emergencias',
+  report_exports: 'Descargas',
+  ride_photos: 'Fotos del lugar',
+  turnos: 'Colas de turnos',
+  waha_sessions: 'Líneas de WhatsApp',
 };
 const sobre = (entidad: string) => SOBRE[entidad] ?? entidad;
 
@@ -84,13 +93,21 @@ export function Bitacora() {
   const verificacion = useAuditVerification();
   const plazos = usePlazos();
 
-  if (filas.isError) {
+  if (filas.isError && !filas.data) {
+    const sinPermiso = filas.error instanceof ApiError && filas.error.status === 403;
     return (
       <Card>
         <EmptyState
           icon={<Fingerprint className="size-4" />}
           title="No se pudo leer la bitácora"
-          description="Si le acaban de quitar el permiso «Ver la auditoría», ya no la puede ver."
+          description={sinPermiso ? 'Le quitaron el permiso «Ver la auditoría»: ya no la puede ver.' : 'Revise la conexión y vuelva a intentarlo.'}
+          action={
+            sinPermiso ? undefined : (
+              <Button size="sm" loading={filas.isFetching} onClick={() => void filas.refetch()}>
+                Reintentar
+              </Button>
+            )
+          }
         />
       </Card>
     );
@@ -210,6 +227,10 @@ export function Bitacora() {
               Mostrar más
             </Button>
           </div>
+        ) : lista.length >= 500 ? (
+          <p className="border-t border-line px-4 py-2.5 text-center text-caption text-ink-muted">
+            Se muestran las 500 más recientes. Para ver las anteriores, filtre por persona, por tema o busque un texto.
+          </p>
         ) : null}
       </Card>
 
@@ -222,6 +243,8 @@ export function Bitacora() {
             ) : (
               <strong className="text-danger">La cadena se rompe en la fila {verificacion.data.brokenAtSeq}: alguien la tocó.</strong>
             )
+          ) : verificacion.isError ? (
+            'No se pudo comprobar la cadena: revise la conexión.'
           ) : (
             'Comprobando que nadie la haya alterado…'
           )}

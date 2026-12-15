@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { GeoJSONSource, LngLatBounds, Map as MapLibreMap, Marker, NavigationControl } from 'maplibre-gl';
 import type { Feature, FeatureCollection } from 'geojson';
 import { cn } from '@tax/ui';
-import { CENTRO_DEL_MAPA, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
+import { CENTRO_DEL_MAPA, MAPA_EN_ESPANOL, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../map/style';
 import type { PuntoDelRecorrido, TipoConLinea, TipoDeTramo } from '../api/recorridos';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -103,6 +103,7 @@ export function MapaDeRecorrido({
     registerPmtiles();
     const paleta = readPalette();
     const instancia = new MapLibreMap({
+      locale: MAPA_EN_ESPANOL,
       container: contenedor.current,
       style: buildStyle(TILES_URL, paleta),
       center: CENTRO_DEL_MAPA,

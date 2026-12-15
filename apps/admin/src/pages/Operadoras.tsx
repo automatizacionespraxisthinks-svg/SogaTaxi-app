@@ -49,11 +49,13 @@ const UUID = /^[0-9a-f-]{36}$/i;
 /** Como en Reportes: el periodo vive en la dirección, y recargar no lo borra. */
 function useFiltros() {
   const [params, setParams] = useSearchParams();
+  // Pasada la medianoche «7 días» son otros (15/12/2026): antes se quedaba en los de ayer.
+  const hoy = hoyLocal();
   const filtros = useMemo<Filtros>(() => {
     let desde = params.get('desde') ?? '';
     let hasta = params.get('hasta') ?? '';
     if (!FECHA.test(desde) || !FECHA.test(hasta) || desde > hasta || diasDelRango(desde, hasta) > MAX_DIAS_INFORME) {
-      ({ desde, hasta } = rangoDePeriodo('7d'));
+      ({ desde, hasta } = rangoDePeriodo('7d', hoy));
     }
     const operadora = params.get('operadora');
     return {
@@ -62,12 +64,12 @@ function useFiltros() {
       sinPruebas: params.get('pruebas') !== 'si',
       operadora: operadora && UUID.test(operadora) ? operadora : undefined,
     };
-  }, [params]);
+  }, [params, hoy]);
 
   const cambiar = (cambios: Partial<Filtros>) => {
     const s = { ...filtros, ...cambios };
     const nuevos = new URLSearchParams();
-    const porDefecto = rangoDePeriodo('7d');
+    const porDefecto = rangoDePeriodo('7d', hoy);
     if (s.desde !== porDefecto.desde || s.hasta !== porDefecto.hasta) {
       nuevos.set('desde', s.desde);
       nuevos.set('hasta', s.hasta);
@@ -76,7 +78,7 @@ function useFiltros() {
     if (s.operadora) nuevos.set('operadora', s.operadora);
     setParams(nuevos);
   };
-  return { filtros, cambiar, hoy: hoyLocal() };
+  return { filtros, cambiar, hoy };
 }
 
 const consultaDe = (f: Filtros) =>
@@ -154,7 +156,7 @@ export function Operadoras() {
         </div>
       </Card>
 
-      {tablero.isError ? (
+      {tablero.isError && !t ? (
         <Card>
           <EmptyState
             icon={<AlertTriangle className="size-4" />}
@@ -407,7 +409,7 @@ function Ficha({
   const ultima = Math.max(22, horasConCarreras.at(-1) ?? 22);
   const horas = Array.from({ length: ultima - primera + 1 }, (_, i) => primera + i);
 
-  const susCarreras = `/carreras?${new URLSearchParams({ periodo: 'rango', desde: filtros.desde, hasta: filtros.hasta, operadora: o.id }).toString()}`;
+  const susCarreras = `/carreras?${new URLSearchParams({ periodo: 'rango', desde: filtros.desde, hasta: filtros.hasta, operadora: o.id, ...(filtros.sinPruebas ? { pruebas: 'no' } : {}) }).toString()}`;
 
   return (
     <Card className="space-y-4 xl:sticky xl:top-4">
@@ -491,6 +493,13 @@ function Ficha({
         </div>
         {carreras.isLoading ? (
           <Skeleton className="mt-2 h-32" />
+        ) : carreras.isError && !carreras.data ? (
+          <p className="flex h-24 items-center justify-center gap-2 text-caption text-ink-muted">
+            No se pudieron cargar.
+            <button type="button" className="underline underline-offset-2" onClick={() => void carreras.refetch()}>
+              Reintentar
+            </button>
+          </p>
         ) : !carreras.data?.length ? (
           <p className="flex h-24 items-center justify-center text-caption text-ink-muted">No registró carreras en este periodo.</p>
         ) : (

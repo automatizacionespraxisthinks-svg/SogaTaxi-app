@@ -16,6 +16,7 @@ import {
   useDifusiones,
   type Conversacion,
 } from '../api/mensajes';
+import { paraBuscar } from '../api/texto';
 import { useLive } from '../live/store';
 import { textoDelCierre } from '../components/NovedadesDeTurno';
 
@@ -48,10 +49,10 @@ export function Mensajes() {
 
   const resumen = useMemo(() => new Map((lista.data?.conversaciones ?? []).map((c) => [c.driverId, c])), [lista.data]);
   const filas = useMemo(() => {
-    const q = buscar.trim().toLowerCase();
+    const q = paraBuscar(buscar);
     const activos = drivers.filter((d) => d.active !== false || resumen.has(d.id));
     const visibles = q
-      ? activos.filter((d) => `${movilDe(d)} ${d.name} ${d.code} ${d.vehicle.plate}`.toLowerCase().includes(q))
+      ? activos.filter((d) => paraBuscar(`${movilDe(d)} ${d.name} ${d.code} ${d.vehicle.plate}`).includes(q))
       : // Sin buscar: los que tienen conversación y los que están en turno.
         activos.filter((d) => resumen.has(d.id) || d.status !== 'OFF_SHIFT' || d.id === elegido);
     return visibles.sort((a, b) => {
@@ -83,6 +84,14 @@ export function Mensajes() {
             />
           </label>
         </div>
+        {lista.isError && !lista.data ? (
+          <p className="flex items-center justify-between gap-2 border-b border-line px-3 py-2 text-caption text-danger">
+            No se pudieron cargar las conversaciones.
+            <Button size="sm" loading={lista.isFetching} onClick={() => void lista.refetch()}>
+              Reintentar
+            </Button>
+          </p>
+        ) : null}
         <ul className="min-h-0 flex-1 divide-y divide-line overflow-y-auto">
           {filas.length === 0 ? (
             <li className="px-3 py-4 text-caption text-ink-muted">
@@ -190,9 +199,12 @@ function Charla({ conductor }: { conductor: Driver }) {
     };
   }, [sinLeer, conductor.id]);
 
+  const ultima = lineas.at(-1);
+  const ultimaLinea = ultima ? (ultima.clase === 'mensaje' ? ultima.m.id : ultima.id) : '';
   useEffect(() => {
     fin.current?.scrollIntoView({ block: 'end' });
-  }, [lineas.length]);
+    // Por la última línea, no por cuántas hay: al llegar al tope el total ya no cambia.
+  }, [ultimaLinea]);
 
   /*
    * El mismo envío mientras no salga bien o no cambie el texto (03/12/2026),
@@ -218,7 +230,8 @@ function Charla({ conductor }: { conductor: Driver }) {
     enviarMensaje(conductor.id, limpio, envio.id)
       .then(() => {
         idDelEnvio.current = null;
-        setTexto('');
+        // Lo que se empezó a escribir mientras salía se conserva.
+        setTexto((actual) => (actual.trim() === limpio ? '' : actual.startsWith(texto) ? actual.slice(texto.length).trimStart() : actual));
         return qc.invalidateQueries({ queryKey: ['mensajes'] });
       })
       .catch((error: unknown) =>
@@ -246,7 +259,7 @@ function Charla({ conductor }: { conductor: Driver }) {
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
         {consulta.isLoading ? (
           <p className="text-base text-ink-muted">Cargando…</p>
-        ) : consulta.isError ? (
+        ) : consulta.isError && !consulta.data ? (
           <p className="text-base text-danger">No se pudo cargar la conversación.</p>
         ) : lineas.length === 0 ? (
           <p className="text-base text-ink-muted">Todavía no hay mensajes con este conductor.</p>

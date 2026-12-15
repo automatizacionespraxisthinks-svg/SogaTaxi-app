@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
+import { useNavigate } from 'react-router';
 import {
   Ban,
   BatteryCharging,
@@ -20,7 +21,7 @@ import {
   Wine,
 } from 'lucide-react';
 import type { Capacidad, Driver } from '@tax/shared';
-import { CAPACIDAD_LABEL, MEDIOS_ELECTRONICOS, SERVICIOS, formatDateTime } from '@tax/shared';
+import { CAPACIDAD_LABEL, MEDIOS_ELECTRONICOS, SERVICIOS, formatDateTime, telefonoColombiano } from '@tax/shared';
 import {
   DIAS_DE_SUSPENSION,
   MAX_DIAS_SUSPENSION,
@@ -61,7 +62,7 @@ import { Interruptor } from './Interruptor';
 
 /* ---------------------------------------- código de acceso, una sola vez --- */
 
-function PinUnaVez({ code, pin, onCerrar }: { code: string; pin: string; onCerrar: () => void }) {
+function PinUnaVez({ code, pin, nuevo, onCerrar }: { code: string; pin: string; /** Recién dado de alta: no hay código anterior. */ nuevo?: boolean; onCerrar: () => void }) {
   const [copiado, setCopiado] = useState(false);
 
   const copiar = async () => {
@@ -82,8 +83,8 @@ function PinUnaVez({ code, pin, onCerrar }: { code: string; pin: string; onCerra
       className="space-y-4"
     >
       <Banner tone="warning">
-        Este código no se vuelve a mostrar: entrégueselo al conductor ahora. El anterior deja de servir y
-        la sesión que tuviera abierta en su celular se cierra.
+        Este código no se vuelve a mostrar: entrégueselo al conductor ahora.
+        {nuevo ? null : ' El anterior deja de servir y la sesión que tuviera abierta en su celular se cierra.'}
       </Banner>
 
       <div className="rounded-lg border border-line bg-surface-sunk p-5 text-center">
@@ -135,7 +136,7 @@ export function NuevoConductorBoton() {
 
   const crear = useMutation({
     mutationFn: ({ cedula, ...body }: NuevoConductor) =>
-      api.post<{ code: string; pin: string }>('/v1/admin/drivers', { ...body, ...(cedula ? { cedula } : {}) }),
+      api.post<{ code: string; pin: string }>('/v1/admin/drivers', { ...body, phone: telefonoColombiano(body.phone), ...(cedula ? { cedula } : {}) }),
     onSuccess: async (respuesta) => {
       setCreado({ code: respuesta.code, pin: respuesta.pin });
       setError(undefined);
@@ -151,17 +152,21 @@ export function NuevoConductorBoton() {
   });
 
   const cerrar = () => {
+    // Mientras se crea no se cierra: su código de acceso se muestra una sola vez.
+    if (crear.isPending) return;
     setAbierto(false);
     setCreado(null);
     setDatos(VACIO);
     setError(undefined);
   };
 
+  const celularValido = /^\+57\d{10}$/.test(telefonoColombiano(datos.phone));
+  const hayEscrito = Boolean(datos.code || datos.name || datos.cedula || datos.vehicleIds.length || datos.phone !== VACIO.phone);
   const cedulaValida = datos.cedula === '' || /^\d{6,10}$/.test(datos.cedula);
   const listo =
     /^[0-9]{1,10}$/.test(datos.code) &&
     datos.name.trim().length >= 3 &&
-    /^\+\d{8,15}$/.test(datos.phone) &&
+    celularValido &&
     cedulaValida &&
     datos.vehicleIds.length > 0;
 
@@ -174,6 +179,7 @@ export function NuevoConductorBoton() {
       <Sheet
         open={abierto}
         onClose={creado ? () => undefined : cerrar}
+        soloConBotones={Boolean(creado) || hayEscrito || crear.isPending}
         title={creado ? 'Conductor dado de alta' : 'Nuevo conductor'}
         subtitle={creado ? undefined : 'El código de acceso se genera solo y se muestra una vez'}
       >
@@ -181,6 +187,7 @@ export function NuevoConductorBoton() {
           <PinUnaVez
             code={creado.code}
             pin={creado.pin}
+            nuevo
             onCerrar={() => {
               toast.push({ tone: 'positive', title: `Conductor ${creado.code} dado de alta` });
               cerrar();
@@ -193,6 +200,7 @@ export function NuevoConductorBoton() {
                 id="code"
                 inputMode="numeric"
                 placeholder="106"
+                maxLength={10}
                 value={datos.code}
                 onChange={(e) => setDatos({ ...datos, code: e.target.value.replace(/\D/g, '') })}
                 className="font-mono"
@@ -202,14 +210,16 @@ export function NuevoConductorBoton() {
             <Field label="Nombre completo" htmlFor="name" required>
               <Input
                 id="name"
+                maxLength={120}
                 value={datos.name}
                 onChange={(e) => setDatos({ ...datos, name: e.target.value })}
               />
             </Field>
 
-            <Field label="Teléfono" htmlFor="phone" required hint="Con indicativo: +573001234567">
+            <Field label="Teléfono" htmlFor="phone" required hint={celularValido || datos.phone.length < 13 ? 'Con indicativo: +573001234567' : 'Son 10 dígitos después del +57'}>
               <Input
                 id="phone"
+                maxLength={13}
                 inputMode="tel"
                 value={datos.phone}
                 onChange={(e) => setDatos({ ...datos, phone: e.target.value.replace(/[^\d+]/g, '') })}
@@ -239,7 +249,7 @@ export function NuevoConductorBoton() {
               label="Vehículos que puede manejar"
               htmlFor="vehiculos-nuevo"
               required
-              hint="Solo podrá abrir turno o cambiar de carro en estos. ¿Falta uno? Créalo en la pestaña Vehículos."
+              hint="Solo podrá abrir turno o cambiar de carro en estos. ¿Falta uno? Créelo en la pestaña Vehículos."
             >
               <SelectorDeVehiculos
                 id="vehiculos-nuevo"
@@ -457,6 +467,8 @@ export function useDispositivos(driverId: string, activo: boolean) {
     queryKey: ['dispositivos', driverId],
     queryFn: () => api.get<Dispositivo[]>(`/v1/admin/drivers/${driverId}/devices`),
     enabled: activo,
+    // «Visto hace…» envejecía con la ficha abierta (15/12/2026).
+    refetchInterval: 60_000,
   });
 }
 
@@ -582,12 +594,14 @@ export function AccesoDelConductor({ driver, rideCode }: { driver: Driver; rideC
   const qc = useQueryClient();
   const [pinNuevo, setPinNuevo] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
+  const [cerrando, setCerrando] = useState<string | null>(null);
   const [verAnteriores, setVerAnteriores] = useState(false);
   const dispositivos = useDispositivos(driver.id, true);
 
   const reiniciarPin = useMutation({
     mutationFn: () => api.post<{ pin: string }>(`/v1/admin/drivers/${driver.id}/pin`),
     onSuccess: (r) => {
+      setConfirmando(false);
       setPinNuevo(r.pin);
       // La ficha dice quién y cuándo lo generó, y sus celulares quedaron cerrados.
       void qc.invalidateQueries({ queryKey: ['dispositivos', driver.id] });
@@ -599,6 +613,7 @@ export function AccesoDelConductor({ driver, rideCode }: { driver: Driver; rideC
   const revocar = useMutation({
     mutationFn: (deviceId: string) => api.post(`/v1/admin/drivers/devices/${deviceId}/revoke`),
     onSuccess: async () => {
+      setCerrando(null);
       await qc.invalidateQueries({ queryKey: ['dispositivos', driver.id] });
       await actions.refreshDrivers();
       toast.push({ tone: 'positive', title: 'Sesión cerrada en ese celular', description: 'Deja de recibir ofertas y su acceso caduca.' });
@@ -634,9 +649,7 @@ export function AccesoDelConductor({ driver, rideCode }: { driver: Driver; rideC
               Generar nuevo…
             </Button>
           }
-        >
-          {pinNuevo ? <PinUnaVez code={driver.code} pin={pinNuevo} onCerrar={() => setPinNuevo(null)} /> : null}
-        </FilaDeFicha>
+        />
 
         {dispositivos.isLoading ? (
           <FilaDeFicha icono={<Smartphone />} titulo="Celular" nota="Cargando…" />
@@ -651,7 +664,7 @@ export function AccesoDelConductor({ driver, rideCode }: { driver: Driver; rideC
               titulo={<span className="block truncate">{d.label.slice(0, 48)}</span>}
               nota={`${d.lastSeenAt ? `Visto ${formatRelative(d.lastSeenAt)}` : 'Sin actividad'} · ${d.recibeAvisos ? 'recibe avisos' : 'sin avisos'}`}
               accion={
-                <Button size="sm" loading={revocar.isPending} onClick={() => revocar.mutate(d.id)}>
+                <Button size="sm" loading={revocar.isPending} onClick={() => setCerrando(d.id)}>
                   Cerrar sesión
                 </Button>
               }
@@ -687,20 +700,21 @@ export function AccesoDelConductor({ driver, rideCode }: { driver: Driver; rideC
       {/* Pregunta antes (03/12/2026): un clic le cerraba la sesión aunque llevara pasajero. */}
       <Modal
         open={confirmando}
-        onClose={() => setConfirmando(false)}
+        // Generando no se cierra: el código nuevo se muestra una sola vez.
+        onClose={() => {
+          if (!reiniciarPin.isPending) setConfirmando(false);
+        }}
         title={`¿Generar un código nuevo para ${driver.name} (${driver.code})?`}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setConfirmando(false)}>
+            <Button variant="secondary" disabled={reiniciarPin.isPending} onClick={() => setConfirmando(false)}>
               No, volver
             </Button>
             <Button
               variant="primary"
               icon={<KeyRound className="size-4" />}
-              onClick={() => {
-                setConfirmando(false);
-                reiniciarPin.mutate();
-              }}
+              loading={reiniciarPin.isPending}
+              onClick={() => reiniciarPin.mutate()}
             >
               Generar código nuevo
             </Button>
@@ -709,6 +723,41 @@ export function AccesoDelConductor({ driver, rideCode }: { driver: Driver; rideC
       >
         <div className="space-y-3 text-base text-ink-secondary">
           <p>El código de ahora deja de servir y se le cierra la sesión en el celular.</p>
+          {rideCode ? (
+            <Banner tone="critical" icon={<Ban className="size-4" />}>
+              Va en la carrera {rideCode}. Si sigue, la aplicación se le cierra en plena carrera.
+            </Banner>
+          ) : null}
+        </div>
+      </Modal>
+
+      {/*
+        En su ventana (15/12/2026): iba dentro de esta pestaña y al tocar otra
+        desaparecía sin haberlo copiado, con el código anterior ya anulado.
+      */}
+      <Modal open={pinNuevo !== null} onClose={() => undefined} soloConBotones title="Código de acceso nuevo">
+        {pinNuevo ? <PinUnaVez code={driver.code} pin={pinNuevo} onCerrar={() => setPinNuevo(null)} /> : null}
+      </Modal>
+
+      <Modal
+        open={cerrando !== null}
+        onClose={() => {
+          if (!revocar.isPending) setCerrando(null);
+        }}
+        title={`¿Cerrar la sesión de ${driver.name} en su celular?`}
+        footer={
+          <>
+            <Button variant="secondary" disabled={revocar.isPending} onClick={() => setCerrando(null)}>
+              No, volver
+            </Button>
+            <Button variant="primary" loading={revocar.isPending} onClick={() => cerrando && revocar.mutate(cerrando)}>
+              Cerrar sesión
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-base text-ink-secondary">
+          <p>Deja de recibir ofertas hasta que vuelva a entrar con su código de acceso.</p>
           {rideCode ? (
             <Banner tone="critical" icon={<Ban className="size-4" />}>
               Va en la carrera {rideCode}. Si sigue, la aplicación se le cierra en plena carrera.
@@ -807,6 +856,7 @@ export function EstadoDelConductor({ driver, gestionar, suspender }: { driver: D
  */
 export function EliminarConductor({ driver, rideCode, comoBoton = false }: { driver: Driver; rideCode?: string; comoBoton?: boolean }) {
   const toast = useToast();
+  const navigate = useNavigate();
   const refrescarTodo = useRefrescarDocumentos();
   const [abierta, setAbierta] = useState(false);
   const [motivo, setMotivo] = useState('');
@@ -830,7 +880,8 @@ export function EliminarConductor({ driver, rideCode, comoBoton = false }: { dri
       }),
     onSuccess: async (r) => {
       cerrar();
-      // Al refrescar desaparece de la lista y la ficha dice que no existe.
+      // Primero fuera de la ficha, como en los vehículos (15/12/2026): al refrescar ya no existe.
+      navigate('/conductores');
       await refrescarTodo();
       toast.push({
         tone: 'positive',

@@ -81,6 +81,8 @@ const CERCA_DE_UNA_PISTA_M = 250;
 const VENTAJA_SOBRE_EL_OTRO_M = 250;
 /** Cuánto puede salirse un punto del límite de Sogamoso y seguir contando. */
 const TOLERANCIA_DEL_LIMITE_KM = 0.3;
+/** Una pista a esta distancia basta para creer que la dirección es del sur aunque no lo diga. */
+const PISTA_DEL_SUR_M = 700;
 
 const m = (a: Point, b: Point) => haversineKm(a, b) * 1000;
 const tipoBase = (t: TipoDeVia): string => t.replace('avenida ', '');
@@ -294,6 +296,15 @@ export class Callejero {
   private placa(via: Via, cruce: NumeroConCardinal, puerta: number, nucleo: string): UbicadaPorElCallejero | null {
     const primera = this.conNumero(via, cruce, queCruza(via.via));
     if (!primera) return this.placaSinEsquina(via, cruce, puerta, nucleo);
+    /*
+     * Cruza una vía con ese número, pero de otro tipo (15/12/2026): «carrera
+     * 11 # 12-16» salía en la esquina con la TRANSVERSAL 12, a tres
+     * kilómetros de la calle 12. Si la esperada casi llega, es esa.
+     */
+    if (tipoBase(primera.otra.via.tipo) !== queCruza(via.via)) {
+      const laEsperada = this.placaSinEsquina(via, cruce, puerta, nucleo, true);
+      if (laEsperada) return laEsperada;
+    }
     const enLaEsquina: UbicadaPorElCallejero = {
       point: primera.punto,
       formatted: `${nucleo} (aproximada: esquina con la ${textoDeVia(primera.otra.via)})`,
@@ -363,7 +374,7 @@ export class Callejero {
    *
    * Siempre aproximada: es un cálculo sobre un mapa incompleto.
    */
-  private placaSinEsquina(via: Via, cruce: NumeroConCardinal, puerta: number, nucleo: string): UbicadaPorElCallejero | null {
+  private placaSinEsquina(via: Via, cruce: NumeroConCardinal, puerta: number, nucleo: string, soloProlongada = false): UbicadaPorElCallejero | null {
     const tipo = queCruza(via.via);
     if (!tipo) return null;
     const nombreDelCruce = `${tipo} ${textoDeNumero(cruce)}`;
@@ -394,7 +405,7 @@ export class Callejero {
         ? { point: punto, formatted: `${nucleo} (aproximada: a ${puerta} m de donde llegaría la ${nombreDelCruce})`, exacta: false, como: 'placa' }
         : { point: toque.punto, formatted: `${nucleo} (aproximada: donde llegaría la ${nombreDelCruce})`, exacta: false, como: 'placa_en_esquina' };
     }
-    if (cruce.letra || cruce.bis) {
+    if (!soloProlongada && (cruce.letra || cruce.bis)) {
       const base = this.placa(via, { numero: cruce.numero, ...(cruce.cardinal ? { cardinal: cruce.cardinal } : {}) }, puerta, nucleo);
       if (base) return { ...base, formatted: `${nucleo} (aproximada: medida desde la ${tipo} ${cruce.numero}; la ${nombreDelCruce} no llega en el mapa)` };
     }
@@ -510,13 +521,34 @@ export class Callejero {
       const otra = this.vias.get(clave)!;
       // Con sur o este escrito, solo la vía que lo lleva.
       if (numero.cardinal && otra.via.cardinal !== numero.cardinal) continue;
+      /*
+       * Dos vías del mismo tipo no forman la esquina de una placa
+       * (15/12/2026): «carrera 15 # 17-60» salía donde la carrera 15 toca la
+       * carrera 17, en el sur, a casi tres kilómetros de la calle 17.
+       */
+      if (preferido && tipoBase(otra.via.tipo) === tipoBase(via.via.tipo)) continue;
       const e = this.esquinaEntre(via, otra);
-      if (e && e !== 'ambigua') halladas.push({ otra, punto: e.punto });
+      if (e && e !== 'ambigua' && !this.esDelSurSinDecirlo(via, otra, numero, e.punto)) halladas.push({ otra, punto: e.punto });
     }
     const delTipo = preferido ? halladas.filter((h) => tipoBase(h.otra.via.tipo) === preferido) : [];
     if (delTipo.length === 1) return delTipo[0]!;
     // Del tipo esperado hay varias (la calle 4 y la 4 sur): se escoge entre ellas.
     return this.desempatar(delTipo.length ? delTipo : halladas, (h) => h.punto);
+  }
+
+  /**
+   * El cruce hallado es con una vía «sur» que nadie nombró (15/12/2026):
+   * «Cra. 11 # 12-16», del centro, salía en la calle 12 SUR, a dos
+   * kilómetros, porque en el mapa la calle 12 no llega hasta la carrera 11.
+   *
+   * Si existe la misma vía sin «sur», lo escrito se refiere a esa y el cruce
+   * del sur no vale. Solo se acepta cuando una pista (el barrio que dijo, una
+   * recogida anterior) queda cerca: en el sur mucha gente no dice «sur».
+   */
+  private esDelSurSinDecirlo(via: Via, otra: Via, numero: NumeroConCardinal, punto: Point): boolean {
+    if (numero.cardinal || otra.via.cardinal !== 'sur' || via.via.cardinal === 'sur') return false;
+    if (!this.vias.has(claveDeVia({ ...otra.via, cardinal: undefined }))) return false;
+    return !this.pistas.some((p) => m(p, punto) <= PISTA_DEL_SUR_M);
   }
 
   /** Dónde se cruzan dos vías: el punto que comparten, o el centro de los que comparten si es una vía doble. */

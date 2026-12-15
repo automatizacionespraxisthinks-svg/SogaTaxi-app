@@ -1,4 +1,4 @@
-import { pointInPolygon, type Point } from '@tax/shared';
+import { haversineKm, pointInPolygon, type Point } from '@tax/shared';
 
 /**
  * Los municipios vecinos donde también se recoge (aprobado el 10/12/2026):
@@ -11,7 +11,9 @@ import { pointInPolygon, type Point } from '@tax/shared';
  * municipio van simplificados a 15 m y los de los cascos a 5 m; polígonos en
  * [lng, lat], como `limite-municipal.ts`.
  *
- * Los demás municipios (Tibasosa, Duitama, Monguí…) se siguen rechazando.
+ * Desde el 15/12/2026 también se recoge en Tibasosa, Corrales y Monguí
+ * (`municipioAtendidoDe`). En los demás (Duitama, Iza, Gámeza…) no, pero sus
+ * direcciones se reconocen y se ubican allá.
  */
 const NOBSA: [number, number][] = [
   [-72.98648, 5.78594], [-72.98587, 5.78466], [-72.9857, 5.78305], [-72.98523, 5.78275], [-72.98329, 5.78246],
@@ -174,15 +176,86 @@ const MUNICIPIOS: Array<{ nombre: MunicipioVecino; anillo: Point[] }> = [
 const NAZARETH = anillo(CASCO_DE_NAZARETH);
 const CASCOS: Record<Pueblo, Point[]> = { Nobsa: anillo(CASCO_DE_NOBSA), Nazareth: NAZARETH, Firavitoba: anillo(CASCO_DE_FIRAVITOBA) };
 
-/** Dónde se recoge, para los mensajes. */
-export const DONDE_SE_RECOGE = 'Sogamoso, Nobsa, Nazareth y Firavitoba';
+/**
+ * Los demás pueblos cercanos cuyas direcciones se saben ubicar (15/12/2026).
+ *
+ * Saber ubicarlos NO es despachar allí: lo que se atiende lo decide
+ * `cobertura()`, con `municipioAtendidoDe` y `esMunicipioAtendido`. Pero «Calle 5 # 3-20, Tibasosa» se
+ * buscaba en las calles de Sogamoso, y el taxi salía para otro municipio.
+ *
+ * El centro es el punto medio de las direcciones del DANE en cada casco (los
+ * de Chámeza y Belencito, de OpenStreetMap) y el radio cubre el casco.
+ */
+export type PuebloConocido = Pueblo | 'Tibasosa' | 'Corrales' | 'Monguí' | 'Tópaga' | 'Gámeza' | 'Iza' | 'Duitama' | 'Chámeza' | 'Chámeza Mayor' | 'Belencito';
+export type MunicipioConocido = MunicipioVecino | 'Tibasosa' | 'Corrales' | 'Monguí' | 'Tópaga' | 'Gámeza' | 'Iza' | 'Duitama';
+const OTROS_PUEBLOS: Record<Exclude<PuebloConocido, Pueblo>, { centro: Point; radioKm: number; municipio: MunicipioConocido }> = {
+  Tibasosa: { centro: { lat: 5.74671, lng: -72.99953 }, radioKm: 1.5, municipio: 'Tibasosa' },
+  Corrales: { centro: { lat: 5.82938, lng: -72.84397 }, radioKm: 1, municipio: 'Corrales' },
+  Monguí: { centro: { lat: 5.7219, lng: -72.84956 }, radioKm: 1.2, municipio: 'Monguí' },
+  Tópaga: { centro: { lat: 5.76848, lng: -72.8329 }, radioKm: 1, municipio: 'Tópaga' },
+  Gámeza: { centro: { lat: 5.80271, lng: -72.80506 }, radioKm: 1, municipio: 'Gámeza' },
+  Iza: { centro: { lat: 5.61225, lng: -72.97954 }, radioKm: 1.2, municipio: 'Iza' },
+  Duitama: { centro: { lat: 5.81192, lng: -73.02642 }, radioKm: 3.5, municipio: 'Duitama' },
+  Chámeza: { centro: { lat: 5.76937, lng: -72.91997 }, radioKm: 1, municipio: 'Nobsa' },
+  'Chámeza Mayor': { centro: { lat: 5.76542, lng: -72.91023 }, radioKm: 1, municipio: 'Nobsa' },
+  Belencito: { centro: { lat: 5.77314, lng: -72.88708 }, radioKm: 1.2, municipio: 'Nobsa' },
+};
+/** Código del DANE (Divipola) de cada municipio, como va en `direcciones-dane-vecinos.json`. */
+const DIVIPOLA: Record<MunicipioConocido, string> = {
+  Nobsa: '15491', Firavitoba: '15272', Tibasosa: '15806', Corrales: '15215', Monguí: '15466', Tópaga: '15820', Gámeza: '15296', Iza: '15362', Duitama: '15238',
+};
+/** Cuánto puede salirse de su casco una dirección de un municipio sin límite trazado aquí: alcanza a sus veredas cercanas. */
+const RADIO_DEL_MUNICIPIO_KM = 6;
+/** El radio del casco de Nobsa, Nazareth y Firavitoba, desde su centro. */
+const RADIO_DEL_CASCO_KM = 1.2;
 
-/** El municipio vecino donde cae el punto, si es uno de los que se atienden. */
+const otro = (pueblo: PuebloConocido) => (OTROS_PUEBLOS as Partial<Record<PuebloConocido, { centro: Point; radioKm: number; municipio: MunicipioConocido }>>)[pueblo];
+
+/** El código DANE del municipio de un pueblo. */
+export function municipioDelPueblo(pueblo: PuebloConocido): string {
+  return DIVIPOLA[otro(pueblo)?.municipio ?? (pueblo === 'Firavitoba' ? 'Firavitoba' : 'Nobsa')];
+}
+
+/** Si un punto queda en el casco de ese pueblo, donde vale su nomenclatura. */
+export function quedaEnElCasco(point: Point, pueblo: PuebloConocido): boolean {
+  return haversineKm(point, centroDelPueblo(pueblo)) <= (otro(pueblo)?.radioKm ?? RADIO_DEL_CASCO_KM);
+}
+
+/** Si un punto puede ser de ese municipio: por su límite oficial o, donde no lo hay aquí, por la cercanía a su casco. */
+export function quedaEnElMunicipio(point: Point, municipio: MunicipioConocido): boolean {
+  if (municipio === 'Nobsa' || municipio === 'Firavitoba') return municipioVecinoDe(point) === municipio;
+  return haversineKm(point, OTROS_PUEBLOS[municipio].centro) <= RADIO_DEL_MUNICIPIO_KM && municipioVecinoDe(point) === null;
+}
+
+/** Dónde se recoge, para los mensajes. */
+export const DONDE_SE_RECOGE = 'Sogamoso, Nobsa, Nazareth, Firavitoba, Tibasosa, Corrales y Monguí';
+
+/**
+ * Los municipios que se sumaron el 15/12/2026, aprobados por el dueño. No
+ * tienen su límite trazado aquí: el casco se reconoce por la cercanía a su
+ * centro y, en sus veredas, decide el municipio que diga Google. No tienen
+ * cola de turnos propia.
+ */
+const ATENDIDOS_SIN_LIMITE = ['Tibasosa', 'Corrales', 'Monguí'] as const;
+export type MunicipioAtendido = MunicipioVecino | (typeof ATENDIDOS_SIN_LIMITE)[number];
+
+/** El municipio cercano donde cae el punto, si se atiende y se sabe sin preguntarle a Google. */
+export function municipioAtendidoDe(point: Point): MunicipioAtendido | null {
+  return municipioVecinoDe(point) ?? ATENDIDOS_SIN_LIMITE.find((m) => quedaEnElCasco(point, m)) ?? null;
+}
+
+/** Si ese nombre de municipio (como lo dice Google) es uno de los cercanos que se atienden. */
+export function esMunicipioAtendido(nombre: string): MunicipioAtendido | null {
+  const n = sinTildes(nombre);
+  return esMunicipioVecino(nombre) ?? ATENDIDOS_SIN_LIMITE.find((m) => sinTildes(m) === n) ?? null;
+}
+
+/** El municipio vecino donde cae el punto, por su límite oficial: Nobsa o Firavitoba. */
 export function municipioVecinoDe(point: Point): MunicipioVecino | null {
   return MUNICIPIOS.find((m) => pointInPolygon(point, m.anillo))?.nombre ?? null;
 }
 
-/** Si ese nombre de municipio (como lo dice Google) es uno de los vecinos que se atienden. */
+/** Si ese nombre de municipio (como lo dice Google) es uno de los vecinos con límite trazado aquí. */
 export function esMunicipioVecino(nombre: string): MunicipioVecino | null {
   const n = sinTildes(nombre);
   return MUNICIPIOS.find((m) => sinTildes(m.nombre) === n)?.nombre ?? null;
@@ -195,8 +268,10 @@ export function puebloDe(point: Point): Pueblo | null {
 }
 
 /** El centro del casco de un pueblo, para sesgar la búsqueda de Google. */
-export function centroDelPueblo(pueblo: Pueblo): Point {
-  const c = CASCOS[pueblo];
+export function centroDelPueblo(pueblo: PuebloConocido): Point {
+  const conocido = otro(pueblo);
+  if (conocido) return conocido.centro;
+  const c = CASCOS[pueblo as Pueblo];
   return { lat: c.reduce((s, p) => s + p.lat, 0) / c.length, lng: c.reduce((s, p) => s + p.lng, 0) / c.length };
 }
 
@@ -209,12 +284,26 @@ const sinTildes = (texto: string) =>
  * negocio o una iglesia que se llama así («colegio Nazareth»).
  */
 const NO_ES_EL_PUEBLO =
-  '(?:via|avenida|av|autopista|variante|carretera|salida|entrada|camino|rumbo|hacia|para|desde|glorieta|puente|paradero|flota|colegio|iglesia|capilla|parroquia|jardin|hogar|tienda|panaderia|restaurante|hotel|conjunto|edificio|urbanizacion|barrio|transportes|cootrans|cooperativa)';
-const NOMBRES: Array<[RegExp, Pueblo, MunicipioVecino]> = [
+  '(?:via|km|kilometro|carreteable|drogueria|rapido|terminal|avenida|av|autopista|variante|carretera|salida|entrada|camino|rumbo|hacia|para|desde|glorieta|puente|paradero|flota|colegio|iglesia|capilla|parroquia|jardin|hogar|tienda|panaderia|restaurante|hotel|conjunto|edificio|urbanizacion|barrio|transportes|cootrans|cooperativa)';
+const NOMBRES: Array<[RegExp, PuebloConocido, MunicipioConocido]> = [
+  // Los sectores de Nobsa van antes que Nobsa: «Chámeza Mayor, Nobsa» es el sector.
+  [/ chamez[ao] mayor /, 'Chámeza Mayor', 'Nobsa'],
+  [/ chameza /, 'Chámeza', 'Nobsa'],
+  [/ belencito /, 'Belencito', 'Nobsa'],
   [/ nobsa /, 'Nobsa', 'Nobsa'],
   [/ nazareth? /, 'Nazareth', 'Nobsa'],
   [/ firavitoba /, 'Firavitoba', 'Firavitoba'],
+  [/ tibasosa /, 'Tibasosa', 'Tibasosa'],
+  // «Los corrales» no es el pueblo.
+  [/(?<! (?:los|unos|las|unas)) corrales /, 'Corrales', 'Corrales'],
+  [/ mongui /, 'Monguí', 'Monguí'],
+  [/ topaga /, 'Tópaga', 'Tópaga'],
+  [/ gameza /, 'Gámeza', 'Gámeza'],
+  [/ iza /, 'Iza', 'Iza'],
+  [/ duitama /, 'Duitama', 'Duitama'],
 ];
+/** El nombre de cualquiera de ellos, para quitarlo del texto. */
+const TODOS_LOS_NOMBRES = 'nobsa|nazareth?|firavitoba|tibasosa|corrales|mongu[ií]|t[oó]paga|g[aá]meza|iza|duitama|ch[aá]meza(?:\\s+(?:mayor|menor))?|belencito';
 
 /**
  * El pueblo que nombra una dirección: «calle 5 # 3-20 Nobsa», «Nazareth,
@@ -222,7 +311,7 @@ const NOMBRES: Array<[RegExp, Pueblo, MunicipioVecino]> = [
  * una dirección que nombra el pueblo no se busca en los datos de Sogamoso.
  * Si el texto nombra también a Sogamoso, manda Sogamoso.
  */
-export function puebloNombrado(texto: string): { pueblo: Pueblo; municipio: MunicipioVecino; sinElPueblo: string } | null {
+export function puebloNombrado(texto: string): { pueblo: PuebloConocido; municipio: MunicipioConocido; sinElPueblo: string } | null {
   const t = ` ${sinTildes(texto)} `;
   if (t.includes(' sogamoso ')) return null;
   for (const [nombre, pueblo, municipio] of NOMBRES) {
@@ -232,8 +321,9 @@ export function puebloNombrado(texto: string): { pueblo: Pueblo; municipio: Muni
     if (new RegExp(` ${NO_ES_EL_PUEBLO} (?:(?:a|al|de|del|la|el) )*$`).test(antes)) continue;
     // El texto sin el nombre del pueblo ni lo que lo acompaña («en», «de», «municipio de», «boyacá»).
     const sinElPueblo = texto
-      .replace(/,?\s*(?:\b(?:en|de|del)\s+)?(?:\b(?:el\s+)?municipio\s+de\s+)?\b(?:nobsa|nazareth?|firavitoba)\b\.?/gi, ' ')
+      .replace(new RegExp(`,?\\s*(?:\\b(?:en|de|del)\\s+)?(?:\\b(?:el\\s+)?municipio\\s+de\\s+)?(?<![\\p{L}\\d])(?:${TODOS_LOS_NOMBRES})(?![\\p{L}\\d])\\.?`, 'giu'), ' ')
       .replace(/,?\s*\bboyac[aá](?![a-zñ])/gi, ' ')
+      .replace(/,?\s*\bcolombia\b/gi, ' ')
       .replace(/\s+/g, ' ')
       .replace(/^[\s,.-]+|[\s,.-]+$/g, '');
     return { pueblo, municipio, sinElPueblo };

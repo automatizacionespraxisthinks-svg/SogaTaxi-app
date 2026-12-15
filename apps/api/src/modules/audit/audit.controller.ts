@@ -1,9 +1,10 @@
 import { Controller, Get, Inject, Query, UseGuards } from '@nestjs/common';
-import { and, desc, eq, gte, ilike, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { DB, type Database } from '../../db/db.module';
 import { auditLog } from '../../db/schema';
 import { zodBody } from '../../common/zod.pipe';
+import { contiene, patronDeBusqueda } from '../../common/buscar';
 import { RequierePermiso, SessionGuard } from '../identity/guards';
 import { AuditService } from './audit.service';
 
@@ -42,8 +43,8 @@ export class AuditController {
     if (query.entity) condiciones.push(eq(auditLog.entity, query.entity));
     if (query.q) {
       // `%` y `_` escritos por la persona se buscan tal cual, no como comodines.
-      const texto = `%${query.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      condiciones.push(or(ilike(auditLog.action, texto), ilike(auditLog.actorName, texto), ilike(auditLog.entityId, texto))!);
+      const texto = patronDeBusqueda(query.q);
+      condiciones.push(or(contiene(auditLog.action, texto), contiene(auditLog.actorName, texto), contiene(auditLog.entityId, texto))!);
     }
     if (query.desde) condiciones.push(gte(auditLog.at, sql`(${query.desde}::date::timestamp at time zone 'America/Bogota')`));
     if (query.hasta) condiciones.push(lt(auditLog.at, sql`((${query.hasta}::date + 1)::timestamp at time zone 'America/Bogota')`));

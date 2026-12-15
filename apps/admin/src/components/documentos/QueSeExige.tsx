@@ -28,14 +28,16 @@ export function QueSeExige({ agenda, editable }: { agenda: Agenda; editable: boo
   const [nuevo, setNuevo] = useState<{ nombre: string; entidad: Entidad } | null>(null);
   const reglas = agenda.reglas;
 
-  const hacer = async (clave: string, accion: () => Promise<unknown>, hecho?: string) => {
+  const hacer = async (clave: string, accion: () => Promise<unknown>, hecho?: string): Promise<boolean> => {
     setOcupado(clave);
     try {
       await accion();
       await refrescar();
       if (hecho) toast.push({ tone: 'positive', title: hecho });
+      return true;
     } catch (causa) {
       toast.push({ tone: 'critical', title: 'No se pudo cambiar', description: causa instanceof ApiError ? causa.message : undefined });
+      return false;
     } finally {
       setOcupado(null);
     }
@@ -86,7 +88,11 @@ export function QueSeExige({ agenda, editable }: { agenda: Agenda; editable: boo
       </section>
 
       <section className="overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
-        <table className="w-full text-left text-base">
+        {tipos.isError && !tipos.data ? (
+          <EmptyState title="No se pudo cargar la lista" description="Revise la conexión." action={<Button loading={tipos.isFetching} onClick={() => void tipos.refetch()}>Reintentar</Button>} />
+        ) : null}
+        <div className="overflow-x-auto">
+        <table className="w-full min-w-[34rem] text-left text-base">
           <thead className="border-b border-line bg-surface-sunk text-micro uppercase tracking-[0.05em] text-ink-muted">
             <tr>
               <th className="px-4 py-2 font-medium">Documento</th>
@@ -128,6 +134,7 @@ export function QueSeExige({ agenda, editable }: { agenda: Agenda; editable: boo
             ))}
           </tbody>
         </table>
+        </div>
         {editable ? (
           <div className="border-t border-line px-4 py-3">
             {nuevo ? (
@@ -153,7 +160,10 @@ export function QueSeExige({ agenda, editable }: { agenda: Agenda; editable: boo
                   disabled={nuevo.nombre.trim().length < 3}
                   loading={ocupado === 'nuevo'}
                   onClick={() =>
-                    void hacer('nuevo', () => api.post('/v1/admin/documentos/tipos', { nombre: nuevo.nombre.trim(), entidad: nuevo.entidad, avisa: true, bloquea: false }), 'Documento agregado').then(() => setNuevo(null))
+                    void hacer('nuevo', () => api.post('/v1/admin/documentos/tipos', { nombre: nuevo.nombre.trim(), entidad: nuevo.entidad, avisa: true, bloquea: false }), 'Documento agregado').then((bien) => {
+                      // Si falló, lo escrito se conserva para corregirlo.
+                      if (bien) setNuevo(null);
+                    })
                   }
                 >
                   Agregar
@@ -181,6 +191,8 @@ export function QueSeExige({ agenda, editable }: { agenda: Agenda; editable: boo
                   <button
                     type="button"
                     aria-label={`Quitar el aviso a ${d} días`}
+                    // Uno a la vez: dos seguidos partían de la lista vieja y devolvían el primero.
+                    disabled={ocupado === 'reglas'}
                     onClick={() => void cambiarReglas({ diasDeAviso: reglas.diasDeAviso.filter((x) => x !== d) })}
                     className="flex size-5 items-center justify-center rounded-full hover:bg-on-ink/20"
                   >
@@ -197,14 +209,20 @@ export function QueSeExige({ agenda, editable }: { agenda: Agenda; editable: boo
                 onSubmit={(e) => {
                   e.preventDefault();
                   const n = Number(plazo);
-                  if (!Number.isInteger(n) || n < 1 || n > 180 || reglas.diasDeAviso.includes(n)) return;
-                  void cambiarReglas({ diasDeAviso: [...reglas.diasDeAviso, n] }).then(() => setPlazo(''));
+                  if (ocupado === 'reglas') return;
+                  if (!Number.isInteger(n) || n < 1 || n > 180 || reglas.diasDeAviso.includes(n)) {
+                    toast.push({ tone: 'warning', title: reglas.diasDeAviso.includes(n) ? `Ya se avisa faltando ${n} ${n === 1 ? 'día' : 'días'}` : 'Son de 1 a 180 días' });
+                    return;
+                  }
+                  void cambiarReglas({ diasDeAviso: [...reglas.diasDeAviso, n] }).then((bien) => {
+                    if (bien) setPlazo('');
+                  });
                 }}
               >
                 <span className="block w-16">
                   <Input value={plazo} onChange={(e) => setPlazo(e.target.value.replace(/\D/g, ''))} placeholder="días" inputMode="numeric" maxLength={3} className="h-8 text-center" aria-label="Días del nuevo aviso" />
                 </span>
-                <Button size="sm" type="submit" disabled={!plazo}>
+                <Button size="sm" type="submit" disabled={!plazo || ocupado === 'reglas'}>
                   Agregar
                 </Button>
               </form>
@@ -240,9 +258,12 @@ export function QueSeExige({ agenda, editable }: { agenda: Agenda; editable: boo
 export function Excepciones({ puedeRetirar }: { puedeRetirar: boolean }) {
   const toast = useToast();
   const refrescar = useRefrescarDocumentos();
-  const { data, isLoading } = useExcepciones();
+  const { data, isLoading, isError, isFetching, refetch } = useExcepciones();
   const [retirando, setRetirando] = useState<string | null>(null);
   if (isLoading) return <p className="text-base text-ink-muted">Cargando…</p>;
+  if (isError && !data) {
+    return <EmptyState title="No se pudieron cargar las excepciones" description="Revise la conexión." action={<Button loading={isFetching} onClick={() => void refetch()}>Reintentar</Button>} />;
+  }
   const vigentes = (data ?? []).filter((e) => e.vigente);
   const pasadas = (data ?? []).filter((e) => !e.vigente).slice(0, 30);
 

@@ -7,7 +7,8 @@ import type { Point } from '@tax/shared';
 import { haversineKm } from '@tax/shared';
 import { Banner, Button, Card, EmptyState, Input, Segmented, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../../api/client';
-import { CENTRO_DEL_MAPA, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../../map/style';
+import { paraBuscar } from '../../api/texto';
+import { CENTRO_DEL_MAPA, MAPA_EN_ESPANOL, TILES_URL, buildStyle, readPalette, registerPmtiles, token } from '../../map/style';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 /**
@@ -101,14 +102,24 @@ export function Direcciones() {
   const guardadas = useDireccionesGuardadas();
 
   const pendientes = porRevisar.data ?? [];
-  const buscada = busqueda.trim().toLowerCase();
+  const buscada = paraBuscar(busqueda);
   const fijadas = (guardadas.data ?? []).filter(
-    (g) => !buscada || g.direccion.toLowerCase().includes(buscada) || (g.barrio ?? '').toLowerCase().includes(buscada),
+    (g) => !buscada || paraBuscar(g.direccion).includes(buscada) || paraBuscar(g.barrio ?? '').includes(buscada),
   );
 
   const pendiente = vista === 'revisar' ? (pendientes.find((d) => d.id === elegida) ?? pendientes[0]) : undefined;
   const fijada = vista === 'guardadas' ? (fijadas.find((d) => d.id === elegida) ?? fijadas[0]) : undefined;
   const idAbierta = pendiente?.id ?? fijada?.id;
+
+  /*
+   * La que está abierta queda elegida (15/12/2026): la lista se relee cada
+   * minuto, y si otra pasaba al primer lugar el detalle saltaba a ella y se
+   * perdía el punto que se estaba moviendo.
+   */
+  const abierta = vista === 'revisar' ? pendiente?.id : undefined;
+  useEffect(() => {
+    if (abierta) setElegida(abierta);
+  }, [abierta]);
 
   return (
     <div className="space-y-3">
@@ -252,7 +263,7 @@ function DetallePorRevisar({ direccion: d }: { direccion: DireccionPorRevisar })
     setOcupado('guardar');
     setError(null);
     try {
-      const guardada = await api.post<{ id: string }>('/v1/admin/direcciones/guardadas', {
+      const guardada = await api.post<{ id: string; anterior?: { point: Point; nota: string | null } | null }>('/v1/admin/direcciones/guardadas', {
         problemaId: d.id,
         point: punto,
         nota: nota.trim() || undefined,
@@ -266,7 +277,16 @@ function DetallePorRevisar({ direccion: d }: { direccion: DireccionPorRevisar })
         action: {
           label: 'Deshacer',
           onClick: alDeshacer(async () => {
-            await api.del(`/v1/admin/direcciones/guardadas/${guardada.id}`);
+            // Si ya había una guardada, vuelve a como estaba; si era nueva, se quita (15/12/2026).
+            if (guardada.anterior) {
+              await api.patch(`/v1/admin/direcciones/guardadas/${guardada.id}`, {
+                point: guardada.anterior.point,
+                nota: guardada.anterior.nota ?? '',
+                confirmado: true,
+              });
+            } else {
+              await api.del(`/v1/admin/direcciones/guardadas/${guardada.id}`);
+            }
             await restaurar();
           }),
         },
@@ -545,6 +565,7 @@ function MapaDeDireccion({ punto, sistema, onMover }: { punto?: Point; sistema?:
     registerPmtiles();
     const centro = punto ?? sistema;
     const instancia = new MapLibreMap({
+      locale: MAPA_EN_ESPANOL,
       container: contenedor.current,
       style: buildStyle(TILES_URL, readPalette()),
       center: centro ? [centro.lng, centro.lat] : CENTRO_DEL_MAPA,

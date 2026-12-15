@@ -303,11 +303,12 @@ export class UsersAdminService {
     userId: string,
     actor: ActorConPermisos,
   ): Promise<{ email: string; password: string; expiresAt: Date }> {
-    // La propia sí: es lo mismo que cambiarla, solo que temporal.
-    const usuario =
-      userId === actor.id
-        ? (await this.db.select().from(users).where(eq(users.id, userId)).limit(1))[0]!
-        : await this.gestionable(this.db, userId, actor);
+    // La propia no (15/12/2026): cierra también esta sesión antes de que la
+    // contraseña temporal se alcance a leer, y uno quedaba por fuera.
+    if (userId === actor.id) {
+      throw new AppError('VALIDATION_FAILED', 'La suya se cambia en su menú, con «Cambiar contraseña»');
+    }
+    const usuario = await this.gestionable(this.db, userId, actor);
 
     const { password, expiresAt } = claveTemporal();
 

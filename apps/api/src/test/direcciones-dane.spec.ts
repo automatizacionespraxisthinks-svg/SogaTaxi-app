@@ -245,9 +245,9 @@ function hacerRedis() {
 
 const zonas = { boundingBox: () => CAJA_DEL_MUNICIPIO, classify: () => ({ id: 'z1', name: 'Centro', kind: 'urbano' }) } as unknown as ZonesService;
 const callejero = new Callejero(plano(), () => true);
-const servicioDelCallejero = { ubicar: (t: string, pistas?: Point[]) => callejero.ubicar(t, pistas), lugaresEn: () => [] } as unknown as CallejeroService;
+const servicioDelCallejero = { ubicarEn: () => null, ubicar: (t: string, pistas?: Point[]) => callejero.ubicar(t, pistas), lugaresEn: () => [] } as unknown as CallejeroService;
 const daneDeLaPrueba = new DireccionesDane(barrio(), () => true);
-const servicioDelDane = { ubicar: (l: Parameters<DireccionesDane['ubicar']>[0], b?: (p: Point) => boolean) => daneDeLaPrueba.ubicar(l, b) } as unknown as DireccionesDaneService;
+const servicioDelDane = { ubicarEn: () => null, ubicar: (l: Parameters<DireccionesDane['ubicar']>[0], b?: (p: Point) => boolean) => daneDeLaPrueba.ubicar(l, b) } as unknown as DireccionesDaneService;
 
 const NADA = { status: 'ZERO_RESULTS', results: [] };
 const google = (cuerpo: unknown) => vi.fn(async () => ({ ok: true, status: 200, json: async () => cuerpo })) as never;

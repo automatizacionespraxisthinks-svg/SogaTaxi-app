@@ -19,6 +19,10 @@ export interface ExportParams {
   statuses?: string[];
   zoneId?: string;
   query?: string;
+  /** Con CANCELLED: `true` solo las que cerró el sistema por falta de taxi; `false`, las demás. */
+  sinTaxi?: boolean;
+  /** Solo las que registró esta persona de la oficina. */
+  createdBy?: string;
   /** Los filtros del tablero de Reportes. */
   zoneIds?: string[];
   zoneKind?: 'urbano' | 'rural';

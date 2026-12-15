@@ -102,7 +102,7 @@ export function Conexiones() {
     retry: false,
   });
 
-  if (conexiones.isError) {
+  if (conexiones.isError && !conexiones.data) {
     return (
       <Card>
         <EmptyState
@@ -220,7 +220,18 @@ export function Conexiones() {
               </dl>
             </>
           ) : (
-            <p>Consultando…</p>
+            <p>
+              {google.isError ? (
+                <>
+                  No se pudo consultar.{' '}
+                  <button type="button" className="underline underline-offset-2" onClick={() => void google.refetch()}>
+                    Reintentar
+                  </button>
+                </>
+              ) : (
+                'Consultando…'
+              )}
+            </p>
           )}
         </Tarjeta>
 
@@ -358,7 +369,7 @@ function AvisosQueNoSalieron() {
           <p className="text-lg font-semibold text-ink">Avisos al cliente que no salieron</p>
           <p className="text-caption text-ink-muted">Últimas 24 horas. Lo que todavía le sirve al cliente se puede reenviar.</p>
         </div>
-        {fallidos.isError ? (
+        {fallidos.isError && !fallidos.data ? (
           <span className="text-caption font-semibold text-danger">No se pudo consultar</span>
         ) : sinEnviar > 0 ? (
           <span className="text-caption font-semibold text-danger">{sinEnviar === 1 ? '1 todavía le sirve al cliente' : `${sinEnviar} todavía le sirven al cliente`}</span>
@@ -367,7 +378,7 @@ function AvisosQueNoSalieron() {
 
       {fallidos.isLoading ? (
         <Skeleton className="h-16" />
-      ) : fallidos.isError ? (
+      ) : fallidos.isError && !fallidos.data ? (
         <p className="text-base text-ink-secondary">
           {fallidos.error instanceof ApiError ? fallidos.error.message : 'Revise la conexión y vuelva a intentarlo.'}
         </p>

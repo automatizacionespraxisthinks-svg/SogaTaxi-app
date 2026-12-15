@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { PastillaDePapeles } from './Papeles';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { VEHICLE_TYPES, VEHICLE_TYPE_LABEL } from '@tax/shared';
 import { Banner, Button, Card, EmptyState, Field, Input, Modal, Select, StatusPill, cn, useToast } from '@tax/ui';
 import { CamposExtraDeLaFicha, camposExtraValidos, soloCamposEnUso, useCamposExtra } from './CamposExtra';
 import { ApiError, api } from '../api/client';
+import { EntradaDeFecha, fechaValida } from './FichaPiezas';
 import { useRefrescarDocumentos } from '../api/documentos';
 
 /**
@@ -251,17 +252,27 @@ export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
 
       {vehiculos.isLoading ? (
         <p className="text-caption text-ink-muted">Cargando…</p>
+      ) : vehiculos.isError && !vehiculos.data ? (
+        <Card>
+          <EmptyState
+            icon={<Car className="size-4" />}
+            title="No se pudieron cargar los vehículos"
+            description={vehiculos.error instanceof ApiError ? vehiculos.error.message : 'Revise la conexión.'}
+            action={<Button loading={vehiculos.isFetching} onClick={() => void vehiculos.refetch()}>Reintentar</Button>}
+          />
+        </Card>
       ) : filas.length === 0 ? (
         <Card>
           <EmptyState
             icon={<Car className="size-4" />}
             title={busqueda ? 'Ningún vehículo coincide' : 'Todavía no hay vehículos'}
-            description={busqueda ? 'Limpia la búsqueda.' : 'Dalos de alta aquí o carga el listado maestro.'}
+            description={busqueda ? 'Limpie la búsqueda.' : 'Delos de alta aquí o cargue el listado maestro.'}
           />
         </Card>
       ) : (
         <Card flush className="overflow-hidden">
-          <table className="w-full text-left text-base">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[54rem] text-left text-base">
             <thead className="border-b border-line bg-surface-sunk text-micro uppercase tracking-[0.07em] text-ink-muted">
               <tr>
                 <th className="px-4 py-2 font-semibold">Móvil</th>
@@ -328,6 +339,7 @@ export function VehiculosAdmin({ gestionar }: { gestionar: boolean }) {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
 
@@ -351,6 +363,10 @@ function FormularioVehiculo({ onCerrar }: { onCerrar: () => void }) {
   const campos = useCamposExtra().data ?? [];
   const [error, setError] = useState<string | null>(null);
 
+  /** El vehículo que ya entró, si lo demás de la ficha no alcanzó a guardarse. */
+  const creadoId = useRef<string | null>(null);
+  const hayEscrito = Boolean(datos.plate || datos.internalNumber || Object.values(mas).some(Boolean) || Object.values(extra).some(Boolean));
+
   const capacidad = Number(datos.capacity);
   const anio = mas.modelYear === '' ? null : Number(mas.modelYear);
   const anioValido = anio === null || (Number.isInteger(anio) && anio >= 1980 && anio <= 2035);
@@ -360,6 +376,8 @@ function FormularioVehiculo({ onCerrar }: { onCerrar: () => void }) {
     capacidad >= 1 &&
     capacidad <= 20 &&
     anioValido &&
+    fechaValida(mas.soat) &&
+    fechaValida(mas.rto) &&
     camposExtraValidos(campos, 'vehiculo', extra);
   const ficha = {
     brand: mas.brand.trim() || null,
@@ -372,12 +390,19 @@ function FormularioVehiculo({ onCerrar }: { onCerrar: () => void }) {
 
   const guardar = useMutation({
     mutationFn: async () => {
-      const creado = await api.post<{ id: string }>('/v1/admin/vehicles', {
-        plate: datos.plate.trim(),
-        internalNumber: datos.internalNumber.trim() || undefined,
-        type: datos.type,
-        capacity: capacidad,
-      });
+      /*
+       * Si el alta entró y falló lo demás, al reintentar no se crea otra vez
+       * (15/12/2026): antes decía «ya existe» y el carro quedaba a medias.
+       */
+      const yaCreado = creadoId.current;
+      const basico = { plate: datos.plate.trim(), type: datos.type, capacity: capacidad };
+      const interno = datos.internalNumber.trim();
+      if (yaCreado) {
+        await api.patch(`/v1/admin/vehicles/${yaCreado}`, { ...basico, internalNumber: interno || null, ...ficha });
+        return;
+      }
+      const creado = await api.post<{ id: string }>('/v1/admin/vehicles', { ...basico, internalNumber: interno || undefined });
+      creadoId.current = creado.id;
       // El alta solo recibe lo básico: el resto de la ficha se guarda enseguida.
       const hayMas = ficha.brand || ficha.modelYear || ficha.ownerName || ficha.soatExpiresOn || ficha.rtoExpiresOn || Object.values(extra).some((v) => v.trim());
       if (hayMas) await api.patch(`/v1/admin/vehicles/${creado.id}`, ficha);
@@ -387,21 +412,28 @@ function FormularioVehiculo({ onCerrar }: { onCerrar: () => void }) {
       toast.push({ tone: 'positive', title: 'Vehículo dado de alta' });
       onCerrar();
     },
-    onError: (e) => setError((e instanceof ApiError && e.message) || 'No se pudo guardar.'),
+    onError: (e) => {
+      const porQue = (e instanceof ApiError && e.message) || 'No se pudo guardar.';
+      setError(creadoId.current ? `El vehículo quedó creado, pero faltan datos por guardar. ${porQue} Pulse otra vez «Guardar lo que falta».` : porQue);
+      if (creadoId.current) void refrescarTodo();
+    },
   });
 
   return (
     <Modal
       open
-      onClose={onCerrar}
+      onClose={() => {
+        if (!guardar.isPending) onCerrar();
+      }}
+      soloConBotones={hayEscrito || guardar.isPending}
       title="Nuevo vehículo"
       footer={
         <>
-          <Button variant="secondary" onClick={onCerrar}>
+          <Button variant="secondary" disabled={guardar.isPending} onClick={onCerrar}>
             Cancelar
           </Button>
           <Button variant="primary" disabled={!listo} loading={guardar.isPending} onClick={() => guardar.mutate()}>
-            Dar de alta
+            {creadoId.current ? 'Guardar lo que falta' : 'Dar de alta'}
           </Button>
         </>
       }
@@ -413,6 +445,7 @@ function FormularioVehiculo({ onCerrar }: { onCerrar: () => void }) {
               id="v-placa"
               autoCapitalize="characters"
               placeholder="UBP472"
+              maxLength={10}
               value={datos.plate}
               onChange={(e) => setDatos({ ...datos, plate: e.target.value.toUpperCase() })}
               className="font-mono"
@@ -421,6 +454,7 @@ function FormularioVehiculo({ onCerrar }: { onCerrar: () => void }) {
           <Field label="Número interno" htmlFor="v-interno" hint="El del móvil en la empresa: 002.">
             <Input
               id="v-interno"
+              maxLength={10}
               inputMode="numeric"
               value={datos.internalNumber}
               onChange={(e) => setDatos({ ...datos, internalNumber: e.target.value })}
@@ -458,10 +492,10 @@ function FormularioVehiculo({ onCerrar }: { onCerrar: () => void }) {
             <Input id="v-anio" inputMode="numeric" maxLength={4} placeholder="2018" value={mas.modelYear} onChange={(e) => setMas({ ...mas, modelYear: e.target.value.replace(/\D/g, '') })} />
           </Field>
           <Field label="Vence el SOAT" htmlFor="v-soat" hint="El panel avisa antes de que venza.">
-            <Input id="v-soat" type="date" value={mas.soat} onChange={(e) => setMas({ ...mas, soat: e.target.value })} />
+            <EntradaDeFecha id="v-soat" valor={mas.soat} onCambiar={(soat) => setMas((m) => ({ ...m, soat }))} />
           </Field>
           <Field label="Vence la revisión técnico-mecánica" htmlFor="v-rto">
-            <Input id="v-rto" type="date" value={mas.rto} onChange={(e) => setMas({ ...mas, rto: e.target.value })} />
+            <EntradaDeFecha id="v-rto" valor={mas.rto} onCambiar={(rto) => setMas((m) => ({ ...m, rto }))} />
           </Field>
         </div>
         <Field label="Propietario" htmlFor="v-propietario">

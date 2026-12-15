@@ -26,9 +26,11 @@ function lista(valor: string | null, valida: (v: string) => boolean = () => true
 
 export function useFiltrosDeInforme() {
   const [params, setParams] = useSearchParams();
+  // Pasada la medianoche «7 días» son otros (15/12/2026): antes se quedaba en los de ayer.
+  const hoy = hoyLocal();
 
   const filtros = useMemo<FiltrosDeInforme>(() => {
-    const porDefecto = rangoDePeriodo('7d');
+    const porDefecto = rangoDePeriodo('7d', hoy);
     let desde = params.get('desde') ?? '';
     let hasta = params.get('hasta') ?? '';
     // Una dirección rota o un periodo imposible no deja la página en blanco:
@@ -47,12 +49,12 @@ export function useFiltrosDeInforme() {
       lineas: lista(params.get('lineas')),
       sinPruebas: params.get('pruebas') !== 'si',
     };
-  }, [params]);
+  }, [params, hoy]);
 
   const cambiar = (cambios: Partial<FiltrosDeInforme>) => {
     const siguiente = { ...filtros, ...cambios };
     const nuevos = new URLSearchParams();
-    const porDefecto = rangoDePeriodo('7d');
+    const porDefecto = rangoDePeriodo('7d', hoy);
     if (siguiente.desde !== porDefecto.desde || siguiente.hasta !== porDefecto.hasta) {
       nuevos.set('desde', siguiente.desde);
       nuevos.set('hasta', siguiente.hasta);
@@ -69,7 +71,7 @@ export function useFiltrosDeInforme() {
     filtros.zonas?.length || filtros.tipoZona || filtros.conductor || filtros.lineas?.length || !filtros.sinPruebas,
   );
 
-  return { filtros, cambiar, hayFiltros, hoy: hoyLocal() };
+  return { filtros, cambiar, hayFiltros, hoy };
 }
 
 export function aConsulta(f: FiltrosDeInforme): string {

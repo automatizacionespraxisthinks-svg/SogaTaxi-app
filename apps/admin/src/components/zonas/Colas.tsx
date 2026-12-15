@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListOrdered } from 'lucide-react';
-import { MOTIVO_DE_SALIDA_LABEL, type ColaDetalle, type ColaResumen, type ColasDelPanel, type PuestoDeCola } from '@tax/shared';
+import { MOTIVO_DE_SALIDA_LABEL, ZONA_HORARIA_LOCAL, type ColaDetalle, type ColaResumen, type ColasDelPanel, type PuestoDeCola } from '@tax/shared';
 import { Button, Card, EmptyState, Modal, Skeleton, StatusPill, cn, useToast } from '@tax/ui';
 import { ApiError, api } from '../../api/client';
 import { usePuede } from '../../api/queries';
@@ -21,7 +21,7 @@ export function useColas() {
   return useQuery({ queryKey: COLAS, queryFn: () => api.get<ColasDelPanel>('/v1/admin/colas'), refetchInterval: 5_000 });
 }
 
-const hora = (iso: string) => new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+const hora = (iso: string) => new Intl.DateTimeFormat('es-CO', { hour: 'numeric', minute: '2-digit', timeZone: ZONA_HORARIA_LOCAL }).format(new Date(iso));
 
 /** «4 min», «1 h 12 min». */
 function hace(iso: string, ahora: number): string {
@@ -52,7 +52,19 @@ export function Colas() {
   const [elegida, setElegida] = useState<string | null>(null);
   const [todas, setTodas] = useState(false);
 
-  if (colas.isError) {
+  /*
+   * La primera queda elegida al abrir (15/12/2026): si no, cada vez que otra
+   * cola pasaba a ser la más larga el detalle saltaba a ella, aun con
+   * «Sacar» abierto.
+   */
+  const primera = [...(colas.data?.colas ?? [])]
+    .filter((c) => c.enCola > 0 || c.serviciosHoy > 0)
+    .sort((a, b) => b.enCola - a.enCola || b.serviciosHoy - a.serviciosHoy)[0]?.id;
+  useEffect(() => {
+    if (elegida === null && primera) setElegida(primera);
+  }, [elegida, primera]);
+
+  if (colas.isError && !colas.data) {
     return (
       <Card>
         <EmptyState
@@ -121,7 +133,7 @@ export function Colas() {
 
         <div className="min-w-0 space-y-3">
           {abierta ? (
-            <Detalle colaId={abierta.id} nombre={abierta.nombre} puedeSacar={puede('carreras.despachar')} />
+            <Detalle key={abierta.id} colaId={abierta.id} nombre={abierta.nombre} puedeSacar={puede('carreras.despachar')} />
           ) : (
             <Card>
               <EmptyState icon={<ListOrdered className="size-4" />} title="Sin colas todavía" description="Cuando un conductor se enturne en su barrio, la cola aparece aquí." />
@@ -223,7 +235,14 @@ function Detalle({ colaId, nombre, puedeSacar }: { colaId: string; nombre: strin
             {puestos.length} en cola · {detalle.data?.serviciosHoy ?? 0} servicios hoy
           </p>
         </div>
-        {!detalle.data ? (
+        {detalle.isError && !detalle.data ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-base text-ink-muted">
+            No se pudo leer esta cola.
+            <Button size="sm" loading={detalle.isFetching} onClick={() => void detalle.refetch()}>
+              Intentar de nuevo
+            </Button>
+          </div>
+        ) : !detalle.data ? (
           <div className="space-y-2 p-4" aria-busy="true">
             <Skeleton className="h-8" />
             <Skeleton className="h-8" />

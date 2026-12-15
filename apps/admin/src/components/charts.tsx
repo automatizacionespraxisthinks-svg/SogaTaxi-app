@@ -112,10 +112,10 @@ export function DataTable({
         </tr>
       </thead>
       <tbody>
-        {rows.map((row) => (
-          <tr key={String(row[0])} className="border-b border-line last:border-0">
-            {row.map((cell, i) => (
-              <td key={i} className={cn('py-1.5 text-ink', i > 0 && 'text-right tnum')}>
+        {rows.map((row, i) => (
+          <tr key={i} className="border-b border-line last:border-0">
+            {row.map((cell, j) => (
+              <td key={j} className={cn('py-1.5 text-ink', j > 0 && 'text-right tnum')}>
                 {cell}
               </td>
             ))}
@@ -192,7 +192,7 @@ export function StackedBars({
                 textAnchor="end"
                 className="fill-[var(--c-ink-muted)] text-[10px]"
               >
-                {Math.round(max * ratio)}
+                {marcaDelEje(max * ratio)}
               </text>
             </g>
           );
@@ -346,7 +346,7 @@ export function Lines({
                 textAnchor="end"
                 className="fill-[var(--c-ink-muted)] text-[10px]"
               >
-                {Math.round(max * ratio)}
+                {marcaDelEje(max * ratio)}
               </text>
             </g>
           );
@@ -639,6 +639,9 @@ function Tooltip({ visible, x, children }: { visible: boolean; x: number; childr
 }
 
 /** Con muchos días, una etiqueta de cada tantas: doce caben sin pisarse. */
+/** «0,5» en un eje que llega a 1: redondeado salía «1» dos veces (15/12/2026). */
+const marcaDelEje = (valor: number) => (Number.isInteger(valor) ? String(valor) : valor < 10 ? valor.toFixed(1).replace('.', ',') : String(Math.round(valor)));
+
 function cadaCuantasEtiquetas(total: number): number {
   return Math.max(1, Math.ceil(total / 12));
 }

@@ -11,6 +11,7 @@ import {
   type Entidad,
   type FilaDeRejilla,
 } from '../../api/documentos';
+import { paraBuscar, sinSeparar } from '../../api/texto';
 import { estadoDeFecha, fechaCorta } from '../Papeles';
 import { usePuede } from '../../api/queries';
 
@@ -28,24 +29,48 @@ import { usePuede } from '../../api/queries';
 
 const TOPE = 150;
 
+const esperar = (ms: number) => new Promise((listo) => setTimeout(listo, ms));
+
+/** Guarda y, si el servidor pide ir más despacio, espera y repite (15/12/2026). */
+async function guardarConCalma(entrada: Parameters<typeof guardarValor>[0]) {
+  for (let intento = 0; ; intento += 1) {
+    try {
+      return await guardarValor(entrada);
+    } catch (causa) {
+      if (!(causa instanceof ApiError && causa.status === 429) || intento >= 5) throw causa;
+      await esperar(15_000);
+    }
+  }
+}
+
 export function Rejilla({ editable }: { editable: boolean }) {
   const [entidad, setEntidad] = useState<Entidad>('vehiculo');
   const [ver, setVer] = useState<'pendientes' | 'todos'>('pendientes');
   const [buscado, setBuscado] = useState('');
-  const { data, isLoading, isError } = useRejilla(entidad);
+  const { data, isLoading } = useRejilla(entidad);
+  const toast = useToast();
+  const refrescar = useRefrescarDocumentos();
+  /** Cuántas van de una columna pegada: se guardan por turnos y se refresca una sola vez. */
+  const [pegando, setPegando] = useState<{ van: number; total: number } | null>(null);
+  // Una sola lectura después de varias fechas seguidas: cada una releía toda la flota.
+  const reloj = useRef<number | undefined>(undefined);
+  const refrescarPronto = () => {
+    window.clearTimeout(reloj.current);
+    reloj.current = window.setTimeout(() => void refrescar(), 1200);
+  };
   // Sin permiso de ver Flota, el nombre no lleva a la ficha (03/12/2026).
   const verFicha = usePuede()('flota.ver');
 
   const filas = useMemo(() => {
     if (!data) return [];
-    const aguja = buscado.trim().toLowerCase().replace(/\s+/g, '');
+    const aguja = sinSeparar(buscado);
     return data.filas.filter((f) => {
       const coincide =
         !aguja ||
         (f.movil ?? '').includes(aguja) ||
-        (f.placa ?? '').toLowerCase().includes(aguja) ||
-        f.nombre.toLowerCase().replace(/\s+/g, '').includes(aguja) ||
-        f.detalle.toLowerCase().replace(/\s+/g, '').includes(aguja);
+        sinSeparar(f.placa ?? '').includes(aguja) ||
+        paraBuscar(f.nombre).replace(/[\s-]+/g, '').includes(aguja) ||
+        paraBuscar(f.detalle).replace(/[\s-]+/g, '').includes(aguja);
       if (!coincide) return false;
       if (ver === 'todos' || aguja) return true;
       // Pendiente: le falta alguna fecha, o tiene algo vencido o por vencer.
@@ -58,12 +83,72 @@ export function Rejilla({ editable }: { editable: boolean }) {
     [data],
   );
 
+  /**
+   * Una columna pegada desde Excel (15/12/2026). Antes cada casilla se
+   * guardaba por su lado y releía todo: con unas 60 fechas el servidor
+   * empezaba a rechazarlas. Ahora van de a cuatro, se lee una vez al final, y
+   * se dice cuántas no eran fechas y cuántos renglones no cabían.
+   */
+  const pegar = async (desde: number, clave: string, renglones: string[]) => {
+    if (pegando) return;
+    const visibles = filas.slice(0, TOPE);
+    const porGuardar: { fila: FilaDeRejilla; fecha: string }[] = [];
+    const malas: string[] = [];
+    let sobran = 0;
+    renglones.forEach((renglon, n) => {
+      const texto = (renglon.split('\t')[0] ?? '').trim();
+      if (!texto) return;
+      const fila = visibles[desde + n];
+      if (!fila) {
+        sobran += 1;
+        return;
+      }
+      const leida = leerFecha(texto);
+      if (!leida) malas.push(fila.placa ?? fila.nombre);
+      else if (leida !== (fila.docs[clave]?.venceEl ?? '')) porGuardar.push({ fila, fecha: leida });
+    });
+    let guardadas = 0;
+    const fallidas: string[] = [];
+    let siguiente = 0;
+    setPegando({ van: 0, total: porGuardar.length });
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        while (siguiente < porGuardar.length) {
+          const uno = porGuardar[siguiente]!;
+          siguiente += 1;
+          try {
+            await guardarConCalma({ entidad, de: uno.fila.id, clave, venceEl: uno.fecha });
+            guardadas += 1;
+          } catch {
+            fallidas.push(uno.fila.placa ?? uno.fila.nombre);
+          }
+          setPegando({ van: guardadas + fallidas.length, total: porGuardar.length });
+        }
+      }),
+    );
+    await refrescar();
+    setPegando(null);
+    const nombres = (lista: string[]) => `${lista.slice(0, 4).join(', ')}${lista.length > 4 ? '…' : ''}`;
+    const problemas = [
+      malas.length ? `${malas.length} no ${malas.length === 1 ? 'era' : 'eran'} una fecha (${nombres(malas)})` : null,
+      fallidas.length ? `${fallidas.length} no se ${fallidas.length === 1 ? 'pudo' : 'pudieron'} guardar (${nombres(fallidas)})` : null,
+      sobran ? `${sobran === 1 ? '1 renglón no cabía' : `${sobran} renglones no cabían`} en las filas a la vista` : null,
+    ].filter(Boolean);
+    toast.push({
+      tone: problemas.length ? 'warning' : 'positive',
+      title: `${guardadas} ${guardadas === 1 ? 'fecha guardada' : 'fechas guardadas'}`,
+      description: problemas.length ? `${problemas.join(' · ')}.` : undefined,
+    });
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           value={entidad}
-          onChange={(v: Entidad) => setEntidad(v)}
+          onChange={(v: Entidad) => {
+            if (!pegando) setEntidad(v);
+          }}
           options={[
             { value: 'vehiculo', label: 'Vehículos' },
             { value: 'conductor', label: 'Conductores' },
@@ -91,7 +176,7 @@ export function Rejilla({ editable }: { editable: boolean }) {
 
       {isLoading ? (
         <p className="text-base text-ink-muted">Cargando…</p>
-      ) : isError || !data ? (
+      ) : !data ? (
         <EmptyState icon={<Search className="size-4" />} title="No se pudo cargar" description="Revise la conexión y vuelva a intentarlo." />
       ) : filas.length === 0 ? (
         <div className="rounded-lg border border-line bg-surface">
@@ -161,6 +246,9 @@ export function Rejilla({ editable }: { editable: boolean }) {
                             ventana={data.ventana}
                             editable={editable}
                             posicion={`${indice}-${columna}`}
+                            refrescar={refrescarPronto}
+                            ocupada={pegando !== null}
+                            onPegar={(renglones) => void pegar(indice, t.clave, renglones)}
                           />
                         </td>
                       ))}
@@ -170,6 +258,11 @@ export function Rejilla({ editable }: { editable: boolean }) {
               </table>
             </div>
           </div>
+          {pegando ? (
+            <p className="text-base font-medium text-ink" role="status">
+              Guardando las fechas pegadas: {pegando.van} de {pegando.total}…
+            </p>
+          ) : null}
           <p className="text-caption text-ink-muted">
             {filas.length > TOPE ? `Se muestran ${TOPE} de ${filas.length}: use el buscador para llegar a los demás. ` : `${filas.length} ${filas.length === 1 ? 'fila' : 'filas'}. `}
             {editable
@@ -198,6 +291,9 @@ function Casilla({
   ventana,
   editable,
   posicion,
+  refrescar,
+  ocupada,
+  onPegar,
 }: {
   entidad: Entidad;
   fila: FilaDeRejilla;
@@ -206,13 +302,19 @@ function Casilla({
   ventana: number;
   editable: boolean;
   posicion: string;
+  /** Releer pronto, una sola vez aunque se guarden varias seguidas. */
+  refrescar: () => void;
+  /** Se está guardando una columna pegada: mientras tanto no se escribe. */
+  ocupada: boolean;
+  onPegar: (renglones: string[]) => void;
 }) {
   const toast = useToast();
-  const refrescar = useRefrescarDocumentos();
   const guardada = fila.docs[clave]?.venceEl ?? '';
   const [texto, setTexto] = useState(fechaCorta(guardada));
-  const [estado, setEstado] = useState<'quieta' | 'guardando' | 'guardada' | 'error'>('quieta');
+  const [estado, setEstado] = useState<'quieta' | 'guardando' | 'guardada' | 'error' | 'sin-guardar'>('quieta');
   const enfocada = useRef(false);
+  /** Escape: la casilla vuelve a lo que tenía, y salir de ella no guarda. */
+  const cancelada = useRef(false);
 
   // Si la fecha cambia por fuera —otra pestaña, una carga—, la casilla la sigue, salvo mientras se escribe en ella.
   useEffect(() => {
@@ -235,9 +337,9 @@ function Casilla({
       await guardarValor({ entidad, de: fila.id, clave, venceEl: leida || null });
       setTexto(fechaCorta(leida));
       setEstado('guardada');
-      void refrescar();
+      refrescar();
     } catch (causa) {
-      setEstado('error');
+      setEstado('sin-guardar');
       toast.push({ tone: 'critical', title: `No se guardó ${nombre}`, description: causa instanceof ApiError ? causa.message : undefined });
     }
   };
@@ -260,6 +362,7 @@ function Casilla({
     <span className="relative block">
       <input
         data-casilla={posicion}
+        disabled={ocupada}
         value={texto}
         placeholder="falta"
         inputMode="numeric"
@@ -276,6 +379,10 @@ function Casilla({
         }}
         onBlur={(e) => {
           enfocada.current = false;
+          if (cancelada.current) {
+            cancelada.current = false;
+            return;
+          }
           void guardar(e.target.value);
         }}
         onKeyDown={(e) => {
@@ -283,6 +390,7 @@ function Casilla({
             e.preventDefault();
             bajar();
           } else if (e.key === 'Escape') {
+            cancelada.current = true;
             setTexto(fechaCorta(guardada));
             setEstado('quieta');
             (e.target as HTMLInputElement).blur();
@@ -294,28 +402,24 @@ function Casilla({
           while (renglones.length && !renglones.at(-1)) renglones.pop();
           if (renglones.length <= 1) return;
           e.preventDefault();
-          const [f, c] = posicion.split('-').map(Number);
-          renglones.forEach((renglon, n) => {
-            const casilla = document.querySelector<HTMLInputElement>(`input[data-casilla="${f! + n}-${c}"]`);
-            if (!casilla || !renglon) return;
-            // El valor se pone como si se hubiera escrito, para que React lo vea, y al salir se guarda.
-            const fijar = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-            fijar?.call(casilla, renglon.split('\t')[0]);
-            casilla.dispatchEvent(new Event('input', { bubbles: true }));
-            casilla.focus();
-            casilla.blur();
-          });
+          cancelada.current = true;
+          e.currentTarget.blur();
+          onPegar(renglones);
         }}
         className={cn(
           'tnum h-9 w-full min-w-[6.5rem] rounded-md border px-2 font-mono text-caption text-ink outline-none transition-colors duration-150',
           'placeholder:text-ink-muted focus:border-ink focus:bg-surface focus:ring-[3px] focus:ring-accent-soft',
-          estado === 'error' ? 'border-danger-fill bg-[var(--danger-tint)]' : CLASE[papeles],
+          estado === 'error' || estado === 'sin-guardar' ? 'border-danger-fill bg-[var(--danger-tint)]' : CLASE[papeles],
         )}
       />
       {estado === 'guardada' ? (
         <Check className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-ink" strokeWidth={3} aria-label="Guardada" />
       ) : null}
-      {estado === 'error' ? <span className="absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap rounded bg-danger-fill px-1.5 py-0.5 text-micro text-white">No es una fecha</span> : null}
+      {estado === 'error' || estado === 'sin-guardar' ? (
+        <span className="absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap rounded bg-danger-fill px-1.5 py-0.5 text-micro text-white">
+          {estado === 'error' ? 'No es una fecha' : 'No se guardó: intente de nuevo'}
+        </span>
+      ) : null}
     </span>
   );
 }

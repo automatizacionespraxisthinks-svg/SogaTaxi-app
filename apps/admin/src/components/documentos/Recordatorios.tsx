@@ -5,6 +5,8 @@ import { formatRelative } from '@tax/shared';
 import { Button, EmptyState, Input, cn, useToast } from '@tax/ui';
 import { ApiError } from '../../api/client';
 import { guardarValor, useRefrescarDocumentos, type Agenda, type ItemDeAgenda } from '../../api/documentos';
+import { paraBuscar, sinSeparar } from '../../api/texto';
+import { EntradaDeFecha, fechaValida } from '../FichaPiezas';
 import { claseDeFecha, fechaCorta } from '../Papeles';
 import { usePuede } from '../../api/queries';
 
@@ -50,23 +52,25 @@ export function Recordatorios({ agenda, editable }: { agenda: Agenda; editable: 
   const documentos = useMemo(() => [...new Map(agenda.items.map((i) => [i.clave, i.documento])).entries()], [agenda.items]);
 
   const filtrados = useMemo(() => {
-    const aguja = buscado.trim().toLowerCase();
+    const aguja = paraBuscar(buscado);
     return agenda.items.filter(
       (i) =>
         (!documento || i.clave === documento) &&
         (dia === null || i.dias === dia) &&
         (!aguja ||
-          i.nombre.toLowerCase().includes(aguja) ||
-          i.detalle.toLowerCase().includes(aguja) ||
+          paraBuscar(i.nombre).includes(aguja) ||
+          paraBuscar(i.detalle).includes(aguja) ||
           (i.movil ?? '').includes(aguja) ||
-          (i.placa ?? '').toLowerCase().includes(aguja)),
+          sinSeparar(i.placa ?? '').includes(sinSeparar(aguja))),
     );
   }, [agenda.items, buscado, documento, dia]);
 
-  // Los próximos 14 días, con cuántos documentos vence cada uno.
+  // Los próximos 14 días, con cuántos documentos vence cada uno. Sin pasar del
+  // aviso más largo: más allá la agenda no trae nada y salían días vacíos.
+  const diasDelCalendario = Math.min(14, agenda.ventana + 1);
   const calendario = useMemo(() => {
     const base = new Date(`${agenda.hoy}T12:00:00Z`);
-    return Array.from({ length: 14 }, (_, n) => {
+    return Array.from({ length: diasDelCalendario }, (_, n) => {
       const f = new Date(base.getTime() + n * 86_400_000);
       return {
         dias: n,
@@ -74,7 +78,7 @@ export function Recordatorios({ agenda, editable }: { agenda: Agenda; editable: 
         cuantos: agenda.items.filter((i) => i.dias === n && (!documento || i.clave === documento)).length,
       };
     });
-  }, [agenda.hoy, agenda.items, documento]);
+  }, [agenda.hoy, agenda.items, documento, diasDelCalendario]);
 
   const grupos = [
     { clave: 'semana', titulo: 'Esta semana', items: filtrados.filter((i) => i.dias >= 0 && i.dias <= 7) },
@@ -87,7 +91,7 @@ export function Recordatorios({ agenda, editable }: { agenda: Agenda; editable: 
     <div className="space-y-3">
       <div>
         <p className="mb-1.5 text-caption text-ink-muted">
-          Vencen en los próximos 14 días · toque un día para ver solo ese
+          Vencen en los próximos {diasDelCalendario} días · toque un día para ver solo ese
           {dia !== null ? (
             <button type="button" onClick={() => setDia(null)} className="ml-2 font-medium text-ink underline underline-offset-2">
               ver todos
@@ -230,6 +234,8 @@ function Fila({
   const [numero, setNumero] = useState(item.numero ?? '');
   const [guardando, setGuardando] = useState(false);
   const cambio = fecha !== item.venceEl || numero !== (item.numero ?? '');
+  // «Ya lo renovó» siempre lleva fecha (15/12/2026): vacía, borraba el vencimiento y dejaba de avisar.
+  const fechaLista = fecha !== '' && fechaValida(fecha);
 
   const guardar = async () => {
     setGuardando(true);
@@ -272,7 +278,7 @@ function Fila({
 
   return (
     <div className={cn('border-b border-line last:border-b-0', abierta && 'bg-accent-soft/40')}>
-      <button type="button" onClick={onAbrir} aria-expanded={abierta} className="grid w-full grid-cols-[5rem_3.5rem_minmax(0,1.3fr)_9rem_minmax(0,1.4fr)_1.25rem] items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-sunk">
+      <button type="button" onClick={onAbrir} aria-expanded={abierta} className="grid w-full grid-cols-[4.5rem_3rem_minmax(0,1fr)_1.25rem] items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left hover:bg-surface-sunk md:grid-cols-[5rem_3.5rem_minmax(0,1.3fr)_9rem_minmax(0,1.4fr)_1.25rem]">
         <span className={cn('tnum rounded-md px-1.5 py-1 text-center text-caption font-semibold', claseDeCuenta(item.dias))}>
           {etiquetaDeDias(item.dias)}
         </span>
@@ -292,30 +298,30 @@ function Fila({
             {item.excepcionHasta ? ' · habilitado por excepción' : ''}
           </span>
         </span>
-        <span className="min-w-0">
+        <span className="order-last col-span-full min-w-0 md:order-none md:col-span-1">
           <span className="block truncate text-base text-ink">{item.documento}</span>
           <span className="tnum block text-micro text-ink-muted">
             {fechaCorta(item.venceEl)}
             {item.dias < -365 ? <span className="text-brand-ink"> · ¿fecha vieja?</span> : null}
           </span>
         </span>
-        <span className="min-w-0 truncate text-caption">{aviso}</span>
+        <span className="order-last col-span-full min-w-0 text-caption md:order-none md:col-span-1 md:truncate">{aviso}</span>
         <ChevronDown className={cn('size-4 text-ink-muted transition-transform', abierta && 'rotate-180')} />
       </button>
 
       {abierta ? (
-        <div className="flex flex-wrap items-end gap-3 px-4 pb-3 pl-[9.75rem]">
+        <div className="flex flex-wrap items-end gap-3 px-4 pb-3 md:pl-[9.75rem]">
           {editable ? (
             <>
               <label className="block">
                 <span className="mb-1 block text-micro font-medium uppercase tracking-[0.05em] text-ink-muted">Vence (fecha nueva)</span>
-                <Input type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} className={cn('h-10 w-44', claseDeFecha(fecha, ventana))} />
+                <EntradaDeFecha valor={fecha} onCambiar={setFecha} etiqueta="Vence (fecha nueva)" className={cn('h-10 w-44', claseDeFecha(fechaValida(fecha) ? fecha : '', ventana))} />
               </label>
               <label className="block">
                 <span className="mb-1 block text-micro font-medium uppercase tracking-[0.05em] text-ink-muted">Número (opcional)</span>
                 <Input value={numero} maxLength={40} onChange={(e) => setNumero(e.target.value)} className="tnum h-10 w-44 font-mono" />
               </label>
-              <Button variant="primary" disabled={!cambio} loading={guardando} onClick={() => void guardar()}>
+              <Button variant="primary" disabled={!cambio || !fechaLista} loading={guardando} onClick={() => void guardar()}>
                 Guardar: ya lo renovó
               </Button>
             </>

@@ -29,6 +29,7 @@ interface FilaDestino extends Record<string, unknown> {
   sin_taxi: number;
   abiertas: number;
   asignacion_p50: number | null;
+  ultima: Date | null;
 }
 
 const destinoDe = (f?: FilaDestino): DestinoDeCarreras =>
@@ -73,7 +74,8 @@ export class OperadorasService {
                count(*) filter (where r.status not in ('COMPLETED', 'CANCELLED', 'UNASSIGNED'))::int as abiertas,
                round(percentile_cont(0.5) within group (
                  order by extract(epoch from r.assigned_at - r.created_at)
-               ) filter (where r.assigned_at is not null))::int as asignacion_p50
+               ) filter (where r.assigned_at is not null))::int as asignacion_p50,
+               max(r.created_at) as ultima
           from rides r
           join customers c on c.id = r.customer_id
           left join drivers d on d.id = r.driver_id
@@ -146,7 +148,7 @@ export class OperadorasService {
         const destino = destinoPor.get(u.id);
         const accion = accionPor.get(u.id);
         const manual = manualPor.get(u.id);
-        const ultima = Math.max(accion ? new Date(accion.ultima).getTime() : 0, manual ? new Date(manual.ultima).getTime() : 0);
+        const ultima = Math.max(destino?.ultima ? new Date(destino.ultima).getTime() : 0, accion ? new Date(accion.ultima).getTime() : 0, manual ? new Date(manual.ultima).getTime() : 0);
         const suyas = reparto.rows.filter((r) => r.id === u.id);
         const porHora = Array.from({ length: 24 }, () => 0);
         const porDia = fechas.map(() => 0);

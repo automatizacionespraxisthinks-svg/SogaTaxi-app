@@ -108,7 +108,7 @@ function distancia(a: string, b: string, max: number): number {
  * con las letras de diferencia que se perdonan a cada una. Devuelve cuántas
  * letras hubo que perdonar en total, o `null` si no aparece.
  */
-function aparece(buscadas: string[], texto: string[]): number | null {
+function aparece(buscadas: string[], texto: string[], noEsOtro: (inicio: number) => boolean): number | null {
   let mejor: number | null = null;
   for (let inicio = 0; inicio + buscadas.length <= texto.length; inicio++) {
     let errores = 0;
@@ -118,9 +118,37 @@ function aparece(buscadas: string[], texto: string[]): number | null {
       if (d === null) vale = false;
       else errores += d;
     }
-    if (vale && (mejor === null || errores < mejor)) mejor = errores;
+    if (vale && (mejor === null || errores < mejor) && noEsOtro(inicio)) mejor = errores;
   }
   return mejor;
+}
+
+/** «Hotel Cacique Plaza», «Conjunto Santa Bárbara»: otro sitio, que lleva en su nombre el de un lugar. */
+const OTRO_TIPO = new Set(['hotel', 'conjunto', 'urbanizacion', 'urb', 'edificio', 'edif', 'edf', 'torres', 'flota', 'murano']);
+/** «Hospital veterinario», «coliseo de taekwondo», «plaza mayoristas»: la palabra de al lado cambia de sitio. */
+const CAMBIA_EL_SITIO = /^(?:veterinari[ao]|tae?kwondo|te[ck]+wondo|tekondo|mayoristas|ganado|azufre|jardines)$/;
+/** «El edificio frente al hospital» sí señala el hospital. */
+const SENALA = new Set(['frente', 'respaldo', 'diagonal', 'atras', 'detras', 'junto', 'lado', 'cerca', 'por', 'enseguida', 'esquina', 'antes', 'despues', 'pasando', 'con']);
+/** Tiendas con varias sedes: «Ara frente al SENA» no es la única que está en el catálogo. */
+const CON_VARIAS_SEDES = new Set(['ara', 'd1']);
+const NO_DISTINGUE = /^(?:almacen|tiendas?|supermercado|sogamoso|boyaca|colombia|centro|frente|\d+)$/;
+
+/**
+ * Si el texto nombra otro sitio que solo comparte el nombre (15/12/2026). Al
+ * comparar 26.430 carreras, «Conjunto Santa Bárbara 1» salía en la Capilla de
+ * Santa Bárbara y «Hotel Cacique Plaza» en la plaza principal, como puntos
+ * verificados y a más de un kilómetro.
+ */
+function esOtroSitio(texto: string[], inicio: number, largo: number, delLugar: Set<string>): boolean {
+  const antes = texto.slice(Math.max(0, inicio - 2), inicio);
+  const despues = texto.slice(inicio + largo, inicio + largo + 2);
+  const ajena = (p: string) => !delLugar.has(p);
+  for (const p of antes.reverse()) {
+    if (SENALA.has(p)) break;
+    if (OTRO_TIPO.has(p) && ajena(p)) return true;
+  }
+  if ([...antes, ...despues].some((p) => CAMBIA_EL_SITIO.test(p) && ajena(p))) return true;
+  return largo === 1 && CON_VARIAS_SEDES.has(texto[inicio]!) && texto.some((p, i) => i !== inicio && ajena(p) && !NO_DISTINGUE.test(p));
 }
 
 /**
@@ -159,11 +187,12 @@ export function buscarLugar<T extends LugarBuscable>(
     (a.palabras === b.palabras && a.errores === b.errores && a.letras === b.letras && a.lugar.uses > b.lugar.uses);
 
   for (const lugar of lugares) {
+    const delLugar = new Set([lugar.name, ...lugar.aliases].flatMap(palabrasQueCuentan));
     const formas = [lugar.name, lugar.name.replace(/\s*\([^)]*\)\s*/g, ' '), ...lugar.aliases];
     for (const palabra of formas) {
       const buscadas = palabrasQueCuentan(palabra);
       if (buscadas.join('').length < 3) continue;
-      const errores = aparece(buscadas, enTexto);
+      const errores = aparece(buscadas, enTexto, (i) => !esOtroSitio(enTexto, i, buscadas.length, delLugar));
       if (errores === null) continue;
       const candidato: Candidato = {
         lugar,

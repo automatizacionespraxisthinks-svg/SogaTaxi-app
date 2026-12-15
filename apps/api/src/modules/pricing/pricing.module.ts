@@ -6,6 +6,7 @@ import { CatalogoService } from './catalogo.service';
 import { CallejeroService } from './callejero.service';
 import { DireccionesDaneService } from './direcciones-dane.service';
 import { BarriosService } from './barrios.service';
+import { SitiosPorSectorService } from './sitios-por-sector.service';
 import { AdminPricingController } from './pricing.controller';
 
 /**
@@ -17,8 +18,8 @@ import { AdminPricingController } from './pricing.controller';
  * empresa no las maneja desde el sistema.
  */
 @Module({
-  providers: [ZonesService, TrayectosService, GeocodingService, CatalogoService, CallejeroService, DireccionesDaneService, BarriosService],
+  providers: [ZonesService, TrayectosService, GeocodingService, CatalogoService, CallejeroService, DireccionesDaneService, BarriosService, SitiosPorSectorService],
   controllers: [AdminPricingController],
-  exports: [ZonesService, TrayectosService, GeocodingService, CatalogoService, BarriosService],
+  exports: [ZonesService, TrayectosService, GeocodingService, CatalogoService, BarriosService, SitiosPorSectorService],
 })
 export class PricingModule {}

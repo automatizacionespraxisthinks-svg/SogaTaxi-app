@@ -201,6 +201,12 @@ export class FleetAdminService {
     // La cédula va cifrada, con su huella para no repetirla entre conductores.
     const clave = loadEnv().ENCRYPTION_KEY;
     const cedula = input.cedula?.replace(/\D/g, '');
+    // Igual que al cambiarlo (15/12/2026): la aplicación busca primero por
+    // cédula, y con un código así entraría como el otro conductor.
+    if (code.length >= 5) {
+      const [otro] = await this.db.select({ id: drivers.id }).from(drivers).where(eq(drivers.documentHash, documentHash(clave, code))).limit(1);
+      if (otro) throw new AppError('VALIDATION_FAILED', `El código ${code} no sirve: coincide con la cédula de otro conductor. Use otro.`);
+    }
     const documento = cedula
       ? { documentEncrypted: encryptColumn(clave, cedula), documentHash: documentHash(clave, cedula) }
       : {};

@@ -15,6 +15,11 @@ export interface SheetProps {
   actions?: ReactNode;
   footer?: ReactNode;
   width?: 'md' | 'lg';
+  /**
+   * Escape o un clic fuera no la cierran (15/12/2026): para cuando hay algo
+   * escrito que se perdería. Se sale con sus botones o con la X.
+   */
+  soloConBotones?: boolean;
   children: ReactNode;
 }
 
@@ -22,11 +27,11 @@ export interface SheetProps {
  * Panel lateral. Se usa para el detalle de una carrera: el operador no pierde
  * de vista el tablero, y volver cuesta un clic o Escape.
  */
-export function Sheet({ open, onClose, title, subtitle, actions, footer, width = 'md', children }: SheetProps) {
+export function Sheet({ open, onClose, title, subtitle, actions, footer, width = 'md', soloConBotones = false, children }: SheetProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !soloConBotones) onClose();
     };
     document.addEventListener('keydown', onKey);
     const previous = document.body.style.overflow;
@@ -35,7 +40,7 @@ export function Sheet({ open, onClose, title, subtitle, actions, footer, width =
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previous;
     };
-  }, [open, onClose]);
+  }, [open, onClose, soloConBotones]);
 
   if (typeof document === 'undefined') return null;
 
@@ -48,7 +53,7 @@ export function Sheet({ open, onClose, title, subtitle, actions, footer, width =
             initial="hidden"
             animate="visible"
             exit="exit"
-            onClick={onClose}
+            onClick={soloConBotones ? undefined : onClose}
             className="absolute inset-0 bg-overlay backdrop-blur-[1px]"
           />
           <motion.aside

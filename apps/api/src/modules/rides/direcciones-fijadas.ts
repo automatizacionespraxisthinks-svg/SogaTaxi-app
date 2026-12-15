@@ -97,9 +97,12 @@ export class DireccionesFijadasService {
     }
 
     const ahora = new Date();
-    const nota = entrada.nota?.trim() || null;
     return this.db.transaction(async (tx) => {
-      const [antes] = await tx.select().from(direccionesFijadas).where(eq(direccionesFijadas.clave, clave)).for('update').limit(1);
+      const [antes] = await tx.select().from(direccionesFijadas).where(eq(direccionesFijadas.clave, clave))
+        .for('update')
+        .limit(1);
+      // Sin nota nueva se conserva la que había; vacía («») la borra.
+      const nota = entrada.nota === undefined ? (antes?.nota ?? null) : entrada.nota.trim() || null;
       const valores = {
         lat: entrada.point.lat,
         lng: entrada.point.lng,
@@ -130,7 +133,8 @@ export class DireccionesFijadasService {
         tx as unknown as Database,
       );
       const { clave: _clave, lat, lng, ...resto } = fila!;
-      return { ...resto, point: { lat, lng } };
+      // Lo que había antes, para que «Deshacer» lo devuelva en vez de borrarla (15/12/2026).
+      return { ...resto, point: { lat, lng }, anterior: antes ? { point: { lat: antes.lat, lng: antes.lng }, nota: antes.nota } : null };
     });
   }
 

@@ -35,6 +35,9 @@ import type { DireccionResuelta, MotivoGeocodificacion } from '../pricing/geocod
  */
 export const CERCA_DEL_PUNTO_DE_GOOGLE_M = 400;
 
+/** La coma y la vía que Google pone detrás del nombre de un sitio. */
+const LA_VIA_DETRAS = /,\s*(?:carrera|calle|cra|cl|cll|kra|kr|diagonal|dg|transversal|tv|avenida|av)\b/i;
+
 export interface RecogidaUbicada {
   point: Point;
   source: 'catalogo' | 'geocodificada';
@@ -93,7 +96,21 @@ export async function ubicarRecogida(
   if (resuelta?.exacta) return { hallazgo: conGoogle(resuelta), motivoDeGoogle: motivo };
 
   const lugar = await elLugar();
-  if (!resuelta) return { hallazgo: lugar ? await conElLugar(lugar) : null, motivoDeGoogle: motivo };
+  /*
+   * La dirección no se ubicó y solo queda el lugar que nombra: es una ayuda,
+   * no la puerta. «Aproximada» desde el 15/12/2026: antes decía «verificada»
+   * y la dirección nunca llegaba a la lista de la oficina.
+   */
+  /*
+   * «Terminal de Transportes, Carrera 17, Sogamoso»: lo que nombra es el
+   * sitio, y la vía sin número solo lo acompaña. Ahí sí es el lugar marcado.
+   */
+  const elSitio = !resuelta && texto.split(LA_VIA_DETRAS)[0]!;
+  if (elSitio && elSitio !== texto && !tieneNomenclatura(elSitio)) {
+    const nombrado = await ayudas.lugar(elSitio);
+    if (nombrado) return { hallazgo: await conElLugar(nombrado), motivoDeGoogle: motivo };
+  }
+  if (!resuelta) return { hallazgo: lugar ? { ...(await conElLugar(lugar)), nivel: 'aproximada' } : null, motivoDeGoogle: motivo };
 
   const cerca = lugar !== null && haversineKm(lugar.point, resuelta.point) * 1000 <= CERCA_DEL_PUNTO_DE_GOOGLE_M;
   return { hallazgo: cerca ? await conElLugar(lugar) : conGoogle(resuelta), motivoDeGoogle: motivo };

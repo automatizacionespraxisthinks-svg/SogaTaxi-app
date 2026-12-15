@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { Point } from '@tax/shared';
+import type { PuebloConocido } from '../../db/municipios-vecinos';
+import { quedaEnElCasco } from '../../db/municipios-vecinos';
 import { Callejero, type DatosDelCallejero, type UbicadaPorElCallejero } from './callejero';
 
 /**
@@ -17,6 +19,7 @@ import { Callejero, type DatosDelCallejero, type UbicadaPorElCallejero } from '.
 export class CallejeroService implements OnModuleInit {
   private readonly logger = new Logger(CallejeroService.name);
   private callejero: Callejero | null | undefined;
+  private readonly deLosPueblos = new Map<PuebloConocido, Callejero>();
 
   onModuleInit(): void {
     setImmediate(() => this.cargar());
@@ -41,6 +44,27 @@ export class CallejeroService implements OnModuleInit {
   /** Los barrios o sectores que nombra un texto (una referencia), como pistas. */
   lugaresEn(texto: string): Point[] {
     return this.cargar()?.lugaresEn(texto) ?? [];
+  }
+
+  /**
+   * Lo mismo en un pueblo cercano (15/12/2026). La descarga del mapa alcanza
+   * a Nobsa, Nazareth, Firavitoba, Tibasosa y Monguí: cada uno tiene su propia
+   * «calle 5 con carrera 3», así que se carga aparte, solo con las vías de su
+   * casco y solo la primera vez que alguien lo nombra.
+   */
+  ubicarEn(pueblo: PuebloConocido, texto: string): UbicadaPorElCallejero | null {
+    try {
+      let callejero = this.deLosPueblos.get(pueblo);
+      if (!callejero) {
+        const datos = JSON.parse(readFileSync(CallejeroService.ARCHIVO, 'utf8')) as DatosDelCallejero;
+        callejero = new Callejero(datos, (p) => quedaEnElCasco(p, pueblo));
+        this.deLosPueblos.set(pueblo, callejero);
+      }
+      return callejero.ubicar(texto);
+    } catch (error) {
+      this.logger.error({ error, pueblo }, 'El mapa de calles falló al ubicar una dirección de un pueblo cercano');
+      return null;
+    }
   }
 
   private cargar(): Callejero | null {

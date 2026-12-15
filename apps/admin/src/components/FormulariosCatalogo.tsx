@@ -161,7 +161,7 @@ export function FormularioZona({ open, onClose }: { open: boolean; onClose: () =
 
           {encima ? (
             <Banner tone="critical" icon={<AlertTriangle className="size-4" />}>
-              Se monta sobre «{encima.name}». Mueve el centro o achica el radio.
+              Se monta sobre «{encima.name}». Mueva el centro o reduzca el radio.
             </Banner>
           ) : null}
           {error ? (
@@ -195,7 +195,12 @@ export function FormularioZona({ open, onClose }: { open: boolean; onClose: () =
  * corregir un círculo mal puesto había que borrar la zona y crearla otra vez,
  * con los lugares y las carreras que colgaban de ella.
  */
-export function FormularioMoverZona({
+/** Con `key` por zona: el mapa abre centrado en ella, no en la anterior (15/12/2026). */
+export function FormularioMoverZona(props: { zona: Zone | null; open: boolean; onClose: () => void }) {
+  return <MoverZona key={props.zona?.id ?? 'ninguna'} {...props} />;
+}
+
+function MoverZona({
   zona,
   open,
   onClose,
@@ -206,8 +211,8 @@ export function FormularioMoverZona({
 }) {
   const zonas = useLive((s) => s.zones);
   const toast = useToast();
-  const [radio, setRadio] = useState(0);
-  const [centro, setCentro] = useState<Point>();
+  const [radio, setRadio] = useState(() => (zona ? centroYRadioDe(zona.polygon).radiusKm : 0));
+  const [centro, setCentro] = useState<Point | undefined>(() => (zona ? centroYRadioDe(zona.polygon).center : undefined));
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -300,7 +305,7 @@ export function FormularioMoverZona({
 
           {encima ? (
             <Banner tone="critical" icon={<AlertTriangle className="size-4" />}>
-              Se monta sobre «{encima.name}». Mueve el centro o achica el radio.
+              Se monta sobre «{encima.name}». Mueva el centro o reduzca el radio.
             </Banner>
           ) : null}
           {error ? (
@@ -336,26 +341,30 @@ export function FormularioMoverZona({
  * —«frente a la terminal», «donde Don Pacho»—, y el taxi va al punto del
  * lugar. El probador de abajo usa la misma búsqueda que la API.
  */
-export function FormularioLugar({
-  open,
-  onClose,
-  lugar,
-  lugares,
-}: {
+interface PropsDeLugar {
   open: boolean;
   onClose: () => void;
   /** Con lugar, se edita; sin él, se crea. */
   lugar?: Place;
   lugares: Place[];
-}) {
+}
+
+/** Con `key` por lugar: el mapa abre centrado en él, no en el anterior (15/12/2026). */
+export function FormularioLugar(props: PropsDeLugar) {
+  return <Lugar key={props.lugar?.id ?? 'nuevo'} {...props} />;
+}
+
+function Lugar({ open, onClose, lugar, lugares }: PropsDeLugar) {
   const zonas = useLive((s) => s.zones);
   const toast = useToast();
   const qc = useQueryClient();
-  const [nombre, setNombre] = useState('');
-  const [palabras, setPalabras] = useState<string[]>([]);
+  const [nombre, setNombre] = useState(lugar?.name ?? '');
+  const [palabras, setPalabras] = useState<string[]>(lugar?.aliases ?? []);
   const [borrador, setBorrador] = useState('');
   const [avisoPalabra, setAvisoPalabra] = useState<string | null>(null);
-  const [punto, setPunto] = useState<Point>();
+  const [punto, setPunto] = useState<Point | undefined>(lugar?.point);
+  /** Quitar del catálogo pide un segundo clic. */
+  const [porQuitar, setPorQuitar] = useState(false);
   const [prueba, setPrueba] = useState('');
   const [guardando, setGuardando] = useState<'guardar' | 'quitar' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -379,16 +388,27 @@ export function FormularioLugar({
     for (const p of [otro.name, ...otro.aliases]) ocupadas.set(nucleoDe(p), otro.name);
   }
 
-  const agregar = () => {
+  /** La lista con lo escrito agregado; null si esa palabra no sirve (y dice por qué). */
+  const conElBorrador = (): string[] | null => {
+    const avisar = (motivo: string) => {
+      setAvisoPalabra(motivo);
+      return null;
+    };
     const palabra = borrador.trim().replace(/\s+/g, ' ');
-    if (!normalizarParaBuscar(palabra)) return;
-    if (normalizarParaBuscar(palabra).length < 3) return setAvisoPalabra('Necesita al menos 3 letras.');
+    if (!normalizarParaBuscar(palabra)) return palabras;
+    if (normalizarParaBuscar(palabra).length < 3) return avisar('Necesita al menos 3 letras.');
     const clave = nucleoDe(palabra);
-    if (palabras.some((p) => nucleoDe(p) === clave)) return setAvisoPalabra('Ya está en la lista, con otras palabras.');
+    if (palabras.some((p) => nucleoDe(p) === clave)) return avisar('Ya está en la lista, con otras palabras.');
     const dueno = ocupadas.get(clave);
-    if (dueno) return setAvisoPalabra(`«${palabra}» ya es de «${dueno}»: dos lugares no pueden compartirla.`);
-    if (palabras.length >= MAX_PALABRAS_CLAVE) return setAvisoPalabra(`Hasta ${MAX_PALABRAS_CLAVE} palabras clave.`);
-    setPalabras([...palabras, palabra]);
+    if (dueno) return avisar(`«${palabra}» ya es de «${dueno}»: dos lugares no pueden compartirla.`);
+    if (palabras.length >= MAX_PALABRAS_CLAVE) return avisar(`Hasta ${MAX_PALABRAS_CLAVE} palabras clave.`);
+    return [...palabras, palabra];
+  };
+
+  const agregar = () => {
+    const lista = conElBorrador();
+    if (!lista) return;
+    setPalabras(lista);
     setBorrador('');
     setAvisoPalabra(null);
   };
@@ -419,17 +439,20 @@ export function FormularioLugar({
 
   const guardar = async () => {
     if (invalido) return;
+    // Una palabra escrita sin pulsar Enter también cuenta; si no sirve, se dice y no se guarda.
+    const aliases = conElBorrador();
+    if (!aliases) return;
     setGuardando('guardar');
     setError(null);
     try {
-      if (lugar) await api.patch(`/v1/admin/places/${lugar.id}`, entrada);
-      else await api.post('/v1/admin/places', entrada);
+      if (lugar) await api.patch(`/v1/admin/places/${lugar.id}`, { ...entrada, aliases });
+      else await api.post('/v1/admin/places', { ...entrada, aliases });
       await qc.invalidateQueries({ queryKey: ['places'] });
       toast.push({
         tone: 'positive',
         title: lugar ? 'Lugar actualizado' : 'Lugar agregado al catálogo',
-        description: palabras.length
-          ? `El asistente lo reconoce por ${palabras.length} ${palabras.length === 1 ? 'palabra clave' : 'palabras clave'} y por su nombre.`
+        description: aliases.length
+          ? `El asistente lo reconoce por ${aliases.length} ${aliases.length === 1 ? 'palabra clave' : 'palabras clave'} y por su nombre.`
           : 'El asistente lo reconoce por su nombre. Con palabras clave lo reconocería mejor.',
       });
       onClose();
@@ -442,6 +465,10 @@ export function FormularioLugar({
 
   const quitar = async () => {
     if (!lugar) return;
+    if (!porQuitar) {
+      setPorQuitar(true);
+      return;
+    }
     setGuardando('quitar');
     setError(null);
     try {
@@ -462,7 +489,7 @@ export function FormularioLugar({
       onClose={onClose}
       width="lg"
       title={lugar ? `Editar «${lugar.name}»` : 'Nuevo lugar'}
-      subtitle="Un sitio de Sogamoso que los clientes nombran sin dirección. El taxi va al punto que marques."
+      subtitle="Un sitio de Sogamoso que los clientes nombran sin dirección. El taxi va al punto que marque."
       footer={
         <>
           {lugar ? (
@@ -471,9 +498,10 @@ export function FormularioLugar({
               icon={<Trash2 className="size-3.5" />}
               loading={guardando === 'quitar'}
               onClick={() => void quitar()}
+              onBlur={() => setPorQuitar(false)}
               className="mr-auto"
             >
-              Quitar del catálogo
+              {porQuitar ? 'Confirmar: quitar' : 'Quitar del catálogo'}
             </Button>
           ) : null}
           <Button variant="ghost" onClick={onClose}>
@@ -497,7 +525,7 @@ export function FormularioLugar({
               <SectionLabel>Cómo lo nombran los clientes</SectionLabel>
               <p className="mt-1 text-caption text-ink-muted">
                 Palabras clave para que el asistente reconozca el lugar aunque el cliente no dé una dirección.
-                Escríbelas como las dicen: «la terminal», «donde Don Pacho», «frente a la iglesia».
+                Escríbalas como las dicen: «la terminal», «donde Don Pacho», «frente a la iglesia».
               </p>
             </div>
 
@@ -546,7 +574,7 @@ export function FormularioLugar({
             <div className="space-y-1.5 border-t border-line pt-2.5">
               <label className="flex items-center gap-1.5 text-micro font-semibold uppercase tracking-[0.06em] text-ink-muted">
                 <MessageSquareQuote className="size-3.5" />
-                Pruébalo como lo escribiría un cliente
+                Pruébelo como lo escribiría un cliente
               </label>
               <Input value={prueba} onChange={(e) => setPrueba(e.target.value)} placeholder="Estoy frente a la terminal, al lado de la panadería" />
               {prueba.trim() ? (

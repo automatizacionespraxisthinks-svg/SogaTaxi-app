@@ -47,6 +47,8 @@ export function CargaExcel({ abierta, onCerrar }: { abierta: boolean; onCerrar: 
     if (campo.current) campo.current.value = '';
   };
   const cerrar = () => {
+    // Leyendo o guardando no se cierra: la respuesta llegaría a una ventana ya cerrada.
+    if (ocupado) return;
     reiniciar();
     onCerrar();
   };
@@ -92,7 +94,7 @@ export function CargaExcel({ abierta, onCerrar }: { abierta: boolean; onCerrar: 
         entidad,
         cambios: paraGuardar.map((c) => ({ de: c.de, clave: c.clave, venceEl: c.despues })),
       });
-      toast.push({ tone: 'positive', title: `${r.guardadas} ${r.guardadas === 1 ? 'fecha guardada' : 'fechas guardadas'}`, description: 'Se puede deshacer durante 24 horas.' });
+      toast.push({ tone: r.guardadas > 0 ? 'positive' : 'info', title: `${r.guardadas} ${r.guardadas === 1 ? 'fecha guardada' : 'fechas guardadas'}`, description: r.guardadas > 0 ? 'Se puede deshacer durante 24 horas.' : 'Ya estaban guardadas o alguien las cambió antes.' });
       await Promise.all([refrescar(), cargas.refetch()]);
       reiniciar();
     } catch (causa) {
@@ -139,7 +141,7 @@ export function CargaExcel({ abierta, onCerrar }: { abierta: boolean; onCerrar: 
             </Button>
           </>
         ) : (
-          <Button size="lg" onClick={cerrar}>
+          <Button size="lg" disabled={ocupado !== null} onClick={cerrar}>
             Cerrar
           </Button>
         )
@@ -150,7 +152,9 @@ export function CargaExcel({ abierta, onCerrar }: { abierta: boolean; onCerrar: 
           <>
             <Segmented
               value={entidad}
-              onChange={(v: Entidad) => setEntidad(v)}
+              onChange={(v: Entidad) => {
+                if (!ocupado) setEntidad(v);
+              }}
               options={[
                 { value: 'vehiculo', label: 'Fechas de vehículos' },
                 { value: 'conductor', label: 'Fechas de conductores' },

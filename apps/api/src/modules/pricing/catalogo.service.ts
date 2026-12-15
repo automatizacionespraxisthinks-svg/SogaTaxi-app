@@ -14,7 +14,7 @@ import {
 import { DB, type Database } from '../../db/db.module';
 import { dispatchSettings, places, zones } from '../../db/schema';
 import { dentroDelMunicipio } from '../../db/limite-municipal';
-import { DONDE_SE_RECOGE, municipioVecinoDe } from '../../db/municipios-vecinos';
+import { DONDE_SE_RECOGE, municipioAtendidoDe } from '../../db/municipios-vecinos';
 import { AppError } from '../../common/problem';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { AuditService } from '../audit/audit.service';
@@ -488,7 +488,7 @@ export class CatalogoService {
   private zonaDelPunto(point: Point): { id: string | null; kind: 'urbano' | 'rural' } {
     const zona = this.zonas.masCercana(point)?.zona;
     if (zona) return { id: zona.id, kind: zona.kind };
-    if (!dentroDelMunicipio(point) && !municipioVecinoDe(point)) {
+    if (!dentroDelMunicipio(point) && !municipioAtendidoDe(point)) {
       throw new AppError('OUT_OF_COVERAGE', `El punto queda fuera del área de servicio (${DONDE_SE_RECOGE}): allí no se despacha.`);
     }
     // Lejos de todo barrio definido: lo más probable es que sea una vereda.

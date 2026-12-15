@@ -123,6 +123,9 @@ export const MAX_CAMPOS_EXTRA = 20;
  */
 export function fechaIsoValida(valor: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
+  // «15/03/27» en un campo de fecha del navegador llega como el año 0027 (15/12/2026).
+  const anio = Number(valor.slice(0, 4));
+  if (anio < 1900 || anio > 2100) return false;
   const fecha = new Date(`${valor}T00:00:00Z`);
   return !Number.isNaN(fecha.getTime()) && fecha.toISOString().slice(0, 10) === valor;
 }

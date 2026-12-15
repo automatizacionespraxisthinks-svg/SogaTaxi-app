@@ -39,13 +39,15 @@ import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../integrations/outbox.service';
 import { TrayectosService } from '../pricing/trayectos.service';
 import { GeocodingService, type MotivoGeocodificacion } from '../pricing/geocoding.service';
-import { DONDE_SE_RECOGE, puebloNombrado } from '../../db/municipios-vecinos';
+import { SitiosPorSectorService } from '../pricing/sitios-por-sector.service';
+import { centroDelPueblo, DONDE_SE_RECOGE, puebloNombrado } from '../../db/municipios-vecinos';
 import { REDIS, redisKeys } from '../../redis/redis.module';
 import type { Redis } from 'ioredis';
 import { ZonesService } from '../pricing/zones.service';
 import { CatalogoService } from '../pricing/catalogo.service';
 import { DispatchService, type RevisionDeCambio } from '../dispatch/dispatch.service';
 import { isUniqueViolation } from '../../common/pg-errors';
+import { contiene, patronDeBusqueda } from '../../common/buscar';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { FotosService } from './fotos.service';
 import { ubicarRecogida, type RecogidaUbicada } from './ubicar-recogida';
@@ -153,6 +155,7 @@ export class RidesService {
     private readonly conProblemas: DireccionesConProblemasService,
     private readonly fijadas: DireccionesFijadasService,
     private readonly barrios: BarriosService,
+    private readonly sitios: SitiosPorSectorService,
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
@@ -357,9 +360,12 @@ export class RidesService {
       this.exigirVeredaUbicada(input.pickup.text, input.pickup.reference, motivoDeGoogle);
       // Al cliente de WhatsApp primero se le pregunta, hasta dos veces (11/12/2026).
       if (input.preguntarSiNoSeUbica) await this.preguntarAntesDeCrear(input.customerPhone, input.pickup.text, input.pickup.reference, motivoDeGoogle);
-      point = this.zones.puntoDeReferencia();
-      pickupSource = 'sin_ubicar';
-      pickupNivel = 'en_duda';
+      // Si nombró un pueblo cercano sale hacia allá, no desde la plaza de Sogamoso (15/12/2026).
+      const enElPueblo = this.porElPueblo(input.pickup.text);
+      point = enElPueblo?.point ?? this.zones.puntoDeReferencia();
+      pickupSource = enElPueblo?.source ?? 'sin_ubicar';
+      pickupNivel = enElPueblo?.nivel ?? 'en_duda';
+      if (enElPueblo) direccionResuelta = enElPueblo.direccion;
     }
     // Con la carrera en camino, la cuenta de preguntas de ese cliente vuelve a cero.
     if (input.preguntarSiNoSeUbica) void this.reiniciarPreguntas(input.customerPhone);
@@ -1421,9 +1427,11 @@ export class RidesService {
    * ese periodo, y `q` busca en lo que la operadora tiene a la mano: código,
    * cliente, celular, dirección, móvil, placa o conductor.
    */
-  async list(status?: RideStatus[], limit = 100, filtros: { desde?: string; hasta?: string; q?: string; creadaPor?: string } = {}) {
+  async list(status?: RideStatus[], limit = 100, filtros: { desde?: string; hasta?: string; q?: string; creadaPor?: string; sinPruebas?: boolean } = {}) {
     const condiciones: SQL[] = [];
     if (filtros.creadaPor) condiciones.push(eq(rides.createdBy, filtros.creadaPor));
+    // Igual que «No incluir pruebas» de Operadoras (15/12/2026), para que las cuentas coincidan.
+    if (filtros.sinPruebas) condiciones.push(sql`not ${customers.esPrueba} and not coalesce(${drivers.esPrueba}, false)`);
     if (status?.length) condiciones.push(inArray(rides.status, status));
     if (filtros.desde) {
       condiciones.push(gte(rides.createdAt, sql`(${filtros.desde}::date)::timestamp at time zone 'America/Bogota'`));
@@ -1434,13 +1442,13 @@ export class RidesService {
     const q = filtros.q?.trim();
     if (q) {
       // `%` y `_` escritos por la operadora se buscan tal cual.
-      const patron = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const patron = patronDeBusqueda(q);
       const soloDigitos = q.replace(/\D/g, '');
       const busqueda = or(
         ilike(rides.code, patron),
-        ilike(customers.name, patron),
-        ilike(rides.pickupText, patron),
-        ilike(drivers.name, patron),
+        contiene(customers.name, patron),
+        contiene(rides.pickupText, patron),
+        contiene(drivers.name, patron),
         ilike(vehicles.plate, patron),
         ilike(vehicles.internalNumber, patron),
         soloDigitos.length >= 4 ? ilike(customers.phone, `%${soloDigitos}%`) : undefined,
@@ -1607,9 +1615,13 @@ export class RidesService {
     if (puntoNuevo) {
       await this.exigirMunicipio(puntoNuevo);
     } else if (textoNuevo && !mismoSitioEscrito(textoNuevo, leida.pickupText)) {
-      const { hallazgo } = await this.ubicarTexto(textoNuevo, update.reference, { customerId: leida.customerId });
+      let { hallazgo } = await this.ubicarTexto(textoNuevo, update.reference, { customerId: leida.customerId });
+      if (!hallazgo) {
+        // Una vereda que no se reconoce no sale al centro de ningún pueblo: se pide la ubicación.
+        this.exigirVeredaUbicada(textoNuevo, update.reference);
+        hallazgo = this.porElPueblo(textoNuevo);
+      }
       ubicado = hallazgo ? { point: hallazgo.point, source: hallazgo.source, nivel: hallazgo.nivel, direccion: hallazgo.direccion, delCliente: hallazgo.delCliente } : null;
-      if (!hallazgo) this.exigirVeredaUbicada(textoNuevo, update.reference);
     }
 
     const eventIds: string[] = [];
@@ -1891,17 +1903,46 @@ export class RidesService {
    * barrio sí se reconoce, la carrera sale desde el centro de ese barrio y no
    * desde la plaza: los taxis que se buscan son los de ese sector. Queda
    * «aproximada»: el conductor llega con la dirección escrita.
+   *
+   * Desde el 15/12/2026 también los conjuntos y sectores de la lista
+   * (`sitios-por-sector.ts`). Primero el sitio, que es más preciso; después el
+   * barrio; y al final la palabra suelta que señala un sector.
    */
   private porElBarrio(texto: string, referencia?: string | null): RecogidaUbicada | null {
     if (puebloNombrado(texto)) return null;
+    const sitio = this.sitios.buscar(texto) ?? (referencia ? this.sitios.buscar(referencia) : null);
+    const conElSitio = (): RecogidaUbicada => ({
+      point: sitio!.point,
+      source: 'geocodificada',
+      nivel: 'aproximada',
+      direccion: `${texto} (aproximada: por el sitio «${sitio!.nombre}»; la dirección no se pudo ubicar)`,
+    });
+    if (sitio && !sitio.palabra) return conElSitio();
     const dicho = this.barrios.nombrados([texto, referencia].filter(Boolean).join('. ')).find((b) => b.confiable);
     const centro = dicho ? this.barrios.centroDe(dicho.nombre) : null;
-    if (!dicho || !centro) return null;
+    if (!dicho || !centro) return sitio ? conElSitio() : null;
     return {
       point: centro,
       source: 'geocodificada',
       nivel: 'aproximada',
       direccion: `${texto} (aproximada: centro del barrio ${dicho.nombre}; la dirección no se pudo ubicar)`,
+    };
+  }
+
+  /**
+   * El centro del pueblo cercano que nombra la dirección (15/12/2026), cuando
+   * no se sabe en qué parte queda. Al cliente de WhatsApp se le pregunta
+   * antes; esto es para que, si la carrera se crea, los taxis se busquen del
+   * lado de ese pueblo.
+   */
+  private porElPueblo(texto: string): RecogidaUbicada | null {
+    const enPueblo = puebloNombrado(texto);
+    if (!enPueblo) return null;
+    return {
+      point: centroDelPueblo(enPueblo.pueblo),
+      source: 'geocodificada',
+      nivel: 'aproximada',
+      direccion: `${texto} (aproximada: centro de ${enPueblo.pueblo}; la dirección no se pudo ubicar)`,
     };
   }
 

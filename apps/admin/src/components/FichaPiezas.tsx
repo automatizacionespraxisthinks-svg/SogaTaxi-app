@@ -43,13 +43,13 @@ export function Caja({ children, peligro, className }: { children: ReactNode; pe
  */
 export function Cuadricula({ children, columnas = 3 }: { children: ReactNode; columnas?: 2 | 3 }) {
   return (
-    <div className={cn('grid gap-px bg-line', columnas === 3 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2')}>{children}</div>
+    <div className={cn('grid gap-px overflow-hidden bg-surface', columnas === 3 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2')}>{children}</div>
   );
 }
 
 /** Una casilla de la cuadrícula. */
 export function Casilla({ children, ancha }: { children: ReactNode; ancha?: boolean }) {
-  return <div className={cn('min-w-0 bg-surface px-4 py-3', ancha && 'sm:col-span-2')}>{children}</div>;
+  return <div className={cn('min-w-0 bg-surface px-4 py-3 outline outline-1 outline-line', ancha && 'sm:col-span-2')}>{children}</div>;
 }
 
 /**
@@ -107,12 +107,14 @@ export function EntradaDeFecha({
   onCambiar,
   className,
   etiqueta,
+  id,
   pasado = false,
 }: {
   valor: string;
   onCambiar: (valor: string) => void;
   className?: string;
   etiqueta?: string;
+  id?: string;
   /** Fecha que ya pasó (nacimiento): `80` es 1980, no 2080. */
   pasado?: boolean;
 }) {
@@ -128,6 +130,7 @@ export function EntradaDeFecha({
   return (
     <span className="block">
       <Input
+        id={id}
         value={texto}
         inputMode="numeric"
         autoComplete="off"
@@ -346,19 +349,18 @@ export function TablaDeDocumentos({
                 </td>
                 <td className="py-2 pr-2">
                   {editable ? (
-                    <Input
-                      type="date"
-                      value={v.venceEl}
-                      aria-label={`Vence ${d.nombre}`}
-                      onChange={(e) => onCambiar(d.clave, 'venceEl', e.target.value)}
-                      className={cn('h-9 w-40 text-caption', claseDeFecha(v.venceEl, ventana), cambioFecha && 'ring-[3px] ring-accent-soft')}
+                    <EntradaDeFecha
+                      valor={v.venceEl}
+                      etiqueta={`Vence ${d.nombre}`}
+                      onCambiar={(valor) => onCambiar(d.clave, 'venceEl', valor)}
+                      className={cn('h-9 w-40 text-caption', claseDeFecha(fechaValida(v.venceEl) ? v.venceEl : '', ventana), cambioFecha && 'ring-[3px] ring-accent-soft')}
                     />
                   ) : (
                     <span className={cn('tnum', v.venceEl ? 'text-ink' : 'text-ink-muted')}>{v.venceEl ? fechaCorta(v.venceEl) : '—'}</span>
                   )}
                 </td>
                 <td className="py-2 text-right">
-                  <PastillaDePapeles fecha={v.venceEl || null} ventana={ventana} />
+                  <PastillaDePapeles fecha={(fechaValida(v.venceEl) && v.venceEl) || null} ventana={ventana} />
                 </td>
               </tr>
             );
