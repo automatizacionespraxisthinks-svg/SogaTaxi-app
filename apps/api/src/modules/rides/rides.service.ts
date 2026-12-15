@@ -1214,7 +1214,16 @@ export class RidesService {
    * consultas más. Al crear la carrera sí se intentan.
    */
   async ubicarParaLaOficina(texto: string): Promise<{ point: Point; direccion: string } | null> {
-    if (!tieneNomenclatura(texto)) return null;
+    /*
+     * Un sitio por su nombre («Altos del Zohar casa 4»), de la lista de sitios
+     * comprobados (15/12/2026). La creación ya los ubicaba, pero la pantalla
+     * decía «Sin ubicar». Está en memoria: ni base de datos ni Google.
+     */
+    const elSitio = () => {
+      const sitio = puebloNombrado(texto) ? null : this.sitios.buscar(texto);
+      return sitio && !sitio.palabra ? { point: sitio.point, direccion: `${texto} (por el sitio «${sitio.nombre}»)` } : null;
+    };
+    if (!tieneNomenclatura(texto)) return elSitio();
     // Lo aprendido de los conductores también, sin cliente: solo con nomenclatura.
     // Lo guardado por la oficina primero, como al crear la carrera (11/12/2026).
     // Las dos se preguntan a la vez (14/12/2026); manda la de la oficina.
@@ -1233,7 +1242,7 @@ export class RidesService {
       lugar: (t) => this.catalogo.buscar(t),
       contarUso: async () => {},
     });
-    return hallazgo ? { point: hallazgo.point, direccion: hallazgo.direccion } : null;
+    return hallazgo ? { point: hallazgo.point, direccion: hallazgo.direccion } : elSitio();
   }
 
   /**

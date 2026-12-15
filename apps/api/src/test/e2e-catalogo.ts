@@ -161,6 +161,11 @@ async function main() {
     });
     assert(fuera.status === 422 && fuera.body.code === 'OUT_OF_COVERAGE', `un lugar fuera de servicio se rechaza (${fuera.body.code})`);
 
+    console.log('\n2b. «Nueva carrera» ubica los sitios comprobados mientras se escribe');
+    const ubicar = async (text: string) => (await llamar('/v1/admin/rides/ubicar', { method: 'POST', panel: true, body: { text } })).body as { hallada?: { point: { lat: number; lng: number } } | null };
+    for (const t of ['Altos del Zohar casa 4', 'Conjunto Altos del Zohar', 'aeropuerto']) assert(Boolean((await ubicar(t)).hallada), `«${t}» se ubica`);
+    for (const t of ['Mi casa, portón verde', 'Frente a la tienda', 'Carrera 17', 'Altos del Zohar, Duitama']) assert((await ubicar(t)).hallada === null, `«${t}» no se ubica`);
+
     console.log('\n3. Una carrera pedida solo con la palabra clave');
     const telefono = `+5731${Math.floor(10_000_000 + Math.random() * 89_999_999)}`;
     const carrera = await llamar('/v1/rides', {

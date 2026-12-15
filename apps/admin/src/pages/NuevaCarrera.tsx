@@ -477,6 +477,7 @@ export function NuevaCarrera() {
     [direccion, lugares],
   );
   const conNomenclatura = tieneNomenclatura(direccion);
+  const hayLugar = Boolean(lugar);
 
   /** Lo que respondió Google para la dirección que hay escrita ahora. */
   const [google, setGoogle] = useState<{ texto: string; punto: Point | null; direccion: string | null } | null>(null);
@@ -490,7 +491,8 @@ export function NuevaCarrera() {
   useEffect(() => {
     const texto = direccion.trim();
     // Terminada en «#», «-» o «No.» todavía la están escribiendo.
-    if (punto || !conNomenclatura || texto.length < 8 || /(#|-|–|\bn[o°º]\.?)$/i.test(texto)) {
+    // Sin nomenclatura se pregunta por los sitios comprobados («Altos del Zohar»), si no es un lugar del catálogo.
+    if (punto || (conNomenclatura ? texto.length < 8 : hayLugar || texto.length < 4) || /(#|-|–|\bn[o°º]\.?)$/i.test(texto)) {
       setBuscandoEnGoogle(false);
       return;
     }
@@ -535,10 +537,10 @@ export function NuevaCarrera() {
       corte.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [direccion, punto, conNomenclatura]);
+  }, [direccion, punto, conNomenclatura, hayLugar]);
 
   const deGoogle = google && google.texto === direccion.trim() ? google : null;
-  // El mismo orden que usa la API: con nomenclatura manda Google; sin ella, el catálogo.
+  // El mismo orden que usa la API: con nomenclatura manda Google; sin ella, el catálogo y después los sitios comprobados.
   const deducido: { punto: Point; origen: 'catalogo' | 'google' } | null = conNomenclatura
     ? deGoogle?.punto
       ? { punto: deGoogle.punto, origen: 'google' }
@@ -547,7 +549,9 @@ export function NuevaCarrera() {
         : null
     : lugar
       ? { punto: lugar.lugar.point, origen: 'catalogo' }
-      : null;
+      : deGoogle?.punto
+        ? { punto: deGoogle.punto, origen: 'google' }
+        : null;
   const puntoEnElMapa = punto ?? deducido?.punto;
   /*
    * El mapa va aparte y en `memo` (14/12/2026): recibe el punto por sus
@@ -984,7 +988,7 @@ export function NuevaCarrera() {
         void guardar();
       }}
     >
-      <div className="grid grid-cols-[minmax(0,1fr)] auto-rows-max min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:auto-rows-auto lg:grid-cols-[minmax(0,44rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] auto-rows-max min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:auto-rows-auto lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,44rem)_minmax(0,1fr)]">
         {/* ------------------------------------------------ los tres pasos */}
         <div className="self-start overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
           <Paso numero={1} listo={paso1} actual={pasoActual === 1}>
@@ -1202,7 +1206,7 @@ export function NuevaCarrera() {
 
               <Paso numero={3} listo={false} actual={pasoActual === 3}>
                 {/* «Para cuándo» y «Cómo paga» en una fila (04/12/2026). */}
-                <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                 <div className="min-w-0">
                   <Pregunta
                     lado={
@@ -1483,7 +1487,7 @@ export function NuevaCarrera() {
 
       {/* --------------------------------------- la frase y el botón */}
       <footer className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 bg-ink px-5 py-3 text-on-ink">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-full md:basis-0">
           {mostrandoActiva ? (
             <p className="text-lg">
               Este cliente ya tiene {activas.length === 1 ? 'una carrera' : `${activas.length} carreras`} en curso: arriba está
@@ -1523,7 +1527,7 @@ export function NuevaCarrera() {
           onClick={() => void guardar()}
           disabled={!listo || guardando}
           className={cn(
-            'flex items-center gap-2 rounded-md px-6 py-3 text-xl font-bold transition-transform duration-150',
+            'flex grow items-center justify-center gap-2 rounded-md px-6 py-3 text-xl font-bold transition-transform duration-150 md:grow-0',
             listo && !guardando ? 'bg-brand text-on-brand hover:scale-[1.02]' : 'cursor-not-allowed bg-on-ink/15 text-on-ink-muted',
           )}
         >
