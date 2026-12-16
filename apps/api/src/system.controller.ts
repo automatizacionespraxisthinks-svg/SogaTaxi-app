@@ -165,9 +165,11 @@ export class SystemController {
             min(created_at) filter (where status in ('pending', 'delivering')) as mas_antiguo,
             max(delivered_at) as ultimo_entregado,
             (select last_error from outbox_events
-              where last_error is not null and status <> 'delivered'
+              where last_error is not null and status <> 'delivered' and payload ->> 'suprimido' is null
               order by created_at desc limit 1) as ultimo_error
           from outbox_events
+          -- Los de un cliente que pidió borrar sus datos no son una falla (16/12/2026).
+          where payload ->> 'suprimido' is null or status = 'delivered'
         `),
       );
       const fila = resultado.rows[0]!;

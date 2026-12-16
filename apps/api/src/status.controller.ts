@@ -67,7 +67,7 @@ export class StatusController {
         (select count(*) from rides where status = 'UNASSIGNED')::int as unassigned,
         (select count(*) from rides
           where status in ('PENDING','NOTIFIED','ASSIGNED','DRIVER_ARRIVED','IN_PROGRESS'))::int as active,
-        (select count(*) from outbox_events where status = 'dead')::int as dead_events,
+        (select count(*) from outbox_events where status = 'dead' and payload ->> 'suprimido' is null)::int as dead_events,
         (select percentile_cont(0.95) within group (order by extract(epoch from assigned_at - created_at))
            from rides
           where assigned_at is not null and created_at >= now() - interval '1 day')::int as p95_assignment

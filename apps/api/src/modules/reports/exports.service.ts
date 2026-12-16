@@ -20,7 +20,7 @@ export const EXPORTS_QUEUE = 'exportaciones';
 export const GENERAR_JOB = 'generar';
 
 /** Cuánto se guarda un archivo generado. Son copias: los datos siguen en `rides`. */
-const DIAS_DE_RETENCION = 7;
+export const DIAS_DE_RETENCION = 7;
 
 export const CONTENT_TYPE: Record<ExportFormat, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

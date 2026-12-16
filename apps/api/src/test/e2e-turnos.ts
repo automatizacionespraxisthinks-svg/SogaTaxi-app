@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Redis from 'ioredis';
 import { Pool } from 'pg';
+import { io } from 'socket.io-client';
 import { haversineKm, type Point } from '@tax/shared';
 import { Barrios, type DatosDeBarrios } from '../modules/pricing/barrios';
 import { Colas, type Cola } from '../modules/fleet/colas';
@@ -366,6 +367,15 @@ async function main(): Promise<void> {
     console.log('\n3. La oficina cancela: recupera el puesto');
     await alistar(e, mover(uno.centro, -15, 0));
     await entrar(e);
+    // Un solo aviso en la barra del teléfono (16/12/2026): el de la cancelación, completado con el puesto.
+    const socketC = io(`${BASE}/rt`, { transports: ['websocket'], auth: { token: c.token } });
+    const avisosC: { evento: string; texto?: string }[] = [];
+    socketC.on('driver:aviso', (d: { texto: string }) => avisosC.push({ evento: 'carrera', texto: d.texto }));
+    socketC.on('turno:changed', (d: { aviso?: { texto: string } }) => d.aviso && avisosC.push({ evento: 'turno', texto: d.aviso.texto }));
+    await new Promise<void>((listo, falla) => {
+      socketC.once('connect', () => listo());
+      socketC.once('connect_error', falla);
+    });
     await llamar(`/v1/rides/${r1}/cancel`, { body: { reason: 'El cliente ya no la necesita' } });
     const vuelve = await hasta(4, async () => {
       const t = await turnoDe(c);
@@ -373,6 +383,14 @@ async function main(): Promise<void> {
     });
     assert(vuelve?.turno?.puesto === 1, `vuelve al puesto 1, delante del que llegó después (${vuelve?.turno?.puesto})`, vuelve);
     assert((await turnoDe(e)).turno?.puesto === 2, 'y el otro queda de segundo');
+    await hasta(3, async () => (avisosC.length >= 2 ? true : null));
+    socketC.disconnect();
+    assert(
+      avisosC.length === 2 && avisosC.every((a) => a.evento === 'carrera' && a.texto!.includes('canceló la carrera')),
+      'los dos avisos son el mismo, el de la carrera: ninguno aparte por el turno',
+      avisosC,
+    );
+    assert(avisosC[1]!.texto!.includes('tu puesto'), `y el segundo dice también su puesto: «${avisosC[1]!.texto}»`);
 
     /* ---------------------------------------------------------------- 4 */
     console.log('\n4. Al que no le llega la oferta se le salta sin sanción');

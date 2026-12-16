@@ -302,7 +302,9 @@ export class DocumentosService {
       entityId: quienEs,
       after: {
         ...(entrada.venceEl !== undefined ? { vence: entrada.venceEl } : {}),
-        ...(numero !== undefined ? { numero } : {}),
+        // El número de un papel de la persona es un dato suyo y la bitácora no
+        // se borra (16/12/2026): solo se dice si lo pusieron o lo quitaron.
+        ...(numero !== undefined ? { numero: entrada.entidad === 'conductor' ? (numero ? 'registrado' : null) : numero } : {}),
       },
       ip: quien.ip,
     });

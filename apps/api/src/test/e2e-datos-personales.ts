@@ -185,6 +185,26 @@ async function main() {
       assert(abierta.status === 400 && /carrera abierta/.test(String(abierta.body.detail)), 'con una carrera abierta no se puede', abierta.body);
       for (const rid of rideIds) await call(`/v1/rides/${rid}/cancel`, { method: 'POST', apiKey: true, body: { reason: 'Prueba' } });
 
+      // Un paso con el nombre de la persona y el punto exacto, como los de la
+      // aplicación del cliente antes del 16/12/2026, y un aviso que no ha salido.
+      await pool.query(
+        `update ride_status_history set actor_name = 'Titular De Prueba', lat = 5.714321, lng = -72.933219 where ride_id = $1 and actor = 'customer'`,
+        [rideIds[0]],
+      );
+      // Y un conductor que la soltó en la puerta, con lo que escribió a mano.
+      await pool.query(
+        `insert into ride_status_history (id, ride_id, from_status, to_status, actor, actor_name, note)
+         values (gen_random_uuid(), $1, 'DRIVER_ARRIVED', 'NOTIFIED', 'system', 'Despacho', 'Conductor (101) canceló: el de la casa azul no salió. Se busca otro taxi.'),
+                (gen_random_uuid(), $1, 'IN_PROGRESS', 'COMPLETED', 'operator', 'Operadora', 'Finalizada por la oficina (Operadora): lo dejó en la casa azul')`,
+        [rideIds[0]],
+      );
+      await pool.query(
+        `insert into ride_driver_cancellations (id, ride_id, driver_id, motivo, motivo_texto, desde, lat, lng)
+         select gen_random_uuid(), $1, id, 'otro', 'el de la casa azul no salió', 'DRIVER_ARRIVED', 5.714321, -72.933219 from drivers limit 1`,
+        [rideIds[0]],
+      );
+      await pool.query(`update outbox_events set status = 'pending', next_attempt_at = now() + interval '1 day' where ride_id = $1`, [rideIds[0]]);
+
       const corto = await admin(`/v1/admin/customers/${id}/suprimir`, { method: 'POST', body: { motivo: 'x' } });
       assert(corto.status === 400, 'sin motivo no se puede');
 
@@ -198,6 +218,16 @@ async function main() {
       assert(filas.length === 3 && filas.every((f) => f.pickup_text === '[suprimido]' && f.pickup_reference === null && f.dropoff_text === null && f.notes === null),
         'las carreras quedan sin direcciones ni notas', filas);
       assert(filas.every((f) => f.status === 'CANCELLED' && f.zone_id !== null && Math.abs(f.pickup_lat - Math.round(CENTRO.lat * 100) / 100) < 1e-9), 'pero siguen en las cifras, con la recogida redondeada a ~1 km');
+      const pasos = (await pool.query('select actor, actor_name, to_status, note, lat from ride_status_history where ride_id = any($1::uuid[])', [rideIds])).rows;
+      assert(pasos.length > 0 && pasos.every((p) => p.actor !== 'customer' || p.actor_name === '[suprimido]'), 'el historial queda sin su nombre', pasos);
+      assert(pasos.every((p) => p.to_status !== 'CANCELLED' || p.note === null || p.note === '[suprimido]'), 'ni el motivo que escribió');
+      assert(pasos.every((p) => p.lat === null || Math.abs(p.lat * 100 - Math.round(p.lat * 100)) < 1e-6), 'ni el punto exacto de su puerta');
+      assert(!JSON.stringify(pasos).includes('casa azul'), 'ni lo que escribieron a mano la oficina o el conductor', pasos);
+      const soltadas = (await pool.query('select motivo_texto, lat, lng from ride_driver_cancellations where ride_id = $1', [rideIds[0]])).rows;
+      assert(soltadas.length === 1 && soltadas[0].motivo_texto === '[suprimido]' && soltadas[0].lat === 5.71 && soltadas[0].lng === -72.93, 'ni dónde estaba el que la soltó', soltadas);
+      const avisos = (await pool.query('select status, payload from outbox_events where ride_id = any($1::uuid[])', [rideIds])).rows;
+      assert(avisos.length > 0 && avisos.every((a) => JSON.stringify(a.payload) === '{"suprimido":true}'), 'los avisos a n8n quedan sin su dirección');
+      assert(avisos.every((a) => a.status === 'delivered' || a.status === 'dead'), 'y los que no habían salido ya no se mandan', avisos.map((a) => a.status));
       const llaves = (await pool.query(`select count(*)::int n from idempotency_keys where response_body::text like $1`, [`%${telefono}%`])).rows[0].n;
       assert(llaves === 0, 'no quedan respuestas guardadas con su teléfono');
       const otraVez = await admin(`/v1/admin/customers/${id}/suprimir`, { method: 'POST', body: { motivo: 'Otra vez' } });

@@ -1630,8 +1630,8 @@ export class DispatchService {
    * La carrera se cayó antes de recoger al cliente (etapa 2): si el conductor
    * la había tomado estando enturnado, recupera su puesto o vuelve de último.
    */
-  puestoTrasCaerse(driverId: string, rideId: string, recupera: boolean): Promise<void> {
-    return this.turnos.alCaerseLaCarrera(driverId, rideId, recupera);
+  puestoTrasCaerse(driverId: string, rideId: string, recupera: boolean, loQuePaso?: string): Promise<void> {
+    return this.turnos.alCaerseLaCarrera(driverId, rideId, recupera, loQuePaso);
   }
 
   /** Recogió al cliente: el puesto que se le guardaba en la cola ya no hace falta (etapa 2). */

@@ -13,6 +13,7 @@ import { FleetModule } from '../fleet/fleet.module';
 import { AdminRidesController } from './admin-rides.controller';
 import { AdminCustomersController } from './admin-customers.controller';
 import { CustomersController } from './customers.controller';
+import { PushModule } from '../push/push.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { DispatchModule } from '../dispatch/dispatch.module';
 
@@ -23,7 +24,7 @@ import { DispatchModule } from '../dispatch/dispatch.module';
  * estados, y expone `POST /v1/rides` más los comandos de estado (§4.1).
  */
 @Module({
-  imports: [PricingModule, FleetModule, IntegrationsModule, forwardRef(() => DispatchModule)],
+  imports: [PricingModule, FleetModule, IntegrationsModule, PushModule, forwardRef(() => DispatchModule)],
   providers: [RidesService, FotosService, TitularesService, DireccionesAprendidasService, DireccionesConProblemasService, DireccionesFijadasService],
   controllers: [RidesController, CustomersController, DriverRidesController, AdminRidesController, AdminCustomersController, AdminDireccionesController],
   exports: [RidesService],

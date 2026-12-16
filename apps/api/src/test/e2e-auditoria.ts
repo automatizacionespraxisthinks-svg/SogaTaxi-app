@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { uuidv7 } from 'uuidv7';
@@ -211,6 +211,23 @@ async function main(): Promise<void> {
     );
     // El aviso viejo sin entregar no puede salir hacia n8n durante la prueba.
     await pool.query(`update outbox_events set next_attempt_at = now() + interval '1 day' where event_id = $1`, [avisos[2]]);
+    // Sesiones del panel y reportes (16/12/2026): se van los viejos y solo ellos.
+    const sesiones = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    await pool.query(
+      `insert into sessions (id, user_id, token_hash, expires_at, revoked_at) values
+         ($1::uuid, $5, ($1::uuid)::text, now() - interval '40 days', null),
+         ($2::uuid, $5, ($2::uuid)::text, now() + interval '1 day', now() - interval '40 days'),
+         ($3::uuid, $5, ($3::uuid)::text, now() - interval '2 days', null),
+         ($4::uuid, $5, ($4::uuid)::text, now() + interval '1 day', null)`,
+      [...sesiones, USUARIO],
+    );
+    const reportes = [randomUUID(), randomUUID()];
+    await pool.query(
+      `insert into report_exports (id, kind, format, title, file_name, params, requested_by_name, created_at)
+       select x.id, $3, 'pdf', 'Prueba', 'prueba.pdf', '{}', 'Prueba', x.en
+         from (values ($1::uuid, now() - interval '8 days'), ($2::uuid, now() - interval '6 days')) as x(id, en)`,
+      [...reportes, 'resumen'],
+    );
     const purga = await purgarTablasDeServicio(db as never);
     assert(purga.claves >= 1 && purga.avisos >= 1, `borró ${purga.claves} clave(s) vencida(s) y ${purga.avisos} aviso(s) viejo(s)`);
     const quedan = async (tabla: string, col: string, ids: string[]) =>
@@ -223,6 +240,16 @@ async function main(): Promise<void> {
       'el aviso entregado hace 40 días se fue; el reciente y el que sigue pendiente, no',
       avisosQueQuedan.length,
     );
+
+    const sesionesQueQuedan = await quedan('sessions', 'id', sesiones);
+    assert(
+      sesionesQueQuedan.length === 2 && sesionesQueQuedan.includes(sesiones[2]!) && sesionesQueQuedan.includes(sesiones[3]!),
+      'se fueron las sesiones vencidas y cerradas hace 40 días; la vencida hace 2 y la vigente, no',
+      sesionesQueQuedan.length,
+    );
+    const reportesQueQuedan = await quedan('report_exports', 'id', reportes);
+    assert(reportesQueQuedan.length === 1 && reportesQueQuedan[0] === reportes[1], 'se fue el reporte de 8 días y el de 6 sigue');
+    await pool.query(`delete from report_exports where id = any($1::uuid[])`, [reportes]);
 
     /* ---------------------------------------------------------------- 5 */
     console.log('\n5. /ready');

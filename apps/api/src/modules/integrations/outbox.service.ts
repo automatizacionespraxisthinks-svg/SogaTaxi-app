@@ -312,6 +312,7 @@ export class OutboxService {
    * Avisos al cliente que no salieron, para la lista de Sistema (03/12/2026):
    * las últimas 24 horas, sin las líneas de WhatsApp. Sin datos del cliente:
    * el código de la carrera basta para llegar a él. El error va en palabras.
+   * Los de un cliente que pidió borrar sus datos no salen: no hay qué reenviar.
    */
   async fallidos(): Promise<AvisoFallido[]> {
     const filas = await this.db.execute<{
@@ -331,6 +332,7 @@ export class OutboxService {
         left join rides r on r.id = o.ride_id
        where o.created_at > now() - interval '24 hours'
          and o.type::text like 'ride.%'
+         and o.payload ->> 'suprimido' is null
          and (o.status = 'dead' or (o.status in ('pending', 'delivering') and o.attempts > 0))
        order by o.created_at desc
        limit 100

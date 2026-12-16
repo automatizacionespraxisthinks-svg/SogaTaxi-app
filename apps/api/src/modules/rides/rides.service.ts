@@ -50,6 +50,8 @@ import { DispatchService, type RevisionDeCambio } from '../dispatch/dispatch.ser
 import { isUniqueViolation } from '../../common/pg-errors';
 import { contiene, patronDeBusqueda } from '../../common/buscar';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { PushService } from '../push/push.service';
+import { enmascarar } from './titulares.service';
 import { FotosService } from './fotos.service';
 import { ubicarRecogida, type RecogidaUbicada } from './ubicar-recogida';
 import { DireccionesAprendidasService, claveDeDireccion } from './direcciones-aprendidas';
@@ -116,6 +118,11 @@ export interface TransitionOptions {
   soloConConductor?: string | null;
   /** Solo si la carrera sigue en este estado (se mira con la fila bloqueada). */
   soloDesde?: RideStatus;
+  /**
+   * Con el cambio ya guardado y antes de `ride:changed`: lo que hay que
+   * decirle a alguien antes de que su aplicación vuelva a preguntar.
+   */
+  antesDeAvisar?: (ride: typeof rides.$inferSelect) => void;
 }
 
 /**
@@ -158,6 +165,7 @@ export class RidesService {
     private readonly barrios: BarriosService,
     private readonly sitios: SitiosPorSectorService,
     @Inject(REDIS) private readonly redis: Redis,
+    private readonly push: PushService,
   ) {}
 
   /**
@@ -882,6 +890,7 @@ export class RidesService {
     });
 
     await this.outbox.notify(eventIds);
+    options.antesDeAvisar?.(updated);
     this.realtime.rideChanged(updated);
     // Turnos (etapa 2): con el cliente ya a bordo, el puesto que se le guardaba en la cola no hace falta.
     if (to === 'IN_PROGRESS' && updated.driverId) void this.dispatch.puestoTrasRecoger(updated.driverId, rideId);
@@ -1137,9 +1146,10 @@ export class RidesService {
           role: actor.role ?? actor.kind,
           action: esPrueba ? 'Marcó un teléfono como de prueba' : 'Quitó la marca de prueba a un teléfono',
           entity: 'customers',
-          entityId: antes.phone,
+          // Sin el número completo (16/12/2026): la bitácora no se puede borrar.
+          entityId: customerId,
           before: { esPrueba: antes.esPrueba },
-          after: { esPrueba },
+          after: { esPrueba, telefono: enmascarar(antes.phone) },
           ip: actor.ip,
         },
         tx as unknown as Database,
@@ -1754,8 +1764,9 @@ export class RidesService {
             action: 'Editó dirección de recogida',
             entity: 'rides',
             entityId: ride.code,
-            before: { pickupText: ride.pickupText, pickupReference: ride.pickupReference },
-            after: { pickupText, pickupReference },
+            // Sin la dirección (16/12/2026): es del cliente y la bitácora no se
+            // borra. La de antes y la nueva quedan en `ride_address_edits`.
+            after: { cambio: cambio ?? 'punto' },
             ip: actor.ip,
           },
           tx as unknown as Database,
@@ -2181,6 +2192,10 @@ export class RidesService {
     // Una reserva que no se ha lanzado se pidió por teléfono y no le ha
     // llegado nada al cliente: cancelarla tampoco le escribe (02/12/2026).
     const eraReserva = antes.status === 'SCHEDULED';
+    const quien = actor.kind === 'customer' ? 'El cliente' : 'La oficina';
+    const loQuePaso = `${quien} canceló la carrera ${antes.code}.`;
+    const yaNoTiene =
+      antes.status === 'ASSIGNED' ? ' Ya no tienes que ir.' : antes.status === 'DRIVER_ARRIVED' ? ' Ya no tienes que esperar.' : '';
 
     const updated = await this.transition(rideId, 'CANCELLED', actor, {
       note: reason,
@@ -2204,6 +2219,11 @@ export class RidesService {
               ...(opciones.cierre ? { cierre: opciones.cierre } : {}),
             },
           },
+      // Si la canceló él mismo, ya lo sabe.
+      antesDeAvisar:
+        actor.kind === 'driver'
+          ? undefined
+          : (ride) => this.avisarQueSeCerro(ride, 'Carrera cancelada', loQuePaso + yaNoTiene),
     });
 
     // Las ofertas vivas dejan de tener sentido y el conductor queda libre.
@@ -2220,11 +2240,28 @@ export class RidesService {
        */
       if (antes.status === 'ASSIGNED' || antes.status === 'DRIVER_ARRIVED') {
         const recupera = actor.kind !== 'driver' || opciones.code === 'cliente_no_aparece';
-        await this.dispatch.puestoTrasCaerse(updated.driverId, rideId, recupera);
+        // Si además recupera su puesto en la cola, es el mismo aviso, completado.
+        await this.dispatch.puestoTrasCaerse(updated.driverId, rideId, recupera, actor.kind === 'driver' ? undefined : loQuePaso);
       }
     }
 
     return updated;
+  }
+
+  /**
+   * Le avisa al conductor, con sonido, que su carrera se cerró sin que él la
+   * cerrara (16/12/2026). Casi siempre va con Waze o Maps delante: sin esto
+   * solo se enteraba al volver a la aplicación, y seguía manejando hasta
+   * donde ya nadie lo esperaba. Por los dos caminos, como
+   * `aplicarTrasCambio`: el socket (Android lo pone en la barra del teléfono)
+   * y el push (la aplicación web).
+   */
+  private avisarQueSeCerro(ride: { id: string; driverId: string | null }, titulo: string, texto: string): void {
+    if (!ride.driverId) return;
+    // Antes de `ride:changed`: la app lo anota y no lo tapa con el aviso
+    // genérico de «ya no está a tu nombre» al volver a preguntar.
+    this.realtime.avisoAlConductor(ride.driverId, { rideId: ride.id, titulo, texto, soltada: true });
+    void this.push.notifyAviso(ride.driverId, { clave: 'carrera', titulo, cuerpo: texto }).catch(() => undefined);
   }
 
   /**
@@ -2251,6 +2288,7 @@ export class RidesService {
       soloConConductor: conductorVisto === undefined ? fila.driverId : conductorVisto,
       // Si el conductor marcó «a bordo» mientras la operadora confirmaba, no se cierra un servicio que empieza.
       soloDesde: estadoVisto ?? fila.status,
+      antesDeAvisar: (ride) => this.avisarQueSeCerro(ride, 'Carrera terminada', `La oficina dio por terminada la carrera ${ride.code}.`),
     });
     if (updated.driverId) {
       // Sin pasar por «a bordo», el puesto guardado en la cola se resuelve como al recoger.

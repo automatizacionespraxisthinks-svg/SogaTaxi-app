@@ -29,6 +29,7 @@ import { FleetService } from '../fleet/fleet.service';
 import { BarriosService } from '../pricing/barrios.service';
 import { TrayectosService } from '../pricing/trayectos.service';
 import { RidesService, type Actor } from '../rides/rides.service';
+import { enmascarar } from '../rides/titulares.service';
 import type { ClientePrincipal } from './cliente.guard';
 import { enlaceDelViaje, viajeDelEnlace } from './enlace-del-viaje';
 
@@ -333,8 +334,9 @@ export class ClienteService {
           role: actor.role ?? actor.kind,
           action: bloqueado ? 'Bloqueó un celular en la aplicación del cliente' : 'Desbloqueó un celular en la aplicación del cliente',
           entity: 'customers',
-          entityId: fila.celular,
-          after: { bloqueado },
+          // Sin el número completo (16/12/2026): la bitácora no se puede borrar.
+          entityId: clienteAppId,
+          after: { bloqueado, telefono: enmascarar(fila.celular) },
           ip: actor.ip,
         },
         tx as unknown as Database,
@@ -391,8 +393,13 @@ export class ClienteService {
     };
   }
 
+  /**
+   * Sin el nombre de la persona (16/12/2026): este nombre va al historial y a
+   * la bitácora, que no se puede corregir, y si pide borrar sus datos se
+   * quedaba ahí. Quién es se sabe por la carrera.
+   */
   private actor(cliente: ClientePrincipal, ip: string): Actor {
-    return { kind: 'customer', name: cliente.nombre, id: cliente.id, role: 'aplicación', ip };
+    return { kind: 'customer', name: 'Aplicación', id: cliente.id, role: 'aplicación', ip };
   }
 
   /** Cuenta un uso y dice si todavía cabe. Sin Redis no se frena a nadie. */

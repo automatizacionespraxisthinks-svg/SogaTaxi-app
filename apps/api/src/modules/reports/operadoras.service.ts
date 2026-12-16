@@ -17,8 +17,11 @@ import { ZONA_HORARIA, limitesDelPeriodo } from './exports.data';
  * Se quedó sin taxi, igual que en Reportes: sigue sin asignar, o el sistema la
  * cerró porque nadie la tomó. Para la empresa es demanda sin atender, no una
  * cancelación.
+ *
+ * Con `is true` (16/12/2026): en una cancelada sin quién la canceló, la
+ * comparación da nulo, y ni ella ni su contraria la contaban.
  */
-const SIN_TAXI = sql`(r.status = 'UNASSIGNED' or (r.status = 'CANCELLED' and r.cancelled_by = 'system' and r.cancel_code in ('sin_conductor', 'caducada')))`;
+const SIN_TAXI = sql`((r.status = 'UNASSIGNED' or (r.status = 'CANCELLED' and r.cancelled_by = 'system' and r.cancel_code in ('sin_conductor', 'caducada'))) is true)`;
 
 const VACIO: DestinoDeCarreras = { creadas: 0, terminadas: 0, canceladas: 0, sinTaxi: 0, abiertas: 0 };
 

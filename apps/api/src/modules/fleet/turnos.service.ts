@@ -286,8 +286,12 @@ export class TurnosService implements OnApplicationBootstrap {
    * `recupera`: la canceló el cliente o la oficina, o el cliente no salió;
    * vuelve a su puesto. Si no, la soltó él: vuelve de último. Si está fuera
    * del barrio, tiene los minutos de espera para volver.
+   *
+   * `loQuePaso`: ya se le avisó que se la cancelaron (16/12/2026). El puesto
+   * va entonces en ese mismo aviso, completado, y no en otro aparte: con Waze
+   * delante le llegaban dos seguidos diciendo casi lo mismo.
    */
-  async alCaerseLaCarrera(driverId: string, rideId: string, recupera: boolean): Promise<void> {
+  async alCaerseLaCarrera(driverId: string, rideId: string, recupera: boolean, loQuePaso?: string): Promise<void> {
     try {
       const [fila] = await this.db
         .select()
@@ -329,15 +333,22 @@ export class TurnosService implements OnApplicationBootstrap {
         detalle: recupera ? 'Recuperó su puesto' : 'Vuelve de último',
       });
       const minutos = this.ajustes().esperaFueraMin;
-      const cuerpo = recupera
+      const puesto = recupera
         ? dentro
           ? `Recuperaste tu puesto en ${cola?.nombre ?? 'la cola'}.`
           : `Conservas tu puesto en ${cola?.nombre ?? 'la cola'} si vuelves en ${minutos} minutos.`
         : dentro
           ? `Quedaste de último en ${cola?.nombre ?? 'la cola'}.`
           : `Quedaste de último en ${cola?.nombre ?? 'la cola'}; vuelve en ${minutos} minutos para no salir.`;
-      this.realtime.turnoCambio(driverId, { titulo: 'Tu turno', texto: cuerpo });
-      void this.push.notifyAviso(driverId, { clave: 'turno', titulo: 'Tu turno', cuerpo }).catch(() => undefined);
+      if (loQuePaso) {
+        const texto = `${loQuePaso} ${puesto}`;
+        this.realtime.avisoAlConductor(driverId, { rideId, titulo: 'Carrera cancelada', texto, soltada: true });
+        this.realtime.turnoCambio(driverId);
+        void this.push.notifyAviso(driverId, { clave: 'carrera', titulo: 'Carrera cancelada', cuerpo: texto }).catch(() => undefined);
+      } else {
+        this.realtime.turnoCambio(driverId, { titulo: 'Tu turno', texto: puesto });
+        void this.push.notifyAviso(driverId, { clave: 'turno', titulo: 'Tu turno', cuerpo: puesto }).catch(() => undefined);
+      }
       this.realtime.colasCambiaron([fila.colaId]);
     } catch (error) {
       this.logger.error({ err: error, driverId, rideId }, 'No se devolvió el puesto tras caerse la carrera');

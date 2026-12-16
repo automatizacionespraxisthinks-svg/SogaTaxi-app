@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DB, type Database } from '../../db/db.module';
 import { loadEnv } from '../../config/env';
 import { AuditService } from '../audit/audit.service';
+import { DIAS_DE_RETENCION as DIAS_DE_REPORTES } from '../reports/exports.service';
 
 export const MAINTENANCE_QUEUE = 'maintenance';
 export const PURGE_POSITIONS_JOB = 'purge-positions';
@@ -162,9 +163,9 @@ export class RetentionService {
     return filas;
   }
 
-  async purgeServicio(): Promise<{ claves: number; avisos: number }> {
+  async purgeServicio(): Promise<TablasDeServicio> {
     const r = await purgarTablasDeServicio(this.db);
-    this.logger.log(r, 'Claves vencidas y avisos viejos purgados');
+    this.logger.log(r, 'Claves, avisos, sesiones y reportes viejos purgados');
     return r;
   }
 
@@ -203,22 +204,49 @@ export class RetentionService {
 /** Días que se conserva un aviso a n8n ya entregado o dado por perdido. */
 export const DIAS_DE_AVISOS_ENTREGADOS = 30;
 
+/** Días que se conserva una sesión del panel que ya no sirve: por si hay que revisar desde dónde entraron. */
+export const DIAS_DE_SESIONES_VENCIDAS = 30;
+
+/** Cuántas filas se fueron de cada tabla. */
+export interface TablasDeServicio {
+  claves: number;
+  avisos: number;
+  sesiones: number;
+  reportes: number;
+}
+
 /**
- * Las dos tablas de servicio que nadie limpiaba (02/12/2026).
+ * Las tablas de servicio que nadie limpiaba (02/12/2026).
  *
  * `idempotency_keys` guarda la respuesta de cada pedido —la carrera entera,
  * con el teléfono del cliente— y su plazo dice 24 horas, pero vencida se
  * quedaba para siempre. `outbox_events` guarda cada aviso a n8n, con
  * direcciones y el nombre y la placa del conductor. Lo pendiente no se toca:
  * solo lo entregado y lo muerto, pasados treinta días.
+ *
+ * Y desde el 16/12/2026 otras dos. `sessions`, con la dirección de internet y
+ * el navegador de cada entrada al panel: la vencida o cerrada ya no abre
+ * nada, y se va a los treinta días. `report_exports`, con el archivo entero:
+ * solo se limpiaba al pedir otro reporte, así que el último se quedaba.
  */
-export async function purgarTablasDeServicio(db: Database): Promise<{ claves: number; avisos: number }> {
+export async function purgarTablasDeServicio(db: Database): Promise<TablasDeServicio> {
   const claves = await db.execute(sql`delete from idempotency_keys where expires_at < now()`);
   const avisos = await db.execute(sql`
     delete from outbox_events
      where status in ('delivered', 'dead')
        and created_at < now() - make_interval(days => ${DIAS_DE_AVISOS_ENTREGADOS})`);
-  return { claves: claves.rowCount ?? 0, avisos: avisos.rowCount ?? 0 };
+  const sesiones = await db.execute(sql`
+    delete from sessions
+     where least(expires_at, revoked_at) < now() - make_interval(days => ${DIAS_DE_SESIONES_VENCIDAS})`);
+  const reportes = await db.execute(
+    sql`delete from report_exports where created_at < now() - make_interval(days => ${DIAS_DE_REPORTES})`,
+  );
+  return {
+    claves: claves.rowCount ?? 0,
+    avisos: avisos.rowCount ?? 0,
+    sesiones: sesiones.rowCount ?? 0,
+    reportes: reportes.rowCount ?? 0,
+  };
 }
 
 /** Mensajes entre la oficina y los conductores, a los 90 días (02/12/2026). */

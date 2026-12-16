@@ -10,7 +10,9 @@ import {
   idempotencyKeys,
   outboxEvents,
   rideAddressEdits,
+  rideDriverCancellations,
   ridePhotos,
+  rideStatusHistory,
   rides,
   vehicles,
 } from '../../db/schema';
@@ -19,7 +21,7 @@ import { AuditService } from '../audit/audit.service';
 import type { Actor } from './rides.service';
 
 /** El teléfono con solo los dos últimos dígitos: lo que va a la bitácora. */
-const enmascarar = (telefono: string) => `${'•'.repeat(Math.max(0, telefono.length - 2))}${telefono.slice(-2)}`;
+export const enmascarar = (telefono: string) => `${'•'.repeat(Math.max(0, telefono.length - 2))}${telefono.slice(-2)}`;
 
 /**
  * Derechos del titular de los datos (Ley 1581 de 2012, art. 8, 14 y 15;
@@ -293,14 +295,61 @@ export class TitularesService {
           .where(and(inArray(direccionesConProblemas.ultimaCarreraId, ids), eq(direccionesConProblemas.conNomenclatura, false)));
         await tx
           .update(rideAddressEdits)
-          .set({ previousValue: null, newValue: '[suprimido]' })
+          .set({
+            previousValue: null,
+            newValue: '[suprimido]',
+            actorName: sql`case when ${rideAddressEdits.actor} = 'customer' then '[suprimido]' else ${rideAddressEdits.actorName} end`,
+          })
           .where(inArray(rideAddressEdits.rideId, ids));
+        /*
+         * El historial de la carrera (16/12/2026): el nombre de quien pidió o
+         * canceló desde la aplicación, el motivo de la cancelación —el mismo
+         * texto que arriba se quita de la carrera— y el punto exacto donde
+         * esperó el taxi, que es la puerta de la persona. También los otros dos
+         * motivos que se escriben a mano: el de la oficina al finalizarla y el
+         * del conductor al soltarla. Los pasos, sus
+         * horas y quién los dio en la oficina o en el taxi se conservan.
+         */
+        await tx
+          .update(rideStatusHistory)
+          .set({
+            actorName: sql`case when ${rideStatusHistory.actor} = 'customer' then '[suprimido]' else ${rideStatusHistory.actorName} end`,
+            note: sql`case
+              when ${rideStatusHistory.note} is not null
+               and (${rideStatusHistory.toStatus} = 'CANCELLED'
+                    or ${rideStatusHistory.note} like 'Finalizada por la oficina%'
+                    or ${rideStatusHistory.note} like '% canceló: %')
+              then '[suprimido]' else ${rideStatusHistory.note} end`,
+            lat: sql`round(${rideStatusHistory.lat}::numeric, 2)::float8`,
+            lng: sql`round(${rideStatusHistory.lng}::numeric, 2)::float8`,
+          })
+          .where(inArray(rideStatusHistory.rideId, ids));
+        // Dónde estaba el conductor que la soltó, y lo que escribió con «Otro».
+        await tx
+          .update(rideDriverCancellations)
+          .set({
+            motivoTexto: sql`case when ${rideDriverCancellations.motivo} = 'otro' then '[suprimido]' else ${rideDriverCancellations.motivoTexto} end`,
+            lat: sql`round(${rideDriverCancellations.lat}::numeric, 2)::float8`,
+            lng: sql`round(${rideDriverCancellations.lng}::numeric, 2)::float8`,
+          })
+          .where(inArray(rideDriverCancellations.rideId, ids));
         // Lo que se le mandó a n8n de esas carreras ya se entregó: no hace
         // falta guardar la dirección ni el teléfono.
         await tx
           .update(outboxEvents)
           .set({ payload: { suprimido: true } })
           .where(and(inArray(outboxEvents.rideId, ids), inArray(outboxEvents.status, ['delivered', 'dead'])));
+        // Los que todavía no salían tampoco se mandan (16/12/2026): guardaban
+        // la dirección, y al entregarse la volvían a dejar hasta 30 días.
+        await tx
+          .update(outboxEvents)
+          .set({
+            payload: { suprimido: true },
+            status: 'dead',
+            nextAttemptAt: null,
+            lastError: 'No se manda: el cliente pidió borrar sus datos',
+          })
+          .where(and(inArray(outboxEvents.rideId, ids), inArray(outboxEvents.status, ['pending', 'delivering'])));
       }
 
       // Los registros de la aplicación con ese celular, y con ellos sus sesiones (15/12/2026).

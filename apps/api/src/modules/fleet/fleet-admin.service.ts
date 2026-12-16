@@ -111,18 +111,53 @@ export interface CambiosVehiculo {
   extra?: Record<string, string>;
 }
 
+/** Los datos de la persona que se borran al eliminarla: nunca van con su valor a la bitácora. */
+const DATOS_DE_LA_PERSONA = [
+  'phone',
+  'address',
+  'birthDate',
+  'emergencyName',
+  'emergencyPhone',
+  'licenseNumber',
+  'licenseCategory',
+  'licenseRestriction',
+] as const;
+
+/** Un dato de una persona, antes y después, sin decir cuál es. */
+const marcas = (viejo: unknown, nuevo: unknown): [string | null, string | null] => [
+  viejo ? 'registrado' : null,
+  nuevo ? (viejo && viejo !== nuevo ? 'cambiado' : 'registrado') : null,
+];
+
 /**
- * Para la bitácora: la dirección, la fecha de nacimiento y el contacto de
- * emergencia se dicen como «registrado» o vacío, nunca con su valor. La
- * bitácora es de solo inserción, y al eliminar a un conductor sus datos
- * personales tienen que desaparecer de verdad.
+ * Para la bitácora: los datos de la persona se dicen como «registrado»,
+ * «cambiado» o vacío, nunca con su valor. La bitácora es de solo inserción, y
+ * al eliminar a un conductor sus datos personales tienen que desaparecer de
+ * verdad. Desde el 16/12/2026 también el celular, la licencia y los campos
+ * que agregó la oficina. El vencimiento de la licencia sí queda: de él
+ * depende que pueda trabajar, y hay que saber quién lo cambió.
  */
-function sinDatosDeLaCasa<T extends Record<string, unknown>>(fila: T): Record<string, unknown> {
-  const copia: Record<string, unknown> = { ...fila };
-  for (const campo of ['address', 'birthDate', 'emergencyName', 'emergencyPhone']) {
-    if (campo in copia) copia[campo] = copia[campo] ? 'registrado' : null;
+export function cambioParaLaBitacora<T extends Record<string, unknown>>(
+  antes: T,
+  despues: T,
+): { before: Record<string, unknown>; after: Record<string, unknown> } {
+  const before: Record<string, unknown> = { ...antes };
+  const after: Record<string, unknown> = { ...despues };
+  for (const campo of DATOS_DE_LA_PERSONA) {
+    if (campo in antes || campo in despues) [before[campo], after[campo]] = marcas(antes[campo], despues[campo]);
   }
-  return copia;
+  if ('extra' in antes || 'extra' in despues) {
+    const viejos = (antes.extra ?? {}) as Record<string, unknown>;
+    const nuevos = (despues.extra ?? {}) as Record<string, unknown>;
+    const extraAntes: Record<string, unknown> = {};
+    const extraDespues: Record<string, unknown> = {};
+    for (const id of new Set([...Object.keys(viejos), ...Object.keys(nuevos)])) {
+      [extraAntes[id], extraDespues[id]] = marcas(viejos[id], nuevos[id]);
+    }
+    before.extra = extraAntes;
+    after.extra = extraDespues;
+  }
+  return { before, after };
 }
 
 export interface CambiosConductor {
@@ -429,6 +464,9 @@ export class FleetAdminService {
           await tx.insert(codigosRetirados).values({ code: antes.code, driverId }).onConflictDoNothing();
         }
 
+        // Ni la cédula ni los datos de la persona quedan en la bitácora, que
+        // no se borra: solo que se cambiaron.
+        const anotado = cambioParaLaBitacora<Record<string, unknown>>(antes, despues);
         await this.audit.record(
           {
             actorId: actor.id,
@@ -437,10 +475,8 @@ export class FleetAdminService {
             action: accion,
             entity: 'drivers',
             entityId: antes.code,
-            // Ni la cédula ni los datos de la casa quedan en la bitácora, que
-            // no se borra: solo que se cambiaron.
-            before: sinDatosDeLaCasa(antes),
-            after: cedula ? { ...sinDatosDeLaCasa(despues), cedula: 'actualizada' } : sinDatosDeLaCasa(despues),
+            before: anotado.before,
+            after: cedula ? { ...anotado.after, cedula: 'actualizada' } : anotado.after,
             ip: actor.ip,
           },
           tx as unknown as Database,
@@ -1434,6 +1470,9 @@ export class FleetAdminService {
           .update(vehicles)
           .set({ ...despues, ...cedulaDelPropietario, updatedAt: new Date() })
           .where(eq(vehicles.id, vehicleId));
+        // El propietario es una persona: tampoco quedan su nombre ni su celular (16/12/2026).
+        const [nombreAntes, nombreDespues] = marcas(antes.ownerName, despues.ownerName);
+        const [celularAntes, celularDespues] = marcas(antes.ownerPhone, despues.ownerPhone);
         await this.audit.record(
           {
             actorId: actor.id,
@@ -1442,8 +1481,8 @@ export class FleetAdminService {
             action: accion,
             entity: 'vehicles',
             entityId: antes.plate,
-            before: antes,
-            after: despues,
+            before: { ...antes, ownerName: nombreAntes, ownerPhone: celularAntes },
+            after: { ...despues, ownerName: nombreDespues, ownerPhone: celularDespues },
             ip: actor.ip,
           },
           tx as unknown as Database,
