@@ -397,6 +397,8 @@ export const rideOffers = pgTable(
     index('ride_offers_ride_idx').on(table.rideId, table.wave),
     /* La consulta del UPDATE atómico busca por carrera + conductor vigente. */
     index('ride_offers_driver_open_idx').on(table.driverId, table.expiresAt),
+    // Las que están sonando ahora: sin esto se recorría todo su historial de ofertas (24/12/2026).
+    index('ride_offers_pendientes_idx').on(table.driverId).where(sql`${table.response} = 'pending'`),
     /*
      * Una oferta por conductor, oleada e INTENTO. Antes no llevaba el
      * intento, y al relanzar una carrera la ronda final intentaba ofrecersela

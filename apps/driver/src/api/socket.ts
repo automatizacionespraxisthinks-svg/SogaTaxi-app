@@ -26,6 +26,8 @@ export interface OfferPush {
   distanceKm: number;
   etaMinutes: number;
   expiresAt: string;
+  /** Lo que le queda, en milisegundos (24/12/2026): no depende del reloj del teléfono. */
+  restanMs?: number;
   wave: number;
   /** Desde el segundo intento: la carrera ya dio una vuelta sin conductor. */
   urgente?: boolean;

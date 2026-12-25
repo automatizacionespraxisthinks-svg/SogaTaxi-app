@@ -69,7 +69,7 @@ export function NotaDelCliente({
         type="button"
         tabIndex={-1}
         onClick={() => setAbrir(true)}
-        className="mt-1.5 flex w-full items-center gap-1.5 text-left text-caption text-ink-muted hover:text-ink"
+        className="mt-0.5 flex h-8 w-full items-center gap-1.5 text-left text-caption text-ink-muted hover:text-ink"
         title="Abrir la nota del cliente"
       >
         <Lock className="size-3 shrink-0" aria-hidden="true" />

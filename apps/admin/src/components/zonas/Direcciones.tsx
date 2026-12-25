@@ -92,7 +92,7 @@ function motivoDe(d: DireccionPorRevisar): { corto: string; largo: string } {
 const mensajeDe = (error: unknown) =>
   error instanceof ApiError ? error.message : 'No se pudo guardar. Revise la conexión y vuelva a intentarlo.';
 
-const fecha = (iso: string) => new Date(iso).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
+const fecha = (iso: string) => new Date(iso).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', timeZone: 'America/Bogota' });
 
 export function Direcciones() {
   const [vista, setVista] = useState<'revisar' | 'guardadas'>('revisar');
@@ -120,6 +120,8 @@ export function Direcciones() {
   useEffect(() => {
     if (abierta) setElegida(abierta);
   }, [abierta]);
+
+  const lista = vista === 'revisar' ? porRevisar : guardadas;
 
   return (
     <div className="space-y-3">
@@ -191,8 +193,18 @@ export function Direcciones() {
           <Card>
             <EmptyState
               icon={<MapPin className="size-4" />}
-              title={vista === 'revisar' ? 'Todo está revisado' : 'No hay direcciones guardadas'}
-              description="Cuando una dirección dé problema, aparecerá aquí."
+              title={
+                lista.isError
+                  ? 'No se pudo leer la lista'
+                  : lista.isLoading
+                    ? 'Cargando…'
+                    : vista === 'revisar'
+                      ? 'Todo está revisado'
+                      : 'No hay direcciones guardadas'
+              }
+              description={
+                lista.isError ? 'Revise la conexión y vuelva a abrir esta pestaña.' : lista.isLoading ? undefined : 'Cuando una dirección dé problema, aparecerá aquí.'
+              }
             />
           </Card>
         )}

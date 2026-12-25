@@ -14,9 +14,13 @@ import type { Point } from './geo';
  * con un desconocido— no puede pasar.
  */
 
+/*
+ * Los dominios de Google, uno por uno (24/12/2026): `google.` seguido de
+ * cualquier cosa dejaba pasar `google.pagina-ajena.com`, que es de otro.
+ */
 const HOSTS_DE_MAPA = [
-  /^(www\.)?google\.[a-z.]+$/,
-  /^maps\.google\.[a-z.]+$/,
+  /^(www\.|maps\.)?google\.(com|es|cl|co\.ve)$/,
+  /^(www\.|maps\.)?google\.com\.(co|ec|pe|mx|ar|br)$/,
   /^maps\.app\.goo\.gl$/,
   /^goo\.gl$/,
   /^(www\.)?waze\.com$/,
@@ -34,6 +38,10 @@ export function enlaceDeMapaValido(enlace: string | null | undefined): string | 
     return null;
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  // Sin puerto raro ni usuario delante: ningún servicio de mapas los usa.
+  if (url.port || url.username || url.password) return null;
+  // Siempre cifrado, aunque el cliente lo haya mandado sin la «s».
+  url.protocol = 'https:';
   const host = url.hostname.toLowerCase();
   if (!HOSTS_DE_MAPA.some((re) => re.test(host))) return null;
   // `google.com/algo` no es un mapa: tiene que ir por /maps, salvo en los

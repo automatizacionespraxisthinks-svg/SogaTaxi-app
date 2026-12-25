@@ -169,6 +169,16 @@ async function main(): Promise<void> {
     assert(vuelve.status < 400, `entra (HTTP ${vuelve.status})`, vuelve.body);
     assert((await call('/v1/driver/rides/me', { token: vuelve.body.token as string })).status === 200, 'y la sesión nueva sirve');
 
+    console.log('\n6. Con cinco códigos malos se frena, y el código nuevo entra de una vez');
+    for (let i = 0; i < 5; i++) await entrar(CON_CEDULA.cedula, 'MALO99', 'a');
+    assert((await entrar(CON_CEDULA.cedula, CON_CEDULA.acceso, 'a')).status === 401, 'frenado, ni el bueno entra');
+    await pool.query('update drivers set pin_hash = $2, failed_attempts = 0, locked_until = null where code = $1', [
+      CON_CEDULA.code,
+      await hashSecret('NV3VAC'),
+    ]);
+    const conNuevo = await entrar(CON_CEDULA.cedula, 'NV3VAC', 'a');
+    assert(conNuevo.status < 400, `con el código nuevo entra (HTTP ${conNuevo.status})`, conNuevo.body);
+
     console.log(fallos === 0 ? '\nTodo bien.' : `\n${fallos} comprobación(es) fallaron.`);
   } finally {
     await limpiar();

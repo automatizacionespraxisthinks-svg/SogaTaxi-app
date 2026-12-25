@@ -62,7 +62,7 @@ export function BloqueDeTurno({ turnos }: { turnos: TurnoDelConductor }) {
       <div className="flex w-full flex-col items-center gap-1.5 text-on-brand">
         {turno.conservaHasta ? (
           <AvisoEnTinta titulo="Saliste del barrio">
-            Conservas tu puesto si vuelves antes de las {hora(turno.conservaHasta)}.
+            Conservas tu puesto si vuelves antes de las {hora(turno.conservaHasta)}
           </AvisoEnTinta>
         ) : turno.puesto === 1 ? (
           <AvisoEnTinta titulo="Eres el primero de la cola">

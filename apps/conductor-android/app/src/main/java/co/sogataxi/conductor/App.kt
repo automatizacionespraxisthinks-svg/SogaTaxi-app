@@ -11,6 +11,7 @@ class App : Application() {
         // ni avisar sin saber en qué sistema está.
         plataforma = PlataformaAndroid(this)
         crearCanales()
+        OfertaALaVista.iniciar()
         Sesion.iniciar()
     }
 

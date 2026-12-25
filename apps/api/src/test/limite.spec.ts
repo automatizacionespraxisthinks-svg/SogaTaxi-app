@@ -60,6 +60,13 @@ describe('a nombre de quién se cuenta el límite de tasa', () => {
     expect(esAcceso('/v1/driver/position')).toBe(false);
   });
 
+  it('los registros de clientes no gastan el cupo con que entran los conductores de esa red', () => {
+    const registro = claveDeLimite({ url: '/v1/cliente/registro', ip: IP });
+    expect(esAcceso('/v1/cliente/registro')).toBe(true);
+    expect(registro).toBe(`registro:${IP}`);
+    expect(claveDeLimite({ url: '/v1/auth/driver', ip: IP })).not.toBe(registro);
+  });
+
   it('decide con la ruta resuelta, no con la url codificada', () => {
     // `POST /v1/auth/%73ession` llega al acceso de la oficina: debe contarse como acceso.
     const peticion = { url: '/v1/auth/%73ession', routeOptions: { url: '/v1/auth/session' } };

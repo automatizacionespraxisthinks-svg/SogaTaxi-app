@@ -65,12 +65,8 @@ La fase 2 la lleva a la par de la PWA.
 
 ## Pendiente
 
-- El **dominio de producción** de la API (`API_BASE` de `release` en
-  `app/build.gradle.kts`).
 - **FCM** como respaldo de las ofertas, cuando exista el proyecto de
   Firebase de SogaTaxi.
-- **Actualizador propio** para la distribución privada, y la firma de la
-  versión final.
 
 1. **GPS con la pantalla bloqueada.** El turno abierto es un servicio en
    primer plano de tipo `location` (`TurnoService.kt`). Android no congela el
@@ -143,53 +139,45 @@ volver a entrar.
    keyPassword=...
    ```
 
-4. Compilar:
+4. Compilar el paquete para Play Store:
 
    ```powershell
-   cd apps\conductor-android; .\gradlew.bat :app:assembleDirectaRelease :app:bundlePlayRelease
+   cd apps\conductor-android; .\gradlew.bat :app:bundleRelease
    ```
 
-   Hay dos versiones de la app (13/12/2026), con el mismo código:
-
-   - **directa**: `app\build\outputs\apk\directa\release\app-directa-release.apk`,
-     el APK de la descarga directa. Se actualiza sola: al tocar «Actualizar»
-     descarga la versión nueva y abre el instalador de Android.
-   - **play**: `app\build\outputs\bundle\playRelease\app-play-release.aab`,
-     el paquete para Play Store. No pide permiso de instalar: allá las
-     actualizaciones las da la tienda.
+   Sale en `app\build\outputs\bundle\release\app-release.aab`. Desde el
+   24/12/2026 la app se entrega solo por Play Store: ya no hay archivo APK.
 
    Sin `keystore.properties` salen sin firmar y no se instalan.
 
-Antes de compilar la versión final hay que poner el dominio de producción en
-`API_BASE` de `release` (`app/build.gradle.kts`).
+La versión final apunta a producción (`API_BASE` de `release`, en
+`app/build.gradle.kts`).
 
 ## Publicar una versión nueva
 
 La app avisa sola cuando hay versión nueva: pregunta al abrirse y cada cinco
 minutos con la app en pantalla. El conductor ve una franja «Hay una versión
-nueva» con el botón **Actualizar**. En la versión directa, la app la descarga y
-Android pregunta «¿Quieres actualizar?»; la primera vez pide permitir que
-SOGATAXI instale apps, y al volver sigue sola.
+nueva» con el botón **Actualizar**, que abre la ficha de SOGATAXI en Play Store.
 
 1. Subir `versionCode` (y `versionName`) en `app/build.gradle.kts`.
-2. Compilar firmada (`:app:assembleDirectaRelease`; para Play, `:app:bundlePlayRelease`).
-3. Subir el APK a una dirección HTTPS. Lo más simple es dejarlo junto a la
-   PWA del conductor.
-4. En el entorno de la API, poner el número y el enlace, y redesplegar:
+2. Compilar firmada (`:app:bundleRelease`) y subir el `.aab` a Play Console.
+3. Cuando Google ya la haya publicado, no antes, poner en el entorno de la API
+   y redesplegar:
 
    ```
-   APP_ANDROID_VERSION_CODE=15
-   APP_ANDROID_VERSION_NAME=0.8.1
-   APP_ANDROID_URL=https://conductor.tu-dominio/sogataxi-conductor.apk
+   APP_ANDROID_PLAY_VERSION_CODE=26
+   APP_ANDROID_PLAY_VERSION_NAME=0.9.5
    ```
 
-- La app pregunta al abrirse y cada media hora.
 - En carrera no se muestra el aviso.
-- `APP_ANDROID_MIN_VERSION_CODE` obliga: por debajo de esa versión no se
-  puede abrir turno hasta actualizar. Para cuando una versión vieja ya no se
-  entiende con la API. Nunca corta una carrera en curso.
-- La primera instalación sigue siendo a mano: enviar el APK o el enlace, y
-  el conductor acepta «instalar apps desconocidas».
+- Toda versión publicada es obligatoria: con una más vieja no se puede abrir
+  turno hasta actualizar. Nunca corta una carrera en curso.
+- A quien instaló antes el archivo suelto (sin tienda) solo se le avisa que
+  busque la app en Play Store: no se le bloquea el turno.
+- Antes de publicar, probar la versión reducida: `:app:assembleEnsayo`
+  es la final, con el mismo código reducido, contra la API de desarrollo.
+- La primera instalación es desde Play Store. Como tiene la misma firma, se
+  instala encima de la copia vieja sin perder la sesión.
 
 ## iPhone
 

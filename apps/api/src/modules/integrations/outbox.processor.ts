@@ -1,6 +1,7 @@
 import { Inject, Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
+import { conexionDeTrabajador } from '../../redis/redis.module';
 import { and, eq, isNull, lte, or } from 'drizzle-orm';
 import { DB, type Database } from '../../db/db.module';
 import { outboxEvents } from '../../db/schema';
@@ -22,7 +23,7 @@ const PLAZO_DE_ENTREGA_MS = 2 * 60_000;
  * llamadas son de espera, no de cálculo.
  */
 
-@Processor(OUTBOX_QUEUE, { concurrency: 4 })
+@Processor(OUTBOX_QUEUE, { concurrency: 4, connection: conexionDeTrabajador() })
 export class OutboxProcessor extends WorkerHost {
   private readonly logger = new Logger(OutboxProcessor.name);
   private readonly env = loadEnv();

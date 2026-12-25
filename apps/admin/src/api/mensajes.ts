@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DestinoDeDifusion, Mensaje, NovedadDeTurno, ResumenDeDifusiones } from '@tax/shared';
 import { api } from './client';
+import { conCalma } from '../live/con-calma';
 
 /*
  * Mensajes con los conductores y novedades de turno (02/12/2026).
@@ -46,9 +47,20 @@ export function useAlLlegarMensaje(hacer: (driverId: string) => void) {
   });
 }
 
-export function useConversaciones(activo: boolean) {
+/**
+ * Volver a pedir una consulta sin que una ráfaga de avisos la repita
+ * (24/12/2026): en la mañana, cada taxi que abría turno costaba una petición,
+ * y con cien seguidos la operadora se quedaba sin cupo para trabajar.
+ */
+function useRefrescar(clave: readonly unknown[], cadaMs: number): () => void {
   const qc = useQueryClient();
-  useAlEvento(EVENTO_DE_MENSAJES, () => void qc.invalidateQueries({ queryKey: ['mensajes', 'lista'] }));
+  const texto = JSON.stringify(clave);
+  return useMemo(() => conCalma(() => qc.invalidateQueries({ queryKey: JSON.parse(texto) as unknown[] }), cadaMs), [qc, texto, cadaMs]);
+}
+
+export function useConversaciones(activo: boolean) {
+  const refrescar = useRefrescar(['mensajes', 'lista'], 3_000);
+  useAlEvento(EVENTO_DE_MENSAJES, refrescar);
   return useQuery({
     queryKey: ['mensajes', 'lista'],
     queryFn: () => api.get<{ conversaciones: ResumenDeConversacion[] }>('/v1/admin/mensajes'),
@@ -64,7 +76,8 @@ export function useConversacion(driverId: string | null) {
       void qc.invalidateQueries({ queryKey: ['mensajes', 'con', driverId] });
     }
   });
-  useAlEvento(EVENTO_DE_TURNOS, () => void qc.invalidateQueries({ queryKey: ['mensajes', 'con', driverId] }));
+  const refrescar = useRefrescar(['mensajes', 'con', driverId], 5_000);
+  useAlEvento(EVENTO_DE_TURNOS, refrescar);
   return useQuery({
     queryKey: ['mensajes', 'con', driverId],
     queryFn: () => api.get<Conversacion>(`/v1/admin/mensajes/${driverId}`),
@@ -74,8 +87,8 @@ export function useConversacion(driverId: string | null) {
 }
 
 export function useNovedadesDeTurno() {
-  const qc = useQueryClient();
-  useAlEvento(EVENTO_DE_TURNOS, () => void qc.invalidateQueries({ queryKey: ['turnos', 'novedades'] }));
+  const refrescar = useRefrescar(['turnos', 'novedades'], 6_000);
+  useAlEvento(EVENTO_DE_TURNOS, refrescar);
   return useQuery({
     queryKey: ['turnos', 'novedades'],
     queryFn: () => api.get<{ novedades: NovedadDeTurno[] }>('/v1/admin/turnos/novedades'),

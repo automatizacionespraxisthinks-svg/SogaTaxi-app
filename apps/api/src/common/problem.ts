@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { API_ERROR_CODES } from '@tax/shared';
+import { isUniqueViolation } from './pg-errors';
 
 /**
  * Errores en formato RFC 9457 (`application/problem+json`).
@@ -252,6 +253,14 @@ export class ProblemFilter implements ExceptionFilter {
         code: CODE_BY_STATUS[status] ?? 'INTERNAL',
         instance,
       });
+      return;
+    }
+
+    // Dos guardaron lo mismo a la vez y la base dejó pasar uno (24/12/2026): no
+    // es un fallo del sistema, y volver a intentarlo lo resuelve.
+    if (isUniqueViolation(exception)) {
+      this.logger.warn({ err: errorParaRegistro(exception), instance: instance?.split('?')[0] }, 'Dos guardaron lo mismo a la vez');
+      this.send(reply, new AppError('IDEMPOTENCY_IN_PROGRESS', 'Eso se acaba de guardar desde otro lado. Actualice y vuelva a intentarlo.').toProblem(instance));
       return;
     }
 

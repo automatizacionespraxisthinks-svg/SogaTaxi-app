@@ -27,12 +27,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -64,8 +68,14 @@ fun PantallaMapaDeTaxis(alVolver: () -> Unit) {
     var sinDatos by remember { mutableStateOf(false) }
     var centrar by remember { mutableIntStateOf(0) }
 
+    val ciclo = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         while (true) {
+            // Con la pantalla apagada o en otra app no se pide (24/12/2026).
+            if (!ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                delay(1_000)
+                continue
+            }
             val json = runCatching { Api.get("/v1/driver/mapa") as? JsonObject }.getOrNull()
             if (json != null) {
                 val taxis = (json["taxis"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
@@ -105,7 +115,7 @@ fun PantallaMapaDeTaxis(alVolver: () -> Unit) {
                 shadowElevation = 4.dp,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 64.dp).size(52.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) { Text("◎", color = Marca.tinta, fontSize = 26.sp) }
+                Box(contentAlignment = Alignment.Center) { Text("◎", color = Marca.tinta, fontSize = 26.sp, modifier = Modifier.semantics { contentDescription = "Centrar en mi taxi" }) }
             }
             FlowRow(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.White.copy(alpha = 0.92f))

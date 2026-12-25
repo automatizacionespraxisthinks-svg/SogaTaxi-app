@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Redis from 'ioredis';
-import { GeocodingService } from '../modules/pricing/geocoding.service';
+import { cupoDeGoogle, GeocodingService } from '../modules/pricing/geocoding.service';
 import type { ZonesService } from '../modules/pricing/zones.service';
 import { CAJA_DEL_MUNICIPIO, cercaDelMunicipio, dentroDelMunicipio, distanciaAlBordeKm } from '../db/limite-municipal';
 
@@ -756,6 +756,44 @@ describe('GeocodingService', () => {
    * # 17 bis-15» se preguntaba como «calle 19 # 17-15» y se aceptaba una
    * respuesta en la 17, a media cuadra.
    */
+  describe('con cupo (la aplicación del cliente)', () => {
+    const direccion = 'Calle 19A # 17B-15';
+    const agotado = <T>(hacer: () => Promise<T>) => cupoDeGoogle.run(async () => false, hacer);
+
+    it('agotado no se llama a Google, y eso no se guarda: con cupo se vuelve a preguntar', async () => {
+      const google = respuestaDeGoogle({
+        status: 'OK',
+        results: [{ geometry: { location: EN_EL_CENTRO, location_type: 'ROOFTOP' }, types: ['street_address'] }],
+      });
+      globalThis.fetch = google;
+      const servicio = new GeocodingService(hacerRedis(), hacerZonas());
+
+      expect((await agotado(() => servicio.resolverConMotivo(direccion))).resuelta).toBeNull();
+      expect((await agotado(() => servicio.municipioDe(EN_EL_CENTRO))).municipio).toBeNull();
+      expect((await agotado(() => servicio.direccionDe(EN_EL_CENTRO))).direccion).toBeNull();
+      expect(google).not.toHaveBeenCalled();
+
+      expect((await servicio.resolverConMotivo(direccion)).resuelta?.point).toEqual(EN_EL_CENTRO);
+      expect(google).toHaveBeenCalled();
+      // Lo ya preguntado sirve aunque el cupo se haya acabado.
+      expect((await agotado(() => servicio.resolverConMotivo(direccion))).resuelta?.point).toEqual(EN_EL_CENTRO);
+    });
+
+    it('el cupo se gasta por llamada a Google, no por consulta', async () => {
+      globalThis.fetch = respuestaDeGoogle({
+        status: 'OK',
+        results: [{ geometry: { location: EN_EL_CENTRO, location_type: 'ROOFTOP' }, types: ['street_address'] }],
+      });
+      const servicio = new GeocodingService(hacerRedis(), hacerZonas());
+      const cabe = vi.fn(async () => true);
+      await cupoDeGoogle.run(cabe, () => servicio.resolverConMotivo(direccion));
+      const gastado = cabe.mock.calls.length;
+      expect(gastado).toBeGreaterThan(0);
+      await cupoDeGoogle.run(cabe, () => servicio.resolverConMotivo(direccion));
+      expect(cabe).toHaveBeenCalledTimes(gastado);
+    });
+  });
+
   describe('el «bis» de la vía que cruza', () => {
     it('va en lo que se le pregunta a Google', async () => {
       const google = respuestaDeGoogle(UN_RESULTADO(EN_EL_CENTRO.lat, EN_EL_CENTRO.lng));

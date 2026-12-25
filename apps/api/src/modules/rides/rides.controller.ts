@@ -41,7 +41,7 @@ const addressSchema = z.preprocess(
   z.object({
     // Sin texto vale si llega la indicación o la ubicación: el agente a veces
     // solo tiene la indicación del mismo sitio (30/11/2026).
-    text: z.string().trim().min(3).optional(),
+    text: z.string().trim().min(3).max(300).optional(),
     reference: z.string().max(300).optional(),
     point: pointSchema.optional(),
     /** El enlace de ubicación que mandó el cliente; ver `rideAddressSchema.link`. */
@@ -50,7 +50,7 @@ const addressSchema = z.preprocess(
 );
 
 const cancelSchema = z.object({
-  reason: z.string().min(3, 'El motivo es obligatorio'),
+  reason: z.string().min(3, 'El motivo es obligatorio').max(300),
 });
 
 /**

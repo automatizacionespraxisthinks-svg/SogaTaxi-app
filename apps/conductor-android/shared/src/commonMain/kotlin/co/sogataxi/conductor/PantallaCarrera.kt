@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -114,6 +119,7 @@ private fun LetreroDeCambio(cambio: CambioDireccion, carrera: Carrera, alEntende
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PantallaCarrera(sesion: EstadoSesion) {
     val carrera = sesion.carrera ?: return
@@ -122,13 +128,16 @@ fun PantallaCarrera(sesion: EstadoSesion) {
 
     Column(Modifier.fillMaxSize()) {
         // La banda: el estado se reconoce por el color antes de leerlo.
-        Row(
+        // Si el código no cabe al lado, baja entero (24/12/2026): se partía en dos.
+        FlowRow(
             Modifier.fillMaxWidth().background(colorDelEstado(estado)).padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(tituloDe(estado), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text(carrera.codigo, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
+            Text(
+                carrera.codigo, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 1, softWrap = false,
+                modifier = Modifier.align(Alignment.CenterVertically),
+            )
         }
 
         Column(
@@ -255,6 +264,7 @@ fun PantallaCarrera(sesion: EstadoSesion) {
             }
             // Pequeño y al final (29/11/2026): es para emergencias y tiene sanción.
             if (estado != EstadoCarrera.IN_PROGRESS) {
+                Spacer(Modifier.height(8.dp))
                 // Pequeño y gris, pero con borde (13/12/2026): que se encuentre cuando hace falta.
                 BotonPequeno(
                     if (estado == EstadoCarrera.DRIVER_ARRIVED) "El cliente no aparece · tengo un problema"
@@ -276,7 +286,7 @@ fun PantallaCarrera(sesion: EstadoSesion) {
 private fun BotonDeMapa(texto: String, fondo: Color, letra: Color, alPulsar: () -> Unit) {
     Button(
         onClick = alPulsar,
-        modifier = Modifier.fillMaxWidth().height(56.dp).border(1.dp, Color(0xFFDADCE0), RoundedCornerShape(28.dp)),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).border(1.dp, Color(0xFFDADCE0), RoundedCornerShape(28.dp)),
         colors = ButtonDefaults.buttonColors(containerColor = fondo, contentColor = letra),
     ) { Text(texto, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
 }
@@ -306,7 +316,8 @@ private fun BotonDeEtapa(sesion: EstadoSesion, carrera: Carrera) {
     }
     val minimoMs = (sesion.minutosMinimos ?: 0) * 60_000L
     val faltaMs = if (estado == EstadoCarrera.IN_PROGRESS && carrera.abordoDesde != null) {
-        (carrera.abordoDesde + minimoMs - ahora).coerceAtLeast(0)
+        // Nunca más del mínimo entero, diga lo que diga el reloj del teléfono.
+        (carrera.abordoDesde + minimoMs - ahora).coerceIn(0, minimoMs)
     } else 0L
 
     if (faltaMs > 0) {
@@ -319,7 +330,7 @@ private fun BotonDeEtapa(sesion: EstadoSesion, carrera: Carrera) {
         Button(
             onClick = {},
             enabled = false,
-            modifier = Modifier.fillMaxWidth().height(88.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp),
         ) { Text("Finalizar en ${s / 60}:${dosDigitos(s % 60)}", fontSize = 26.sp, fontWeight = FontWeight.Bold) }
     } else {
         // El botón cambia de etapa en el mismo sitio: un doble toque en un
@@ -332,7 +343,7 @@ private fun BotonDeEtapa(sesion: EstadoSesion, carrera: Carrera) {
         Button(
             onClick = { if (listo) Sesion.etapa(siguiente) },
             enabled = listo,
-            modifier = Modifier.fillMaxWidth().height(88.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp),
             colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
         ) { Text(siguiente.nombre, fontSize = 28.sp, fontWeight = FontWeight.Bold) }
     }
@@ -344,10 +355,14 @@ private fun FotoDelLugar(rideId: String, version: String) {
     var imagen by remember(rideId, version) { mutableStateOf<ImageBitmap?>(null) }
     var grande by remember { mutableStateOf(false) }
     LaunchedEffect(rideId, version) {
-        imagen = runCatching {
-            val bytes = Api.bytes("/v1/driver/rides/$rideId/photo")
-            withContext(Dispatchers.Default) { decodificarImagen(bytes) }
-        }.getOrNull()
+        // Sin señal en ese momento, la foto no salía en toda la carrera (24/12/2026).
+        for (espera in listOf(0L, 5_000L, 15_000L, 30_000L, 60_000L)) {
+            delay(espera)
+            val pedida = runCatching { Api.bytes("/v1/driver/rides/$rideId/photo") }
+            if ((pedida.exceptionOrNull() as? ApiError)?.pasajero == true) continue
+            imagen = pedida.getOrNull()?.let { bytes -> withContext(Dispatchers.Default) { decodificarImagen(bytes) } }
+            break
+        }
     }
     val foto = imagen ?: return
     Tarjeta {
@@ -383,7 +398,8 @@ private fun DialogoCancelar(codigo: String, yaLlego: Boolean, alCerrar: () -> Un
         onDismissRequest = { if (!enviando) alCerrar() },
         title = { Text("Cancelar la carrera $codigo", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Se desliza (24/12/2026): en un celular pequeño los últimos motivos quedaban por fuera.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("La carrera vuelve a buscar otro taxi. Queda registrado el motivo.", color = Marca.apagado)
                 Text(
                     "Cancelar una carrera ya aceptada sin una causa mayor te suspende 30 minutos. También la segunda cancelación del día.",
@@ -409,9 +425,11 @@ private fun DialogoCancelar(codigo: String, yaLlego: Boolean, alCerrar: () -> Un
                     )
                 }
                 if (motivo == "otro") {
+                    // «Listo» esconde el teclado (24/12/2026): en un celular pequeño tapaba «Cancelar carrera».
                     OutlinedTextField(
                         value = detalle, onValueChange = { detalle = it.take(200) },
-                        label = { Text("¿Qué pasó?") }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("¿Qué pasó?") }, modifier = Modifier.fillMaxWidth(), colors = coloresDeCampo(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     )
                 }
                 error?.let { Text(it, color = Marca.rojo) }

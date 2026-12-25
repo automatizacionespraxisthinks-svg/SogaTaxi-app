@@ -43,6 +43,7 @@ import {
   ETAPA_DE_BUSQUEDA_LABEL,
 } from '@tax/shared';
 import { Button, Input, Select, StatusPill, Textarea, cn, useToast } from '@tax/ui';
+import { AvisoAlSalir } from '../components/AvisoAlSalir';
 import { ApiError, api } from '../api/client';
 import { toRideDetail, type ApiRideDetail } from '../api/mappers';
 import { usePlaces, usePuede } from '../api/queries';
@@ -197,7 +198,7 @@ function Pregunta({ children, lado }: { children: ReactNode; lado?: ReactNode })
  * creían que ya estaba lleno.
  */
 function Ejemplo({ children, visible }: { children: ReactNode; visible: boolean }) {
-  return visible ? <p className="mt-0.5 truncate text-caption text-ink-muted">Ejemplo: {children}</p> : null;
+  return visible ? <p className="mt-0.5 text-caption text-ink-muted">Ejemplo: {children}</p> : null;
 }
 
 /** Varias opciones a la vista, una elegida: se cambia con un clic o con las flechas. */
@@ -206,14 +207,17 @@ function Opciones<T extends string>({
   valor,
   onCambiar,
   opciones,
+  deADos = false,
 }: {
   nombre: string;
   valor: T;
   onCambiar: (valor: T) => void;
   opciones: { valor: T; texto: string; icono?: ReactNode }[];
+  /** En el celular, de a dos por fila: cuatro en una sola se cortaban. */
+  deADos?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={nombre} className="flex gap-2">
+    <div role="radiogroup" aria-label={nombre} className={cn('gap-2', deADos ? 'grid grid-cols-2 sm:flex' : 'flex')}>
       {opciones.map((o) => {
         const elegida = o.valor === valor;
         return (
@@ -319,6 +323,27 @@ export function NuevaCarrera() {
   const quitarPendiente = (id: string) => setPendientes((lista) => lista.filter((p) => p.id !== id));
 
   const campoTelefono = useRef<HTMLInputElement>(null);
+
+  /*
+   * Los avisos salen encima de la barra de abajo (24/12/2026): «Carrera
+   * creada» tapaba «Crear carrera» cuatro segundos, justo cuando entra la
+   * llamada siguiente.
+   */
+  const pie = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const barra = pie.current;
+    if (!barra) return;
+    const raiz = document.documentElement;
+    const medir = () => raiz.style.setProperty('--avisos-abajo', `${barra.offsetHeight}px`);
+    medir();
+    const ojo = new ResizeObserver(medir);
+    ojo.observe(barra);
+    return () => {
+      ojo.disconnect();
+      raiz.style.removeProperty('--avisos-abajo');
+    };
+  }, []);
+
   const nombreTocado = useRef(false);
   /** El nombre que se rellenó solo, para quitarlo si el teléfono cambia. */
   const nombrePuesto = useRef<string | null>(null);
@@ -388,6 +413,8 @@ export function NuevaCarrera() {
   const [guardandoNota, setGuardandoNota] = useState(false);
   const notaDe = useRef('');
   const avisoDeCliente = useRef(0);
+  /** De qué celular ya se sabe qué nota tiene: sin eso, escribir una borraría la anterior sin verla (24/12/2026). */
+  const clienteLeido = useRef('');
 
   useEffect(() => {
     setCliente(null);
@@ -409,7 +436,9 @@ export function NuevaCarrera() {
       api
         .post<{ cliente: ClienteConocido | null }>('/v1/admin/rides/cliente', { telefono: telefonoNormalizado })
         .then((r) => {
-          if (!vivo || !r.cliente) return;
+          if (!vivo) return;
+          clienteLeido.current = telefonoNormalizado;
+          if (!r.cliente) return;
           setCliente(r.cliente);
           const guardada = r.cliente.nota ?? null;
           setNotaGuardada(guardada);
@@ -861,6 +890,8 @@ export function NuevaCarrera() {
       return;
     }
     creando.current = true;
+    // Si falla, el cursor vuelve a donde estaba para reintentar con Enter.
+    const donde = document.activeElement;
     setGuardando(true);
     setError(null);
     // La asignación al «móvil en particular» va después y sin trabar la pantalla.
@@ -891,7 +922,10 @@ export function NuevaCarrera() {
       const reservadaPara = reservando ? paraCuando : null;
       const saldra = saleALas;
       // Una nota escrita y sin guardar no se pierde al crear la carrera.
-      if (nota.trim() !== (notaGuardada?.texto ?? '')) void guardarNota(telefonoNormalizado, nota, false);
+      if (nota.trim() !== (notaGuardada?.texto ?? '')) {
+        if (clienteLeido.current === telefonoNormalizado) void guardarNota(telefonoNormalizado, nota, false);
+        else toast.push({ tone: 'warning', title: 'La nota no se guardó', description: 'No se pudo leer si el cliente ya tenía una. Escriba el celular otra vez y guárdela.' });
+      }
       reiniciar();
       // Una reserva no busca taxi todavía: queda en Carreras → Reservas.
       if (reservadaPara && saldra) {
@@ -930,6 +964,7 @@ export function NuevaCarrera() {
         return;
       }
       setError(causa instanceof ApiError ? causa.message : 'No se pudo crear. Revise la conexión y vuelva a intentarlo.');
+      window.setTimeout(() => (donde instanceof HTMLElement ? donde.focus() : undefined), 30);
     } finally {
       // La pantalla queda libre ya: la siguiente llamada no espera la asignación.
       // `creando` se suelta al dibujar (efecto de abajo), no aquí: un Enter que
@@ -962,6 +997,9 @@ export function NuevaCarrera() {
   return (
     <div
       className="flex h-full min-h-0 flex-col"
+      // Mientras se crea no se escribe (24/12/2026): al terminar se limpia todo,
+      // y se iba también lo que ya se llevaba del cliente siguiente.
+      inert={guardando}
       onKeyDown={(e) => {
         const objetivo = e.target as HTMLElement;
         // Alt+1…4: el medio de pago, sin soltar el teclado.
@@ -988,6 +1026,7 @@ export function NuevaCarrera() {
         void guardar();
       }}
     >
+      <AvisoAlSalir hayCambios={empezado && !guardando} />
       <div className="grid grid-cols-[minmax(0,1fr)] auto-rows-max min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:auto-rows-auto lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,44rem)_minmax(0,1fr)]">
         {/* ------------------------------------------------ los tres pasos */}
         <div className="self-start overflow-hidden rounded-lg border border-line bg-surface shadow-sm">
@@ -996,7 +1035,7 @@ export function NuevaCarrera() {
               <Pregunta
                 lado={
                   cliente ? (
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 align-bottom">
                       <UserCheck className="size-4 shrink-0" />
                       Cliente conocido
                       {cliente.carreras ? ` · ${cliente.carreras} ${cliente.carreras === 1 ? 'carrera' : 'carreras'}` : ''}
@@ -1079,26 +1118,7 @@ export function NuevaCarrera() {
                 {/* Dirección y referencia en una fila (04/12/2026): todo cabe sin bajar. */}
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
                 <div className="min-w-0">
-                  <Pregunta
-                    lado={
-                      <EstadoDeLaDireccion
-                        marcado={Boolean(punto)}
-                        onQuitar={quitarPunto}
-                        lugar={deducido?.origen === 'catalogo' ? lugar?.lugar.name : undefined}
-                        google={deducido?.origen === 'google' ? deGoogle?.direccion : undefined}
-                        buscando={buscandoEnGoogle}
-                        sinUbicar={
-                          !punto &&
-                          !deducido &&
-                          !buscandoEnGoogle &&
-                          direccion.trim().length >= 8 &&
-                          (!conNomenclatura || Boolean(deGoogle))
-                        }
-                      />
-                    }
-                  >
-                    ¿Dónde lo recogemos?
-                  </Pregunta>
+                  <Pregunta>¿Dónde lo recogemos?</Pregunta>
                   <div className="relative">
                     <Input
                       value={direccion}
@@ -1165,14 +1185,31 @@ export function NuevaCarrera() {
                             ) : (
                               <MapPin className="size-5 shrink-0 opacity-70" />
                             )}
-                            <span className="min-w-0 flex-1 truncate text-lg font-semibold">{s.texto}</span>
-                            <span className="shrink-0 truncate text-base opacity-70">{s.detalle}</span>
+                            <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+                              <span className="block min-w-0 text-lg font-semibold sm:flex-1 sm:truncate">{s.texto}</span>
+                              <span className="block text-base opacity-70 sm:shrink-0">{s.detalle}</span>
+                            </span>
                           </li>
                         ))}
                       </ul>
                     ) : null}
                   </div>
                   <Ejemplo visible={!direccion}>Calle 11 # 10-45, o «la terminal»</Ejemplo>
+                  {/* Debajo y a todo el ancho (24/12/2026): al lado del rótulo salía cortado. */}
+                  <EstadoDeLaDireccion
+                    marcado={Boolean(punto)}
+                    onQuitar={quitarPunto}
+                    lugar={deducido?.origen === 'catalogo' ? lugar?.lugar.name : undefined}
+                    google={deducido?.origen === 'google' ? deGoogle?.direccion : undefined}
+                    buscando={buscandoEnGoogle}
+                    sinUbicar={
+                      !punto &&
+                      !deducido &&
+                      !buscandoEnGoogle &&
+                      direccion.trim().length >= 8 &&
+                      (!conNomenclatura || Boolean(deGoogle))
+                    }
+                  />
                   {/* De dónde salió la dirección cuando hay un punto marcado en el mapa. */}
                   {punto && direccionDelMapa !== null && direccion === direccionDelMapa && !direccionCorregida ? (
                     <p className="mt-1 text-caption font-medium text-[var(--t-warning-ink)]">
@@ -1234,6 +1271,7 @@ export function NuevaCarrera() {
                   <Pregunta>¿Cómo paga?</Pregunta>
                   <Opciones
                     nombre="pago"
+                    deADos
                     valor={pago}
                     onCambiar={setPago}
                     opciones={MEDIOS_DE_PAGO.map((m) => ({
@@ -1247,7 +1285,7 @@ export function NuevaCarrera() {
                 </div>
                   {reservando ? (
                     <div className="rounded-md border border-line p-3">
-                      <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]">
                         <label className="block min-w-0">
                           <span className="mb-1 block text-caption font-medium text-ink-secondary">Día</span>
                           <Input
@@ -1486,7 +1524,7 @@ export function NuevaCarrera() {
       </div>
 
       {/* --------------------------------------- la frase y el botón */}
-      <footer className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 bg-ink px-5 py-3 text-on-ink">
+      <footer ref={pie} className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 bg-ink px-5 py-3 text-on-ink">
         <div className="min-w-0 grow basis-full md:basis-0">
           {mostrandoActiva ? (
             <p className="text-lg">
@@ -1501,7 +1539,7 @@ export function NuevaCarrera() {
           ) : empezado ? (
             <>
               <p className="text-caption text-on-ink-muted">Para confirmarle al cliente</p>
-              <p className="truncate text-xl font-semibold">{frase}</p>
+              <p className="line-clamp-2 text-lg font-semibold leading-snug" title={frase}>{frase}</p>
             </>
           ) : (
             <p className="text-base text-on-ink-muted">
@@ -1563,48 +1601,48 @@ function EstadoDeLaDireccion({
   buscando: boolean;
   sinUbicar: boolean;
 }) {
-  const base = 'inline-flex min-w-0 items-center gap-1.5';
+  const base = 'mt-1 flex min-w-0 items-center gap-1.5 text-caption font-medium';
   if (marcado) {
     return (
-      <span className={base}>
+      <p className={base}>
         <MapPin className="size-4 shrink-0" />
         Punto fijado
         <button type="button" onClick={onQuitar} className="font-semibold underline underline-offset-2">
           quitar
         </button>
-      </span>
+      </p>
     );
   }
   if (buscando) {
     return (
-      <span className={cn(base, 'font-normal text-ink-muted')}>
+      <p className={cn(base, 'font-normal text-ink-muted')}>
         <Loader2 className="size-4 shrink-0 animate-spin" />
         Buscando…
-      </span>
+      </p>
     );
   }
   if (lugar) {
     return (
-      <span className={base}>
+      <p className={base}>
         <CheckCircle2 className="size-4 shrink-0" />
-        <span className="truncate">Es «{lugar}» del catálogo</span>
-      </span>
+        <span className="min-w-0">Es «{lugar}» del catálogo</span>
+      </p>
     );
   }
   if (google) {
     return (
-      <span className={base}>
+      <p className={base}>
         <CheckCircle2 className="size-4 shrink-0" />
         Ubicada en el mapa
-      </span>
+      </p>
     );
   }
   if (sinUbicar) {
     return (
-      <span className={cn(base, 'text-[var(--t-warning-ink)]')} title="Puede marcar el punto con un clic en el mapa, o crearla así: el conductor lee la dirección.">
+      <p className={cn(base, 'text-[var(--t-warning-ink)]')} title="Puede marcar el punto con un clic en el mapa, o crearla así: el conductor lee la dirección.">
         <AlertTriangle className="size-4 shrink-0" />
         Sin ubicar: marque el punto o créela así
-      </span>
+      </p>
     );
   }
   return null;
@@ -1810,7 +1848,7 @@ function FilaPendiente({
       )}
     >
       <div className="min-w-0 flex-1">
-        <p className="truncate text-lg font-semibold text-ink">
+        <p className="line-clamp-2 text-lg font-semibold leading-snug text-ink sm:line-clamp-1">
           {direccion}
           {ride?.customerName ? <span className="font-normal text-ink-muted"> · {ride.customerName}</span> : null}
         </p>
@@ -2043,7 +2081,7 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
             (masCercano?.driver.id ?? null);
 
   return (
-          <div className="relative min-h-80 flex-1">
+          <div className="creditos-arriba relative min-h-[26rem] flex-1 sm:min-h-80">
             {/* MapLibre le pone `position: relative` a su contenedor: el que
                 ocupa todo el hueco es este, y el mapa lo llena. */}
             <div className="absolute inset-0">
@@ -2064,7 +2102,7 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
             {punto ? (
             <div
               ref={cuadro}
-              className="pointer-events-none absolute inset-x-3 bottom-3 max-h-[60%] overflow-hidden rounded-lg bg-ink px-4 py-3 text-on-ink shadow-lg"
+              className="pointer-events-none absolute inset-x-3 bottom-3 max-h-[70%] overflow-hidden sm:max-h-[60%] rounded-lg bg-ink px-4 py-3 text-on-ink shadow-lg"
             >
               {reservando ? (
                 <p className="mb-1 text-base font-medium text-brand">Reserva: se busca taxi a la hora de salir. Si fuera ahora:</p>
@@ -2159,7 +2197,7 @@ function CuadroDelDespacho({
 
   return (
     <>
-      <p className="truncate text-base text-on-ink-muted">
+      <p className="text-base text-on-ink-muted">
         {lugar} · {como}
         {queExige ? ` · con ${queExige}` : ''}
       </p>

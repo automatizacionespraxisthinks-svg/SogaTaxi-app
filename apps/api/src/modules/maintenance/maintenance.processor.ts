@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
+import { conexionDeTrabajador } from '../../redis/redis.module';
 import { MAINTENANCE_QUEUE, PURGE_POSITIONS_JOB, RetentionService } from './retention.service';
 import { EMPACAR_RECORRIDOS_JOB, EmpaqueService } from './empaque.service';
 
@@ -11,7 +12,7 @@ import { EMPACAR_RECORRIDOS_JOB, EmpaqueService } from './empaque.service';
  * sería exactamente el pico que se quiere evitar. Si una noche la purga se
  * alarga, la siguiente espera en vez de sumarse.
  */
-@Processor(MAINTENANCE_QUEUE, { concurrency: 1 })
+@Processor(MAINTENANCE_QUEUE, { concurrency: 1, connection: conexionDeTrabajador() })
 export class MaintenanceProcessor extends WorkerHost {
   private readonly logger = new Logger(MaintenanceProcessor.name);
 

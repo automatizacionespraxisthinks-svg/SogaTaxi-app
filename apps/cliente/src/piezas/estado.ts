@@ -38,7 +38,9 @@ export function usePantallas() {
     window.history.pushState(entrada, '');
     setActual(entrada);
   }, []);
-  const volver = useCallback((pasos = 1) => window.history.go(-pasos), []);
+  // Sin recibir nada (24/12/2026): va tal cual a los botones, y con el evento del
+  // toque como número de pasos el navegador recargaba la página y se perdía lo escrito.
+  const volver = useCallback(() => window.history.back(), []);
   const alInicio = useCallback(() => {
     const n = (window.history.state as Entrada | null)?.n ?? 0;
     if (n > 0) window.history.go(-n);
@@ -50,12 +52,17 @@ export function usePantallas() {
 /* ------------------------------------------------------------ viajes */
 
 const CADA_MS = 5000;
+/** Mientras se busca el taxi (24/12/2026): «su taxi va en camino» tardaba hasta cinco segundos en salir. */
+const BUSCANDO_MS = 2000;
 
-/** Los viajes abiertos y los recién cerrados. Con un taxi pedido, pregunta cada cinco segundos. */
+/** Los viajes abiertos y los recién cerrados. Con un taxi pedido, pregunta cada cinco segundos; cada dos mientras se busca. */
 export function useViajes(activo: boolean, alVencer: () => void) {
   const [viajes, setViajes] = useState<ViajeDelCliente[] | null>(null);
   const [sinRed, setSinRed] = useState(false);
+  /** Al cerrar la aplicación quedó un taxi pedido: mientras no se sepa de él, no se ofrece pedir otro. */
+  const [habiaTaxi] = useState(() => leer('con-taxi', false));
   const turno = useRef(0);
+  const enCamino = useRef(0);
   const vencer = useRef(alVencer);
   vencer.current = alVencer;
 
@@ -66,19 +73,28 @@ export function useViajes(activo: boolean, alVencer: () => void) {
     setSinRed(false);
   }, []);
 
-  const actualizar = useCallback(async () => {
+  /** Devuelve los viajes, o nulo si no se supo o ya había algo más nuevo. */
+  const actualizar = useCallback(async (): Promise<ViajeDelCliente[] | null> => {
     const mio = ++turno.current;
+    enCamino.current += 1;
     try {
       const r = await pedir<{ viajes: ViajeDelCliente[] }>('/v1/cliente/viajes?vivos=1');
-      if (mio !== turno.current) return;
+      if (mio !== turno.current) return null;
       setViajes(r.viajes);
       setSinRed(false);
+      return r.viajes;
     } catch (e) {
-      if (mio !== turno.current) return;
+      if (mio !== turno.current) return null;
       if (e instanceof ErrorDeRed && e.status === 401) vencer.current();
       else setSinRed(true);
+      return null;
+    } finally {
+      enCamino.current -= 1;
     }
   }, []);
+  useEffect(() => {
+    if (viajes) guardar('con-taxi', viajes.some((v) => etapaViva(v.etapa)));
+  }, [viajes]);
 
   const vigilar = activo && (sinRed || viajes === null || viajes.some((v) => etapaViva(v.etapa)));
   useEffect(() => {
@@ -90,15 +106,18 @@ export function useViajes(activo: boolean, alVencer: () => void) {
     document.addEventListener('visibilitychange', alVolver);
     return () => document.removeEventListener('visibilitychange', alVolver);
   }, [activo, actualizar]);
+  const cada = !sinRed && viajes?.some((v) => v.etapa === 'buscando') ? BUSCANDO_MS : CADA_MS;
   useEffect(() => {
     if (!vigilar) return;
     const reloj = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void actualizar();
-    }, CADA_MS);
+      // Con la señal lenta, la siguiente pregunta espera a la anterior (24/12/2026):
+      // si no, cada una dejaba vieja la respuesta que venía y la pantalla se congelaba.
+      if (document.visibilityState === 'visible' && enCamino.current === 0) void actualizar();
+    }, cada);
     return () => window.clearInterval(reloj);
-  }, [vigilar, actualizar]);
+  }, [vigilar, cada, actualizar]);
 
-  return { viajes, sinRed, poner, actualizar };
+  return { viajes, sinRed, poner, actualizar, averiguando: habiaTaxi && viajes === null };
 }
 
 /* ------------------------------------------------- dónde lo recogemos */
@@ -119,6 +138,8 @@ export interface Recogida {
 }
 
 const CORRER_SIN_PERDER_EL_NOMBRE_KM = 0.08;
+/** Peor que esto (la «ubicación aproximada» de Android), el punto no sirve hasta que lo corrija. */
+const GPS_INUTIL_M = 200;
 
 /** El punto que se escoge en el mapa y su dirección. Se usa para pedir y para guardar un lugar. */
 export function useRecogida() {
@@ -132,10 +153,11 @@ export function useRecogida() {
   const poner = useCallback((r: Recogida | null) => {
     turno.current += 1;
     window.clearTimeout(reloj.current);
+    setGps('nada');
     setValor(r);
   }, []);
 
-  const mover = useCallback((punto: Point, esperar = 700) => {
+  const mover = useCallback((punto: Point, esperar = 700, aproximado = false) => {
     const antes = actual.current;
     if (antes?.conNombre && haversineKm(antes.conNombre, punto) < CORRER_SIN_PERDER_EL_NOMBRE_KM) {
       setValor({ ...antes, punto });
@@ -155,6 +177,7 @@ export function useRecogida() {
             barrio: r.barrio,
             fuera: r.fuera,
             punto,
+            aproximado,
             indicacion: v?.indicacion,
           }));
         });
@@ -167,18 +190,27 @@ export function useRecogida() {
     const mio = turno.current;
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
-        setGps(coords.accuracy > 100 ? 'impreciso' : 'nada');
         // Mientras llegaba, la persona escogió otra cosa: manda ella.
-        if (mio !== turno.current) return;
+        if (mio !== turno.current) return setGps('nada');
+        setGps(coords.accuracy > 100 ? 'impreciso' : 'nada');
         if (actual.current?.conNombre) actual.current = { ...actual.current, conNombre: undefined };
-        mover({ lat: coords.latitude, lng: coords.longitude }, 0);
+        mover({ lat: coords.latitude, lng: coords.longitude }, 0, coords.accuracy > GPS_INUTIL_M);
       },
       () => setGps('negado'),
       { enableHighAccuracy: true, timeout: 12_000, maximumAge: 20_000 },
     );
   }, [mover]);
 
-  return { valor, poner, mover, ubicarme, gps };
+  /** Movió el mapa con la mano: lo que se dijo del GPS ya no aplica. */
+  const moverMapa = useCallback(
+    (punto: Point) => {
+      setGps((antes) => (antes === 'buscando' ? antes : 'nada'));
+      mover(punto);
+    },
+    [mover],
+  );
+
+  return { valor, poner, mover: moverMapa, ubicarme, gps };
 }
 export type EstadoDeRecogida = ReturnType<typeof useRecogida>;
 

@@ -21,3 +21,11 @@
 .mapa-marca .maplibregl-ctrl-group button:not(:disabled):hover {
   background-color: var(--brand-hover);
 }
+
+/* Nueva carrera: el cuadro del despacho va abajo y los créditos lo tapaban. */
+.creditos-arriba .maplibregl-ctrl-bottom-right {
+  top: 0;
+  bottom: auto;
+  left: 0;
+  right: auto;
+}

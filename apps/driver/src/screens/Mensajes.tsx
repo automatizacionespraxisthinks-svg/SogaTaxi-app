@@ -31,11 +31,27 @@ export function RespuestasRapidas({ onElegir, className }: { onElegir: (r: Respu
  * dos botones para contestar sin abrir nada. Va en el flujo de la pantalla,
  * debajo de la barra: empuja el contenido, no lo tapa.
  */
-export function FranjaDeMensaje({ mensaje, puedeResponder, onAbrir }: { mensaje: Mensaje; puedeResponder: boolean; onAbrir: () => void }) {
+export function FranjaDeMensaje({ mensaje, puedeResponder, compacta, onAbrir }: { mensaje: Mensaje; puedeResponder: boolean; compacta: boolean; onAbrir: () => void }) {
   const responder = (rapida: RespuestaRapida) => {
     marcarLeidos();
     void enviarMensaje({ rapida });
   };
+  // En carrera y con pantalla baja (24/12/2026): completa dejaba la dirección
+  // de recogida en una rendija. Se contesta al abrir. Igual que en Android.
+  if (compacta) {
+    return (
+      <section className="tone-info flex shrink-0 items-center gap-3 border-b border-[var(--tone-line)] bg-[var(--tone-bg)] px-4 py-2" aria-live="polite">
+        <p className="line-clamp-2 min-w-0 flex-1 break-words text-base leading-snug text-ink">{mensaje.texto}</p>
+        <button
+          type="button"
+          onClick={onAbrir}
+          className="min-h-11 shrink-0 rounded-lg border-[1.5px] border-[var(--tone-ink)] px-3.5 text-base font-semibold text-[var(--tone-ink)]"
+        >
+          {puedeResponder ? 'Contestar' : 'Abrir'}
+        </button>
+      </section>
+    );
+  }
   return (
     <section className="tone-info shrink-0 space-y-3 border-b border-[var(--tone-line)] bg-[var(--tone-bg)] px-4 py-3" aria-live="polite">
       <p className="text-caption font-medium text-[var(--tone-ink)]">Mensaje de la oficina · {hora(mensaje.enviadoEn)}</p>

@@ -8,12 +8,17 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -68,7 +73,38 @@ class TurnoService : Service(), AnfitrionDeTurno {
 
     private val alLeer = object : LocationCallback() {
         override fun onLocationResult(resultado: LocationResult) {
-            val punto = resultado.lastLocation ?: return
+            resultado.lastLocation?.let { recibir(it) }
+        }
+    }
+
+    /** El GPS del propio Android, para el teléfono sin servicios de Google. */
+    private val alLeerDelSistema = object : LocationListener {
+        private var gpsEn = 0L
+
+        /**
+         * GPS y red a la vez, pero la de red solo cuando el GPS lleva rato
+         * callado: puede errar por cuadras, y sacaría al taxi de su cola.
+         */
+        override fun onLocationChanged(punto: Location) {
+            if (punto.provider == LocationManager.GPS_PROVIDER) {
+                gpsEn = punto.elapsedRealtimeNanos
+            } else if (punto.elapsedRealtimeNanos - gpsEn < GPS_CALLADO_NS || punto.accuracy > PEOR_PRECISION_M) {
+                return
+            }
+            recibir(punto)
+        }
+
+        // Hasta Android 10 el sistema llama a estos tres y no traen cuerpo: sin
+        // ellos, apagar el GPS cerraba la app en plena jornada.
+        @Deprecated("Android 10 ya no lo usa")
+        override fun onStatusChanged(proveedor: String?, estado: Int, extras: Bundle?) = Unit
+        override fun onProviderEnabled(proveedor: String) = Unit
+        override fun onProviderDisabled(proveedor: String) = Unit
+    }
+
+    private fun recibir(punto: Location) {
+            // Una lectura guardada de hace rato no dice dónde está ahora (24/12/2026).
+            if (SystemClock.elapsedRealtimeNanos() - punto.elapsedRealtimeNanos > LECTURA_VIEJA_NS) return
             motor.lectura(
                 Lectura(
                     punto.latitude, punto.longitude, if (punto.hasAccuracy()) punto.accuracy else null,
@@ -77,7 +113,6 @@ class TurnoService : Service(), AnfitrionDeTurno {
                     rumbo = if (punto.hasBearing() && !(punto.hasBearingAccuracy() && punto.bearingAccuracyDegrees > 45f)) punto.bearing else null,
                 ),
             )
-        }
     }
 
     /* ----------------------------------------- lo que Android le presta al motor */
@@ -99,12 +134,25 @@ class TurnoService : Service(), AnfitrionDeTurno {
                 .setWaitForAccurateLocation(false)
                 .build()
             ubicacion.removeLocationUpdates(alLeer)
-            ubicacion.requestLocationUpdates(pedido, alLeer, Looper.getMainLooper())
+            val sistema = getSystemService(LocationManager::class.java)
+            sistema.removeUpdates(alLeerDelSistema)
+            ubicacion.requestLocationUpdates(pedido, alLeer, Looper.getMainLooper()).addOnFailureListener {
+                // Sin servicios de Google (algunos Huawei, 24/12/2026) se lee el
+                // GPS de Android: antes el turno quedaba abierto sin ubicación.
+                Diagnostico.evento("Sin ubicación de Google: se usa la de Android (${it.javaClass.simpleName})")
+                if (!motor.activo) return@addOnFailureListener
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                    .filter { p -> p in sistema.allProviders }
+                    .forEach { p ->
+                        runCatching { sistema.requestLocationUpdates(p, intervaloMs, 0f, alLeerDelSistema, Looper.getMainLooper()) }
+                    }
+            }
             return true
         }
 
         override fun detener() {
             runCatching { ubicacion.removeLocationUpdates(alLeer) }
+            runCatching { getSystemService(LocationManager::class.java).removeUpdates(alLeerDelSistema) }
         }
     }
 
@@ -177,7 +225,7 @@ class TurnoService : Service(), AnfitrionDeTurno {
             Voz.preparar(this)
             boton = BotonFlotante(this).also { it.iniciar() }
             tomarCandado()
-            motor.iniciar(revivido = intent == null)
+            motor.iniciar(revivido = intent == null || intent.getBooleanExtra(RETOMADO, false))
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(alVolverLaRed)
             redRegistrada = true
         }
@@ -276,14 +324,22 @@ class TurnoService : Service(), AnfitrionDeTurno {
 
     companion object {
         private const val NOTIFICACION = 1
+        private const val LECTURA_VIEJA_NS = 60_000_000_000L
+        /** Cuánto lleva el GPS sin leer para creerle a la ubicación por red. */
+        private const val GPS_CALLADO_NS = 30_000_000_000L
+        private const val PEOR_PRECISION_M = 150f
         private const val DETENER = "co.sogataxi.conductor.DETENER"
+        /** Lo puso el celular al prender, no el conductor desde la pantalla. */
+        private const val RETOMADO = "retomado"
 
         /** Tope del candado de CPU; el latido lo renueva cada 20 s. */
         private const val TOPE_CANDADO_MS = 10 * 60_000L
 
         /** Solo desde la app en pantalla: ver la nota de la clase. */
-        fun iniciar(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, TurnoService::class.java))
+        fun iniciar(context: Context, retomado: Boolean = false) {
+            ContextCompat.startForegroundService(
+                context, Intent(context, TurnoService::class.java).putExtra(RETOMADO, retomado),
+            )
         }
 
         fun detener(context: Context) {

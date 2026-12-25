@@ -144,7 +144,7 @@ export class UsersAdminService {
     const passwordHash = await hashSecret(password);
     const id = uuidv7();
 
-    await this.db.transaction(async (tx) => {
+    await this.identity.conCodigo(actor.id, () => this.db.transaction(async (tx) => {
       const db = tx as unknown as Database;
       await tx.execute(sql`select pg_advisory_xact_lock(${CERROJO_OPERADORES})`);
 
@@ -156,7 +156,7 @@ export class UsersAdminService {
         throw new AppError('FORBIDDEN', `No puede dar el rol «${rol.name}»: tiene permisos que su rol no tiene`);
       }
       if (rol.key !== ROL_ADMINISTRADOR) await this.comprobarCupo(db);
-      if (rol.key !== ROL_OPERADOR) await this.identity.confirmarConSegundoFactor(db, actor.id, input.codigo);
+      if (rol.key !== ROL_OPERADOR) await this.identity.confirmarConSegundoFactor(db, actor.id, input.codigo, { contarFalloDespues: true });
 
       await tx.insert(users).values({
         id,
@@ -180,7 +180,7 @@ export class UsersAdminService {
         },
         db,
       );
-    });
+    }));
 
     this.logger.log({ login, role: rolPedido, actor: actor.name }, 'Usuario creado');
     return { id, login, password, expiresAt };
@@ -202,7 +202,7 @@ export class UsersAdminService {
       throw new AppError('FORBIDDEN', 'No puede cambiar su propio rol: pídaselo a otro administrador');
     }
 
-    await this.db.transaction(async (tx) => {
+    await this.identity.conCodigo(actor.id, () => this.db.transaction(async (tx) => {
       const db = tx as unknown as Database;
       await tx.execute(sql`select pg_advisory_xact_lock(${CERROJO_OPERADORES})`);
 
@@ -219,7 +219,7 @@ export class UsersAdminService {
         await this.comprobarCupo(db);
       }
 
-      await this.identity.confirmarConSegundoFactor(db, actor.id, input.codigo);
+      await this.identity.confirmarConSegundoFactor(db, actor.id, input.codigo, { contarFalloDespues: true });
       await tx.update(users).set({ role: nuevo.key }).where(eq(users.id, userId));
 
       await this.audit.record(
@@ -236,7 +236,7 @@ export class UsersAdminService {
         },
         db,
       );
-    });
+    }));
 
     this.logger.log({ userId, role: input.role, actor: actor.name }, 'Rol cambiado');
   }
@@ -362,10 +362,10 @@ export class UsersAdminService {
     if (userId === actor.id) {
       throw new AppError('FORBIDDEN', 'No puede reiniciar su propio segundo factor: pídaselo a otro administrador');
     }
-    await this.db.transaction(async (tx) => {
+    await this.identity.conCodigo(actor.id, () => this.db.transaction(async (tx) => {
       const db = tx as unknown as Database;
       const usuario = await this.gestionable(db, userId, actor);
-      await this.identity.confirmarConSegundoFactor(db, actor.id, codigo);
+      await this.identity.confirmarConSegundoFactor(db, actor.id, codigo, { contarFalloDespues: true });
       await tx
         .update(users)
         .set({ totpEnabled: false, totpSecretEncrypted: null, totpLastCounter: null })
@@ -390,7 +390,7 @@ export class UsersAdminService {
         },
         db,
       );
-    });
+    }));
     this.logger.log({ userId, actor: actor.name }, 'Segundo factor reiniciado');
   }
 

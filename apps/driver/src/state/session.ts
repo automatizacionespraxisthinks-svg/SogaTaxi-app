@@ -386,7 +386,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         ...state,
         busySince: action.busySince ?? null,
         phase: action.phase,
-        offer: action.offer,
+        offer: mismoPlazo(state.offer, action.offer),
         rideStatus: action.rideStatus ?? state.rideStatus,
         shiftStartedAt: action.shiftStartedAt ?? state.shiftStartedAt,
         ridesToday: action.totals?.rides ?? state.ridesToday,
@@ -453,6 +453,8 @@ export interface ApiOffer {
   distanceKm: number;
   etaMinutes: number;
   expiresAt: string;
+  /** Lo que le queda, en milisegundos; una oficina sin actualizar no lo manda. */
+  restanMs?: number;
   wave: number;
   urgente?: boolean;
   porTurnos?: boolean;
@@ -460,6 +462,25 @@ export interface ApiOffer {
   aproximado?: boolean;
   turno?: { cola: string; puesto: number; sancionMin: number };
   conservaPuesto?: boolean;
+}
+
+/**
+ * Cuándo vence, dicho con el reloj de este teléfono (24/12/2026). Con el reloj
+ * adelantado, la hora del servidor hacía llegar vencida una oferta de diez
+ * segundos; lo que le queda no depende de qué hora crea que es.
+ */
+export function venceEn(oferta: { expiresAt: string; restanMs?: number }): number {
+  return oferta.restanMs !== undefined ? Date.now() + oferta.restanMs : new Date(oferta.expiresAt).getTime();
+}
+
+/**
+ * La misma oferta traída otra vez conserva la hora en que vence (24/12/2026):
+ * se calcula con lo que le queda y cambia unos milisegundos en cada consulta,
+ * con lo que el aro volvía a llenarse a mitad de la cuenta.
+ */
+function mismoPlazo<T extends OfferedRide | null | undefined>(antes: OfferedRide | null | undefined, ahora: T): T {
+  if (!antes || !ahora || antes.rideId !== ahora.rideId || Math.abs(antes.expiresAt - ahora.expiresAt) > 2_000) return ahora;
+  return { ...ahora, expiresAt: antes.expiresAt };
 }
 
 export function offerFromSocket(push: ApiOffer): OfferedRide {
@@ -475,7 +496,7 @@ export function offerFromSocket(push: ApiOffer): OfferedRide {
     etaMinutes: push.etaMinutes,
     passengers: push.passengers,
     vehicleType: 'sedan',
-    expiresAt: new Date(push.expiresAt).getTime(),
+    expiresAt: venceEn(push),
     wave: Math.min(4, Math.max(1, push.wave)) as Oleada,
     urgente: push.urgente === true,
     ...loDeTurnos(push),

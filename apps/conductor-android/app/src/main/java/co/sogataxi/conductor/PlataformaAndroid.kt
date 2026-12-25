@@ -26,9 +26,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
 import java.util.UUID
 
 /**
@@ -58,6 +63,7 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
     override val depuracion: Boolean = BuildConfig.DEBUG
     override val dispositivo: String = "${Build.MANUFACTURER} ${Build.MODEL}"
     override val versionDeLaApp: Int = BuildConfig.VERSION_CODE
+    override val tienda: String = "play"
 
     /* ---------------------------------------------------- almacenamiento */
 
@@ -139,17 +145,38 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             if (cuerpo != null) conexion.outputStream.use { it.write(cuerpo.toByteArray()) }
             val estado = conexion.responseCode
             val bytes = (if (estado in 200..299) conexion.inputStream else conexion.errorStream)
-                ?.use { it.readBytes() } ?: ByteArray(0)
-            RespuestaHttp(estado, bytes)
+                ?.use { leerConTope(it) } ?: ByteArray(0)
+            RespuestaHttp(estado, bytes, fecha = conexion.date.takeIf { it > 0 })
         } catch (e: javax.net.ssl.SSLException) {
-            // Casi siempre es la fecha del teléfono mal puesta: el certificado
-            // parece «aún no válido» o «caducado». Decir «sin señal» lo dejaba
-            // así para siempre.
-            throw SinSenal(e, "Revisa la fecha y la hora del teléfono (deben ser automáticas).")
+            // Con la fecha del teléfono mal puesta el certificado parece «aún no
+            // válido» o «caducado», y decir «sin señal» lo dejaba así para
+            // siempre. Solo si es eso (24/12/2026): una conexión cortada a
+            // medias también llega aquí, y mandaba a revisar un reloj que estaba bien.
+            if (esPorLaFecha(e)) throw SinSenal(e, "Revisa la fecha y la hora del teléfono (deben ser automáticas).")
+            throw SinSenal(e)
         } catch (e: IOException) {
             throw SinSenal(e)
         } finally {
             conexion.disconnect()
+        }
+    }
+
+    private fun esPorLaFecha(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(10).any {
+        it is CertificateExpiredException || it is CertificateNotYetValidException ||
+            (it is CertPathValidatorException &&
+                (it.reason == CertPathValidatorException.BasicReason.EXPIRED ||
+                    it.reason == CertPathValidatorException.BasicReason.NOT_YET_VALID))
+    }
+
+    /** Una respuesta sin fin no llena la memoria del teléfono (24/12/2026). La foto más grande son 5 MB. */
+    private fun leerConTope(entrada: InputStream): ByteArray {
+        val salida = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            val n = entrada.read(buffer)
+            if (n < 0) return salida.toByteArray()
+            salida.write(buffer, 0, n)
+            if (salida.size() > TOPE_DE_RESPUESTA) throw IOException("La respuesta es demasiado grande")
         }
     }
 
@@ -166,6 +193,14 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
                 PackageManager.PERMISSION_GRANTED
             )
 
+    override fun faltaElAvisoDeUbicacion(): Boolean = !avisoDeUbicacionAceptado()
+
+    override fun rechazoElAvisoDeUbicacion(): Boolean = avisoDeUbicacionRechazado()
+
+    override fun cerrarAvisoDeUbicacion() = quitarAvisoDeUbicacion()
+
+    override fun cambiarDuenoDelAviso(viejo: String, nuevo: String) = cambiarDuenoDelAvisoDeUbicacion(viejo, nuevo)
+
     override fun requisitos(): List<Requisito> {
         val pantallaCompleta = Build.VERSION.SDK_INT < 34 ||
             app.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
@@ -175,8 +210,10 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
         val ajustesDeLaApp = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, paquete)
         val gps = LocationManagerCompat.isLocationEnabled(app.getSystemService(LocationManager::class.java))
         val volumenAlarma = app.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_ALARM) > 0
+        // Por debajo de «alta», Android ni la muestra encima ni enciende la
+        // pantalla (24/12/2026): antes solo se miraba que no estuviera apagada.
         val canalOfertas = app.getSystemService(NotificationManager::class.java)
-            .getNotificationChannel(App.CANAL_OFERTAS)?.importance != NotificationManager.IMPORTANCE_NONE
+            .getNotificationChannel(App.CANAL_OFERTAS)?.let { it.importance >= NotificationManager.IMPORTANCE_HIGH } != false
         return listOf(
             // Sin «arreglar», el botón pide el permiso; si Android ya no
             // muestra el diálogo (dos negativas), `rememberPedirPermisos` abre
@@ -204,9 +241,12 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
                 detalle = "Para que las ofertas suenen y se vean.",
                 icono = "🔔", instruccion = "Se abren las notificaciones de SOGATAXI. Activa «Permitir notificaciones» y vuelve con ← atrás.",
             ) {
+                // Con las notificaciones permitidas, lo que falta es el canal de ofertas.
+                val soloElCanal = NotificationManagerCompat.from(app).areNotificationsEnabled()
                 abrirAjuste(
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName),
+                    Intent(if (soloElCanal) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS else Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                        .apply { if (soloElCanal) putExtra(Settings.EXTRA_CHANNEL_ID, App.CANAL_OFERTAS) },
                     respaldo = ajustesDeLaApp,
                 )
             },
@@ -280,16 +320,17 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
                 "El teléfono no nos deja comprobarlo: al volver, toca «Ya lo activé».",
             confirmarAMano = true,
         ) {
-            abrirAjuste(pantalla)
-            guardar(INICIO_AUTOMATICO, "1")
+            // Si no se abrió, no hay nada que dar por hecho (24/12/2026).
+            if (abrirAjuste(pantalla)) guardar(INICIO_AUTOMATICO, "1")
         }
     }
 
-    private fun abrirAjuste(intent: Intent, respaldo: Intent? = null) {
+    /** Devuelve si se abrió alguna pantalla. */
+    private fun abrirAjuste(intent: Intent, respaldo: Intent? = null): Boolean =
         runCatching { app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .recoverCatching { respaldo?.let { app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } ?: throw it }
             .onFailure { mensajeBreve("Este teléfono no abre ese ajuste: búscalo en Ajustes.") }
-    }
+            .isSuccess
 
     /**
      * Android 12+ no deja iniciar un servicio en primer plano si la app ya no
@@ -359,17 +400,22 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
                 .putExtra("rideId", oferta.rideId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // Con la app abierta la oferta ya se ve en ella (24/12/2026): el aviso
+        // flotante la tapaba por arriba, justo donde van los segundos que quedan.
+        // Queda en la barra, callado; si deja de verla, `OfertaALaVista` avisa.
+        val yaSeVe = OfertaALaVista.si
         return NotificationCompat.Builder(app, App.CANAL_OFERTAS)
             .setSmallIcon(R.drawable.ic_notificacion)
             .setOnlyAlertOnce(soloActualizar)
-            .setContentTitle("Carrera ${oferta.codigo} · ${oferta.etaMin} min")
+            .setContentTitle("${oferta.etaMin} min · Carrera ${oferta.codigo}")
             .setContentText(oferta.recogida)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setFullScreenIntent(abrir, true)
+            .setSilent(yaSeVe)
+            .apply { if (!yaSeVe) setFullScreenIntent(abrir, true) }
             .setContentIntent(abrir)
             .setTimeoutAfter(maxOf(5_000, oferta.venceEn - System.currentTimeMillis()))
             .addAction(0, "Rechazar", rechazar)
@@ -452,17 +498,11 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
     }
 
     /**
-     * Lleva a instalar la versión nueva por donde se instaló esta (13/12/2026).
-     * Si vino de Play Store, a su ficha en la tienda (y, si el teléfono no
-     * tiene la tienda, en el navegador). Si se instaló con el APK de la
-     * descarga directa, al enlace que dice la oficina: mientras la app no esté
-     * en Play, mandar a la tienda dejaba al conductor sin cómo actualizar.
+     * La versión nueva se instala siempre desde la ficha de Play Store
+     * (24/12/2026): Google no permite que una app de la tienda ofrezca otra
+     * descarga.
      */
     override fun actualizar(enlace: String) {
-        // El APK de la descarga directa se instala solo (13/12/2026); el de Play
-        // Store, o una copia que vino de la tienda, va a la ficha de la tienda.
-        if (BuildConfig.INSTALA_SOLA && !instaladaDesdePlay()) return Instalador.instalar(app, enlace)
-        if (BuildConfig.DEBUG || !instaladaDesdePlay()) return abrirEnlace(enlace)
         val ficha = "details?id=${app.packageName}"
         runCatching {
             app.startActivity(
@@ -472,19 +512,6 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
             )
         }.onFailure { abrirEnlace("https://play.google.com/store/apps/$ficha") }
     }
-
-    override fun puedeInstalarActualizaciones(): Boolean = Instalador.puedeInstalar(app)
-
-    /** Quién instaló la app; sin dato (instalada a mano o por adb), no es Play. */
-    private fun instaladaDesdePlay(): Boolean = runCatching {
-        val instalador = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
-        } else {
-            @Suppress("DEPRECATION")
-            app.packageManager.getInstallerPackageName(app.packageName)
-        }
-        instalador == PLAY_STORE
-    }.getOrDefault(false)
 
     /** Llamar al cliente: abre el marcador con el número, sin pedir permiso de llamadas. */
     override fun llamar(telefono: String) {
@@ -519,7 +546,8 @@ class PlataformaAndroid(private val app: Context) : Plataforma {
     companion object {
         /** El 1 es el turno; el 3 y el 4, los avisos (`Avisos` en el código común). */
         private const val NOTIFICACION_OFERTA = 2
-        /** La tienda de Google: quien la instaló desde ahí, se actualiza por ahí. */
+        private const val TOPE_DE_RESPUESTA = 12 * 1024 * 1024
+        /** La tienda de Google. */
         private const val PLAY_STORE = "com.android.vending"
         /** Ya abrió el inicio automático (no se puede comprobar si lo activó). */
         private const val INICIO_AUTOMATICO = "inicioAutomaticoAbierto"

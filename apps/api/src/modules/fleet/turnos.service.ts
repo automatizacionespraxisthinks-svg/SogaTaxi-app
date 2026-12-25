@@ -16,7 +16,7 @@ import {
 } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
 import { drivers, turnos, turnosEventos } from '../../db/schema';
-import { REDIS, redisKeys } from '../../redis/redis.module';
+import { REDIS, alTenerRedis, redisKeys } from '../../redis/redis.module';
 import { AppError } from '../../common/problem';
 import { loadEnv } from '../../config/env';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
@@ -73,9 +73,7 @@ export class TurnosService implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.recordarTodos().catch((error: unknown) =>
-      this.logger.warn({ err: error }, 'No se pudieron recordar las colas al arrancar'),
-    );
+    await alTenerRedis(this.redis, this.logger, 'en qué cola está cada conductor', () => this.recordarTodos());
   }
 
   /* ------------------------------------------------------------ las colas */
@@ -149,7 +147,10 @@ export class TurnosService implements OnApplicationBootstrap {
           await this.anotar(tx, { driverId, colaId: actual.colaId, tipo: 'salio', detalle: `Se cambió a ${cola.nombre}` });
         }
       }
-      await tx.insert(turnos).values({ driverId, colaId: cola.id });
+      // Dos toques a la vez (24/12/2026): el segundo encuentra el puesto ya
+      // tomado por el primero, y es lo mismo que «ya estaba».
+      const entro = await tx.insert(turnos).values({ driverId, colaId: cola.id }).onConflictDoNothing().returning({ driverId: turnos.driverId });
+      if (entro.length === 0) return { anterior: null as string | null, nuevo: false };
       await this.anotar(tx, { driverId, colaId: cola.id, tipo: 'entro' });
       // Quien entra de primero o de segundo ya lo ve en la pantalla: no hace falta avisarle.
       const puesto = await this.puestoEn(tx, driverId, cola.id);
@@ -268,7 +269,14 @@ export class TurnosService implements OnApplicationBootstrap {
       const [fila] = await this.db
         .update(turnos)
         .set({ rideId, fueraDesde: null, motivoFuera: null, avisadoFuera: false })
-        .where(and(eq(turnos.driverId, driverId), isNull(turnos.rideId)))
+        .where(
+          and(
+            eq(turnos.driverId, driverId),
+            isNull(turnos.rideId),
+            // Si se la cancelaron en ese mismo instante, no hay nada que apartar: sigue en su puesto (24/12/2026).
+            sql`exists (select 1 from rides r where r.id = ${rideId}::uuid and r.driver_id = ${driverId}::uuid and r.status not in ('COMPLETED', 'CANCELLED'))`,
+          ),
+        )
         .returning();
       if (!fila) return;
       await this.olvidar(driverId);
@@ -368,25 +376,40 @@ export class TurnosService implements OnApplicationBootstrap {
   /**
    * Con cada ubicación que llega: si está enturnado, se mira si sigue en su
    * cola. Una sola lectura a Redis para quien no está enturnado.
+   *
+   * Una lectura imprecisa no dice en qué barrio está, pero sí que volvió la
+   * señal (24/12/2026): a quien estaba fuera solo por eso le devuelve el puesto.
    */
-  async alMoverse(driverId: string, punto: Point): Promise<void> {
+  async alMoverse(driverId: string, punto: Point, precisa = true): Promise<void> {
     const guardado = await this.redis.hget(redisKeys.turnos, driverId);
     if (!guardado) return;
     const corte = guardado.lastIndexOf('|');
     const colaId = guardado.slice(0, corte);
     const estabaFuera = guardado.slice(corte + 1) === '1';
+    if (!precisa) {
+      if (estabaFuera) await this.volvio(driverId, colaId, true);
+      return;
+    }
     const dentro = this.colas().sigueEn(punto, colaId);
     if (dentro && estabaFuera) await this.volvio(driverId, colaId);
     else if (!dentro && !estabaFuera) await this.marcarFuera(driverId, 'fuera_del_barrio');
   }
 
-  private async volvio(driverId: string, colaId: string): Promise<void> {
+  private async volvio(driverId: string, colaId: string, soloPorSenal = false): Promise<void> {
     const [fila] = await this.db
       .update(turnos)
       .set({ fueraDesde: null, motivoFuera: null, avisadoFuera: false })
-      .where(and(eq(turnos.driverId, driverId), isNull(turnos.rideId)))
+      .where(
+        and(
+          eq(turnos.driverId, driverId),
+          isNull(turnos.rideId),
+          ...(soloPorSenal ? [eq(turnos.motivoFuera, 'sin_senal')] : []),
+        ),
+      )
       .returning({ colaId: turnos.colaId });
     if (!fila) {
+      // Está fuera por haber salido de su barrio: una lectura imprecisa no lo devuelve.
+      if (soloPorSenal) return;
       await this.olvidar(driverId);
       return;
     }

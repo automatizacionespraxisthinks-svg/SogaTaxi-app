@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { AlertTriangle, Check, ChevronDown, Eye, Search } from 'lucide-react';
 import { formatRelative } from '@tax/shared';
@@ -233,6 +233,11 @@ function Fila({
   const [fecha, setFecha] = useState(item.venceEl);
   const [numero, setNumero] = useState(item.numero ?? '');
   const [guardando, setGuardando] = useState(false);
+  // Otra persona la cambió con la fila abierta: se parte de lo nuevo (24/12/2026).
+  useEffect(() => {
+    setFecha(item.venceEl);
+    setNumero(item.numero ?? '');
+  }, [item.venceEl, item.numero]);
   const cambio = fecha !== item.venceEl || numero !== (item.numero ?? '');
   // «Ya lo renovó» siempre lleva fecha (15/12/2026): vacía, borraba el vencimiento y dejaba de avisar.
   const fechaLista = fecha !== '' && fechaValida(fecha);

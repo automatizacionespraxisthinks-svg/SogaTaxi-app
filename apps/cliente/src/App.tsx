@@ -11,6 +11,7 @@ import { Escoger } from './pantallas/Escoger';
 import { Escribir, iconoDelLugar } from './pantallas/Escribir';
 import { Menu, MisLugares, MisViajes, UnViaje, useHistorial } from './pantallas/Menu';
 import { Varios, Viaje } from './pantallas/Viaje';
+import { Cabecera } from './piezas/piezas';
 import { deLugar, useLugares, usePantallas, useRecogida, useViajes } from './piezas/estado';
 
 export function App() {
@@ -48,7 +49,7 @@ function Adentro({ sesion, onSesion }: { sesion: Sesion; onSesion: (s: Sesion | 
   const recogida = useRecogida();
   const paraLugar = useRecogida();
   const lugares = useLugares();
-  const { viajes, sinRed, poner, actualizar } = useViajes(true, () => onSesion(null));
+  const { viajes, sinRed, poner, actualizar, averiguando } = useViajes(true, () => onSesion(null));
   const historial = useHistorial(pantalla.p === 'viajes' || pantalla.p === 'viaje');
   const [vistos, setVistos] = useState<string[]>(() => leer('vistos', []));
   const [enviando, setEnviando] = useState(false);
@@ -95,7 +96,16 @@ function Adentro({ sesion, onSesion }: { sesion: Sesion; onSesion: (s: Sesion | 
       // Rechazado de verdad: el siguiente intento es otro pedido.
       if (e instanceof ErrorDeRed && e.status !== 0 && e.status < 500) intento.current = null;
       setFalla(textoDelError(e));
-      void actualizar();
+      // Si se perdió la respuesta pero el taxi sí quedó pedido, se le muestra
+      // (24/12/2026) en vez de dejarlo en «No hay conexión».
+      const ya = new Set((viajes ?? []).map((v) => v.id));
+      const ahora = await actualizar();
+      if (ahora?.some((v) => etapaViva(v.etapa) && !ya.has(v.id))) {
+        intento.current = null;
+        verYa(ademas);
+        recogida.poner(null);
+        alInicio();
+      }
     } finally {
       setEnviando(false);
     }
@@ -120,6 +130,7 @@ function Adentro({ sesion, onSesion }: { sesion: Sesion; onSesion: (s: Sesion | 
     });
     await apagarAvisos();
     guardar('vistos', null);
+    guardar('con-taxi', null);
     if (borrar) {
       lugares.olvidarTodo();
       for (const k of ['nombre', 'celular', 'medio', 'lugares', 'recientes']) guardar(k, null);
@@ -238,6 +249,24 @@ function Adentro({ sesion, onSesion }: { sesion: Sesion; onSesion: (s: Sesion | 
       if (!v) break;
       return <Viaje key={v.id} viaje={v} cuenta={cuenta} sinRed={sinRed} onVolver={volver} onCancelar={(m) => cancelar(v, m)} />;
     }
+  }
+
+  // Dejó un taxi pedido y todavía no se sabe de él (24/12/2026): se dice, en vez
+  // de mostrar «¿Dónde lo recogemos?» como si lo hubiera olvidado.
+  if (averiguando) {
+    return (
+      <div className="pantalla">
+        <Cabecera onMenu={abrirMenu} />
+        {/* Sin mapa detrás, no va montada sobre él: tapaba la franja de arriba. */}
+        <div className="hoja" style={{ marginTop: 0, borderRadius: 0 }}>
+          <h2 className="grande">{sinRed ? 'Sin conexión' : 'Consultando su viaje…'}</h2>
+          <p>{sinRed ? 'Su taxi sigue pedido. Revise su internet para ver cómo va.' : 'Un momento, por favor.'}</p>
+          <button type="button" className="boton principal" onClick={() => void actualizar()}>
+            Intentar de nuevo
+          </button>
+        </div>
+      </div>
+    );
   }
 
   /* El inicio: si hay un taxi pedido, eso es lo primero que se ve. */

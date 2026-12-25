@@ -1,6 +1,8 @@
-import { Module, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Module, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { BullModule, InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
+import type { Redis } from 'ioredis';
+import { REDIS, alTenerRedis, conexionDeCola } from '../../redis/redis.module';
 import { loadEnv } from '../../config/env';
 import { MAINTENANCE_QUEUE, PURGE_POSITIONS_JOB, RetentionService } from './retention.service';
 import { MaintenanceProcessor } from './maintenance.processor';
@@ -15,7 +17,7 @@ import { EMPACAR_RECORRIDOS_JOB, EmpaqueService } from './empaque.service';
  * despacho son segundos y no puede esperar detrás de una purga de minutos.
  */
 @Module({
-  imports: [BullModule.registerQueue({ name: MAINTENANCE_QUEUE })],
+  imports: [BullModule.registerQueue({ name: MAINTENANCE_QUEUE, connection: conexionDeCola() })],
   controllers: [MaintenanceController],
   providers: [RetentionService, EmpaqueService, MaintenanceProcessor],
   exports: [RetentionService, EmpaqueService],
@@ -23,9 +25,16 @@ import { EMPACAR_RECORRIDOS_JOB, EmpaqueService } from './empaque.service';
 export class MaintenanceModule implements OnApplicationBootstrap {
   private readonly logger = new Logger(MaintenanceModule.name);
 
-  constructor(@InjectQueue(MAINTENANCE_QUEUE) private readonly queue: Queue) {}
+  constructor(
+    @InjectQueue(MAINTENANCE_QUEUE) private readonly queue: Queue,
+    @Inject(REDIS) private readonly redis: Redis,
+  ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    await alTenerRedis(this.redis, this.logger, 'las purgas', () => this.programar());
+  }
+
+  private async programar(): Promise<void> {
     const env = loadEnv();
 
     /*

@@ -28,11 +28,14 @@ type Accion = 'hora' | 'lanzar' | 'cancelar';
 export function Reservas({
   reservas,
   cargando,
+  fallo,
   onCambio,
   onAbrir,
 }: {
   reservas: Ride[];
   cargando: boolean;
+  /** No se pudo leer la lista: vacía no quiere decir que no haya. */
+  fallo: boolean;
   /** Algo cambió: hay que volver a pedir la lista. */
   onCambio: () => void;
   onAbrir: (ride: Ride) => void;
@@ -44,6 +47,16 @@ export function Reservas({
     return () => window.clearInterval(reloj);
   }, []);
 
+  if (reservas.length === 0 && fallo) {
+    return (
+      <EmptyState
+        icon={<CalendarClock className="size-4" />}
+        title="No se pudieron cargar las reservas"
+        description="Revise la conexión: puede haber reservas que no se ven."
+        action={<Button onClick={onCambio}>Reintentar</Button>}
+      />
+    );
+  }
   if (reservas.length === 0) {
     return (
       <EmptyState

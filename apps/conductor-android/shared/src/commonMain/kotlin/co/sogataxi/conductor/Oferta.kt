@@ -59,7 +59,7 @@ data class OfertaDeCarrera(
             pasajeros = json.entero("passengers") ?: 1,
             distanciaKm = json.doble("distanceKm") ?: 0.0,
             etaMin = json.entero("etaMinutes") ?: 0,
-            venceEn = instanteMs(json.texto("expiresAt")) ?: (ahoraMs() + 45_000),
+            venceEn = Reloj.venceEn(instanteMs(json.texto("expiresAt")), json.largo("restanMs"), siNoSeSabe = 45_000),
             offerId = json.texto("offerId"),
             firma = json.texto("firma"),
             urgente = json.booleano("urgente"),
@@ -126,8 +126,11 @@ object Ofertas {
     var serie = 0L
         private set
 
-    /** El mismo texto que la PWA cuando «Aceptar» se queda sin respuesta. */
-    const val ACEPTAR_SIN_SENAL = "Sin señal: no sabemos si quedó aceptada. Toca Aceptar otra vez antes de que venza."
+    /**
+     * «Aceptar» se quedó sin respuesta. Más corto que en la PWA (24/12/2026):
+     * Android corta estos avisos en dos renglones, y se perdía el final.
+     */
+    const val ACEPTAR_SIN_SENAL = "Sin señal. Toca Aceptar otra vez antes de que venza."
 
     /** La carrera cuyo «aceptar» está en vuelo: los botones se apagan. */
     private val aceptandoFlujo = MutableStateFlow<String?>(null)

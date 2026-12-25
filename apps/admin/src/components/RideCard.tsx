@@ -21,7 +21,9 @@ export function RideCard({
   return (
     <motion.button
       layout
-      layoutId={`ride-${ride.id}`}
+      // Sin `layoutId` (24/12/2026): la librería nunca suelta la última tarjeta
+      // de cada uno, y con ella quedaban vivas las listas de carreras y taxis de
+      // ese momento. El panel crecía 30 MB por minuto en hora pico.
       variants={staggerItem}
       transition={spring.gentle}
       whileHover={{ y: -1 }}

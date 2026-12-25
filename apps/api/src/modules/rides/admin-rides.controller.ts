@@ -88,7 +88,7 @@ const listQuerySchema = z.object({
   sinPruebas: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
 });
 
-const cancelSchema = z.object({ reason: z.string().min(3, 'El motivo es obligatorio') });
+const cancelSchema = z.object({ reason: z.string().min(3, 'El motivo es obligatorio').max(300) });
 const finalizarSchema = z.object({
   motivo: z.string().trim().min(3, 'Diga por qué la finaliza la oficina').max(300),
   /** El taxi que la operadora tenía en pantalla al confirmar. */

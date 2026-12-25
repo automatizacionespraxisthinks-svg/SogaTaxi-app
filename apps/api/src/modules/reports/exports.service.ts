@@ -12,8 +12,7 @@ import {
 } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { leerPeriodo, textoDelPeriodo, ZONA_HORARIA } from './exports.data';
-import { generarExcel } from './exports.xlsx';
-import { generarPdf } from './exports.pdf';
+import { armarArchivo } from './exports.hilo';
 import { ReportsService, filtrosDeParams } from './reports.service';
 
 export const EXPORTS_QUEUE = 'exportaciones';
@@ -97,7 +96,13 @@ export class ExportsService {
 
     // Un intento: si falla, la fila dice por qué y se pide otra. Reintentar
     // solo repetiría el mismo error con el mismo periodo.
-    await this.queue.add(GENERAR_JOB, { exportId: id }, { jobId: id, attempts: 1, removeOnComplete: true, removeOnFail: 100 });
+    try {
+      await this.queue.add(GENERAR_JOB, { exportId: id }, { jobId: id, attempts: 1, removeOnComplete: true, removeOnFail: 100 });
+    } catch (error) {
+      // Sin esto la exportación quedaba «pendiente» para siempre.
+      await this.db.delete(reportExports).where(eq(reportExports.id, id));
+      throw error;
+    }
     return this.uno(id);
   }
 
@@ -157,9 +162,11 @@ export class ExportsService {
         filtros: fila.params.filterLabel,
       };
       const contenido =
-        fila.format === 'pdf'
-          ? await generarPdf(periodo, opciones)
-          : await generarExcel(periodo, { ...opciones, tipo: fila.kind });
+        await armarArchivo(
+          fila.format === 'pdf'
+            ? { formato: 'pdf', periodo, opciones }
+            : { formato: 'xlsx', periodo, opciones: { ...opciones, tipo: fila.kind } },
+        );
 
       await this.db
         .update(reportExports)

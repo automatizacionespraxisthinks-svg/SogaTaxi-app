@@ -258,7 +258,8 @@ function useFaltaParaFinalizar(startedAt: number | undefined, minutos: number | 
   const calcular = () =>
     startedAt === undefined || minutos === null
       ? 0
-      : Math.max(0, startedAt + minutos * 60_000 - Date.now());
+      : // Nunca más del mínimo entero, diga lo que diga el reloj del teléfono.
+        Math.min(minutos * 60_000, Math.max(0, startedAt + minutos * 60_000 - Date.now()));
   const [faltan, setFaltan] = useState(calcular);
 
   // Al subir el pasajero, la cuenta se pone al día en este mismo render. En

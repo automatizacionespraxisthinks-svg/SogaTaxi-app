@@ -617,11 +617,11 @@ function CifrasIndividuales({ individual }: { individual: NonNullable<TableroInf
         <Stat
           key="ritmo"
           label="Terminadas por hora"
-          value={f.carrerasPorHora ?? '—'}
+          value={f.carrerasPorHora == null ? '—' : numero(f.carrerasPorHora)}
           tone={mejorQue(f.carrerasPorHora, g.carrerasPorHora, false)}
           icon={<Gauge className="size-3.5" />}
           iconTone="info"
-          hint={`Grupo: ${g.carrerasPorHora ?? '—'} · por hora de turno`}
+          hint={`Grupo: ${g.carrerasPorHora == null ? '—' : numero(g.carrerasPorHora)} · por hora de turno`}
         />,
         <Stat
           key="km"

@@ -116,7 +116,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
      */
     const ruta = (request.url ?? '').split('?')[0];
     const quien = request.principal?.id ?? request.driver?.id ?? request.cliente?.id ?? request.user?.id ?? 'anon';
-    const key = `${request.method} ${ruta}|${quien}|${cabecera}`;
+    const key = `${request.method} ${ruta}|${quien}|${cabecera.length > 200 ? sha256Hex(cabecera) : cabecera}`;
     const huella = this.reflector.get<((cuerpo: unknown) => unknown) | undefined>(HUELLA, context.getHandler());
     const bodyHash = sha256Hex(canonico(huella ? huella(request.body) : (request.body ?? {})));
 

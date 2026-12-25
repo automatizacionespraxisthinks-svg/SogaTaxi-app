@@ -316,6 +316,10 @@ function LineasCaidas() {
   const caidas = sesiones.filter((sesion) => !sesion.connected);
   const huella = caidas.map((sesion) => sesion.id).sort().join('|');
   const [quitado, setQuitado] = useState('');
+  // Todas arriba: si la misma vuelve a caer, el letrero vuelve a salir (24/12/2026).
+  useEffect(() => {
+    if (huella === '') setQuitado('');
+  }, [huella]);
   // El estado de las líneas está en Sistema › Conexiones, que pide
   // `sistema.tecnico`: sin él, el enlace llevaba a una pestaña que no ve
   // (03/12/2026).
@@ -362,6 +366,7 @@ const TONO_AVISO: Record<AlertaRecibida['kind'], StatusTone> = {
   driver_cancelled: 'critical',
   reserva_sin_taxi: 'critical',
   reserva_tarde: 'critical',
+  app_cliente_llena: 'critical',
 };
 
 /**

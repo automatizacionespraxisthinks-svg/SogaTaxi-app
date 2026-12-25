@@ -93,6 +93,7 @@ export class FleetController {
     const placa = await this.fleet.placaDelTurno(driver.id);
     await this.fleet.salirDelCelular(driver.id);
     await this.identity.revocarDispositivo(driver.deviceId);
+    await this.realtime.cerrarSesionDe(driver.id, driver.deviceId, 'Saliste de este celular.').catch(() => undefined);
     await this.anotar(
       request,
       placa

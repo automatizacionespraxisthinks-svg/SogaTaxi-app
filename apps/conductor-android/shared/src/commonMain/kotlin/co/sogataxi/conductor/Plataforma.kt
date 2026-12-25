@@ -29,6 +29,13 @@ interface Plataforma {
      */
     val versionDeLaApp: Int?
 
+    /**
+     * La tienda de esta copia, «play» en Android (24/12/2026). La API la usa
+     * para distinguirla de las que se instalaron antes con el archivo suelto,
+     * que no la dicen y no se pueden actualizar solas desde la tienda.
+     */
+    val tienda: String? get() = null
+
     /* ---------------------------------------------------- almacenamiento */
 
     fun leer(clave: String): String?
@@ -63,6 +70,18 @@ interface Plataforma {
      * la pide aparte en su arranque).
      */
     fun tieneUbicacionSiempre(): Boolean = tienePermisoDeUbicacion()
+
+    /** Si a este conductor no se le ha dicho todavía para qué se usa su ubicación (24/12/2026). */
+    fun faltaElAvisoDeUbicacion(): Boolean = false
+
+    /** Si lo leyó y dijo que no: su ubicación no se registra hasta que lo acepte. */
+    fun rechazoElAvisoDeUbicacion(): Boolean = false
+
+    /** Quita de la pantalla el aviso de ubicación, sin contarlo como un no: llegó una oferta. */
+    fun cerrarAvisoDeUbicacion() {}
+
+    /** La oficina le cambió el código al conductor: lo que contestó pasa al nuevo. */
+    fun cambiarDuenoDelAviso(viejo: String, nuevo: String) {}
 
     /** Lo que falta permitir para que el turno funcione con el teléfono bloqueado. */
     fun requisitos(): List<Requisito>
@@ -112,14 +131,11 @@ interface Plataforma {
     fun abrirEnlace(enlace: String)
 
     /**
-     * Lleva a instalar la versión nueva. En Android, por donde se instaló
-     * (13/12/2026): la ficha de SOGATAXI en Play Store si vino de ahí, o el
-     * enlace de la descarga directa. Por defecto, el enlace que dice la oficina.
+     * Lleva a instalar la versión nueva: en Android, la ficha de SOGATAXI en
+     * Play Store. Por defecto, el enlace que dice la oficina.
      */
     fun actualizar(enlace: String) = abrirEnlace(enlace)
 
-    /** Si la app ya tiene permiso para instalar su versión nueva (descarga directa). */
-    fun puedeInstalarActualizaciones(): Boolean = true
     fun llamar(telefono: String)
     fun mensajeBreve(texto: String)
 
@@ -136,7 +152,12 @@ const val ENLACE_DE_PRIVACIDAD = "https://conductor.sogataxi.praxisia.org/privac
 /** Se asigna una vez, al arrancar la app, antes de tocar nada más. */
 lateinit var plataforma: Plataforma
 
-class RespuestaHttp(val estado: Int, val cuerpo: ByteArray)
+class RespuestaHttp(
+    val estado: Int,
+    val cuerpo: ByteArray,
+    /** La hora del servidor (cabecera `Date`), si la plataforma la lee: ver `Reloj`. */
+    val fecha: Long? = null,
+)
 
 class SinSenal(
     causa: Throwable? = null,
@@ -189,13 +210,14 @@ object Avisos {
      * avisar si el conductor abrió la app y no arregló nada.
      */
     var sinGpsQuitadoEn = 0L
-        private set
+        internal set
 
     /** Al volver a la app, los avisos de «abre SogaTaxi» ya cumplieron. */
     fun quitar() {
         plataforma.quitarAviso(INTERRUMPIDO)
         plataforma.quitarAviso(SIN_GPS)
         plataforma.quitarAviso(TURNO)
+        plataforma.quitarAviso(CARRERA)
         sinGpsQuitadoEn = ahoraMs()
     }
 }

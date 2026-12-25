@@ -213,7 +213,7 @@ PORT=3000
 LOG_LEVEL=info
 
 DATABASE_URL=postgres://tax:PGPASSWORD_TAX@tax-turistico-database-ja1hse:5432/tax
-DATABASE_POOL_MAX=10
+DATABASE_POOL_MAX=20
 
 REDIS_URL=redis://default:CONTRASEÑA@tax-turistico-waha-db-lrgghu:6379/1
 REDIS_PREFIX=tax:
@@ -905,15 +905,14 @@ en el servidor en el paso 4.
 ## 6. La app Android del conductor
 
 - Firma y publicación de versiones: `apps/conductor-android/README.md`.
-- En el entorno de la API (`tax-api`), al publicar un APK:
+- Desde el 24/12/2026 se entrega solo por Play Store: no hay archivo APK.
+- En el entorno de la API (`tax-api`), cuando Google ya haya publicado la
+  versión y no antes:
 
   ```
-  APP_ANDROID_VERSION_CODE=20
-  APP_ANDROID_VERSION_NAME=0.8.6
-  APP_ANDROID_URL=https://conductor.tu-dominio/sogataxi-conductor.apk
+  APP_ANDROID_PLAY_VERSION_CODE=26
+  APP_ANDROID_PLAY_VERSION_NAME=0.9.5
   ```
-
-  En producción el enlace tiene que ser HTTPS o la API no arranca.
 
 ## 7. La aplicación del cliente (`tax-cliente`)
 

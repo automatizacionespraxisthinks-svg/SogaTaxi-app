@@ -150,7 +150,12 @@ export function GeocodificadorCaido() {
   // estado cambia. El detalle sigue en Sistema.
   const [quitado, setQuitado] = useState<string | null>(null);
   const estado = geo.data?.estado;
-  if (estado !== 'rechazada' && estado !== 'sin_respuesta') return null;
+  const caido = estado === 'rechazada' || estado === 'sin_respuesta';
+  // De vuelta en servicio: si falla otra vez, el letrero vuelve a salir (24/12/2026).
+  useEffect(() => {
+    if (!caido) setQuitado(null);
+  }, [caido]);
+  if (!caido) return null;
 
   return (
     <>

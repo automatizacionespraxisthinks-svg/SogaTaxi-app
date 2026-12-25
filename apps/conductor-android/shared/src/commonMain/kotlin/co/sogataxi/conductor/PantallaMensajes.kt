@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -140,7 +142,23 @@ fun RespuestasRapidas(alElegir: (RespuestaRapida) -> Unit) {
  * tapa. Con una oferta en pantalla no se pinta (lo decide quien la llama).
  */
 @Composable
-fun FranjaDeMensaje(mensaje: Mensaje, puedeResponder: Boolean, alAbrir: () -> Unit) {
+fun FranjaDeMensaje(mensaje: Mensaje, puedeResponder: Boolean, compacta: Boolean = false, alAbrir: () -> Unit) {
+    // En carrera y con pantalla baja (24/12/2026): completa dejaba la dirección
+    // de recogida y «Ir con Maps» en una rendija. Se contesta al abrir.
+    if (compacta) {
+        Row(
+            Modifier.fillMaxWidth().background(Tono.INFO.fondo).border(1.dp, Tono.INFO.borde).padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                mensaje.texto, color = Marca.tinta, fontSize = 17.sp, lineHeight = 21.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            BotonPequeno(if (puedeResponder) "Contestar" else "Abrir", alPulsar = alAbrir)
+        }
+        return
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -150,7 +168,7 @@ fun FranjaDeMensaje(mensaje: Mensaje, puedeResponder: Boolean, alAbrir: () -> Un
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Mensaje de la oficina · ${horaDelMensaje(mensaje.enviadoEn)}", color = Marca.tinta.copy(alpha = 0.75f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text(conEnlaces(mensaje.texto), color = Marca.tinta, fontSize = 19.sp, lineHeight = 24.sp, maxLines = 6)
+        Text(conEnlaces(mensaje.texto), color = Marca.tinta, fontSize = 19.sp, lineHeight = 24.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
         if (puedeResponder) {
             RespuestasRapidas { rapida ->
                 // Contestar es haberlo leído.
@@ -175,7 +193,9 @@ fun PantallaMensajes(mensajes: EstadoMensajes, alVolver: () -> Unit) {
     LaunchedEffect(mensajes.sinLeer, visible) {
         if (visible && mensajes.sinLeer > 0) Mensajes.marcarLeidos()
     }
-    LaunchedEffect(lista.size) {
+    // También al salir el teclado (24/12/2026): achicaba la lista y escondía lo último.
+    val alto by remember { derivedStateOf { posicion.layoutInfo.viewportSize.height } }
+    LaunchedEffect(lista.size, alto) {
         if (lista.isNotEmpty()) posicion.scrollToItem(lista.size - 1)
     }
 
@@ -226,6 +246,7 @@ fun PantallaMensajes(mensajes: EstadoMensajes, alVolver: () -> Unit) {
                         placeholder = { Text("Escribir a la oficina", fontSize = 17.sp) },
                         modifier = Modifier.weight(1f),
                         maxLines = 3,
+                        colors = coloresDeCampo(),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { enviar() }),
                     )

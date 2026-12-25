@@ -21,8 +21,8 @@ export class ClientePublicoController {
   constructor(private readonly clientes: ClienteService) {}
 
   @Post('registro')
-  registrar(@Body(zodBody(registroDelClienteSchema)) body: z.output<typeof registroDelClienteSchema>) {
-    return this.clientes.registrar(body);
+  registrar(@Req() request: FastifyRequest, @Body(zodBody(registroDelClienteSchema)) body: z.output<typeof registroDelClienteSchema>) {
+    return this.clientes.registrar(body, request.ip);
   }
 
   @Get('compartido/:enlace')
@@ -58,13 +58,13 @@ export class ClienteController {
   @Post('buscar')
   @HttpCode(200)
   async buscar(@Req() request: FastifyRequest, @Body(zodBody(buscarSchema)) body: z.infer<typeof buscarSchema>) {
-    return { lugares: await this.clientes.buscar(request.cliente!, body.texto) };
+    return { lugares: await this.clientes.buscar(request.cliente!, body.texto, request.ip) };
   }
 
   @Post('direccion')
   @HttpCode(200)
   direccion(@Req() request: FastifyRequest, @Body(zodBody(puntoSchema)) body: z.infer<typeof puntoSchema>) {
-    return this.clientes.direccionDe(request.cliente!, body.punto);
+    return this.clientes.direccionDe(request.cliente!, body.punto, request.ip);
   }
 
   @Get('viajes')

@@ -102,7 +102,7 @@ export class RolesService {
     if (key.length < 3) throw new AppError('VALIDATION_FAILED', 'El nombre necesita al menos 3 letras o números');
     const permisos = this.validarPermisos(input.permissions, actor);
 
-    await this.db.transaction(async (tx) => {
+    await this.identity.conCodigo(actor.id, () => this.db.transaction(async (tx) => {
       const [existe] = await tx
         .select({ key: roles.key, name: roles.name })
         .from(roles)
@@ -119,7 +119,7 @@ export class RolesService {
         );
       }
 
-      await this.identity.confirmarConSegundoFactor(tx as unknown as Database, actor.id, input.codigo);
+      await this.identity.confirmarConSegundoFactor(tx as unknown as Database, actor.id, input.codigo, { contarFalloDespues: true });
 
       await tx.insert(roles).values({
         key,
@@ -141,7 +141,7 @@ export class RolesService {
         },
         tx as unknown as Database,
       );
-    });
+    }));
 
     this.logger.log({ key, actor: actor.name }, 'Rol creado');
     return { key };

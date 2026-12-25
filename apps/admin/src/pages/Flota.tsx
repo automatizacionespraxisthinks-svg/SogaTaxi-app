@@ -235,7 +235,8 @@ export function Conductores() {
    */
   const conductoresActivos = drivers.filter((d) => d.active !== false).length;
   const conductoresInactivos = drivers.length - conductoresActivos;
-  const vehiculos = useVehiculos().data ?? [];
+  const losVehiculos = useVehiculos();
+  const vehiculos = losVehiculos.data ?? [];
   const vehiculosActivos = vehiculos.filter((v) => v.active).length;
   const vehiculosInactivos = vehiculos.length - vehiculosActivos;
 
@@ -262,8 +263,8 @@ export function Conductores() {
             />
             <Stat
               label="Vehículos"
-              value={vehiculosActivos}
-              hint={vehiculosInactivos > 0 ? `Activos · ${vehiculosInactivos} desactivados` : 'Activos'}
+              value={losVehiculos.data ? vehiculosActivos : '—'}
+              hint={!losVehiculos.data ? (losVehiculos.isError ? 'No se pudieron cargar' : 'Cargando…') : vehiculosInactivos > 0 ? `Activos · ${vehiculosInactivos} desactivados` : 'Activos'}
             />
             <Stat label="En turno" value={counts.turno} tone="info" hint="GPS activo durante el turno" />
             <Stat label="Disponibles" value={counts.disponibles} tone="available" hint="Listos para recibir carreras" />

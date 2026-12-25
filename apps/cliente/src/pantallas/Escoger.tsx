@@ -67,7 +67,7 @@ export function Escoger({
         </button>
         {ayuda && <Falla>{ayuda}</Falla>}
         {!ayuda && gps === 'impreciso' && <p className="suave">Su ubicación no es exacta. Revise el punto en el mapa.</p>}
-        {!ayuda && !valor && gps === 'negado' && <p className="suave">No pudimos ver su ubicación. Puede escribir la dirección o mover el mapa.</p>}
+        {!ayuda && gps === 'negado' && <p className="suave">No pudimos ver su ubicación. Puede escribir la dirección o mover el mapa.</p>}
         {aviso && <Falla>{aviso}</Falla>}
         {chips}
         <button type="button" className="boton principal" disabled={!valor || valor.cargando || Boolean(ayuda)} onClick={onListo}>

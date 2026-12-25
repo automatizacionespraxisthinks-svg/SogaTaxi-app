@@ -170,11 +170,18 @@ function lineasDe(c: Conversacion): Linea[] {
   return lineas.sort((a, b) => a.at.localeCompare(b.at));
 }
 
+/** Lo que se dejó a medio escribir a cada conductor, mientras el panel siga abierto (24/12/2026). */
+const borradores = new Map<string, string>();
+
 function Charla({ conductor }: { conductor: Driver }) {
   const toast = useToast();
   const qc = useQueryClient();
   const consulta = useConversacion(conductor.id);
-  const [texto, setTexto] = useState('');
+  const [texto, setTexto] = useState(() => borradores.get(conductor.id) ?? '');
+  useEffect(() => {
+    if (texto) borradores.set(conductor.id, texto);
+    else borradores.delete(conductor.id);
+  }, [texto, conductor.id]);
   const [enviando, setEnviando] = useState(false);
   const fin = useRef<HTMLDivElement>(null);
   const lineas = useMemo(() => (consulta.data ? lineasDe(consulta.data) : []), [consulta.data]);

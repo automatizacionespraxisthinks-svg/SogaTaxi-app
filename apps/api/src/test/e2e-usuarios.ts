@@ -125,6 +125,14 @@ async function main(): Promise<void> {
       'la lista no expone hashes de contraseña',
     );
 
+    // Olvidó la contraseña y falló cinco veces: la red queda frenada, y la
+    // que le den ahora tiene que servir sin esperar (24/12/2026).
+    for (let i = 0; i < 5; i++) {
+      await crearSesion().call('/v1/auth/session', { method: 'POST', body: { email: OPERADOR, password: 'la-que-no-es' } });
+    }
+    const frenado = await crearSesion().call('/v1/auth/session', { method: 'POST', body: { email: OPERADOR, password: CLAVE } });
+    assert(frenado.status === 401, 'tras cinco fallos, ni la buena entra desde esa red', frenado.status);
+
     console.log('\n3. Reinicia la contraseña del operador');
     const reinicio = await admin.call(`/v1/admin/users/${objetivo!.id}/password`, {
       method: 'POST',

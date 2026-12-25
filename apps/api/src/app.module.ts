@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { LoggerModule } from 'nestjs-pino';
@@ -37,8 +38,13 @@ const env = loadEnv();
       pinoHttp: {
         level: env.LOG_LEVEL,
         // Un identificador por carrera que sigue el flujo desde el webhook de
-        // n8n hasta la aceptación (§10.4).
-        genReqId: (req) => (req.headers['x-tax-event-id'] as string) ?? undefined,
+        // n8n hasta la aceptación (§10.4). Solo si parece un identificador
+        // (24/12/2026): lo escribe quien llama, y un texto cualquiera
+        // ensuciaba el registro con que se investiga un incidente.
+        genReqId: (req) => {
+          const suyo = req.headers['x-tax-event-id'];
+          return typeof suyo === 'string' && /^[\w-]{8,64}$/.test(suyo) ? suyo : randomUUID();
+        },
         /*
          * Lo que no se anota. La ubicación llega cada dos segundos por
          * conductor: con trescientos en turno eran unas 150 líneas por segundo

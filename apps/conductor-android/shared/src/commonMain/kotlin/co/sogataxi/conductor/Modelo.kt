@@ -126,6 +126,8 @@ data class EstadoSesion(
     val minutosMinimos: Int? = null,
     /** El radio de "Llegué", en metros, como lo dice la API. */
     val radioLlegada: Int = 150,
+    /** A los cuántos minutos sin ubicación se cierra solo el turno; lo dice la API. */
+    val minutosSinUbicacion: Int? = null,
     /** Optimista no: decir "conectado" sin estarlo esconde justo el fallo que importa. */
     val enLinea: Boolean = false,
     val encoladas: Int = 0,
@@ -150,9 +152,17 @@ data class EstadoSesion(
     val documentos: List<AvisoDeDocumento> = emptyList(),
     val excepciones: List<ExcepcionDeDocumentos> = emptyList(),
 ) {
+    /**
+     * La fase para saber si el turno sigue abierto (24/12/2026): el resumen se
+     * queda en pantalla aunque la oficina ya haya cerrado el turno. Sin mirar
+     * si hay señal: la hora de inicio solo la borra la oficina al cerrarlo.
+     */
+    val faseDelTurno: Fase
+        get() = if (fase == Fase.RESUMEN && turnoDesde == null) Fase.FUERA_DE_TURNO else fase
+
     /** Lo que se guarda para abrir sin señal donde estaba. Una oferta no: sin señal no se acepta. */
     fun aJson(): JsonObject = buildJsonObject {
-        put("fase", (if (fase == Fase.RESUMEN) Fase.DISPONIBLE else fase).name)
+        put("fase", (if (faseDelTurno == Fase.RESUMEN) Fase.DISPONIBLE else faseDelTurno).name)
         put("estadoCarrera", estadoCarrera.name)
         si("carrera", carrera?.aJson())
         si("turnoDesde", turnoDesde)
@@ -187,8 +197,27 @@ enum class Etapa(val ruta: String, val nombre: String) {
 
 /** La última posición leída, para las etapas de la carrera (`at`). */
 object Posicion {
+    private class Leida(val punto: Pair<Double, Double>, val en: Long)
+
     @kotlin.concurrent.Volatile
-    var ultima: Pair<Double, Double>? = null
+    private var ultima: Leida? = null
+
+    fun poner(lat: Double, lng: Double) {
+        ultima = Leida(lat to lng, ahoraMs())
+    }
+
+    fun olvidar() {
+        ultima = null
+    }
+
+    /**
+     * Dónde está ahora, o nulo si la última lectura ya no lo dice
+     * (24/12/2026): antes un «Llegué» en un sótano salía con el sitio donde
+     * se perdió la señal, como si fuera el de la recogida.
+     */
+    fun reciente(): Pair<Double, Double>? = ultima?.takeIf { ahoraMs() - it.en in 0..VALE_MS }?.punto
+
+    private const val VALE_MS = 60_000L
 }
 
 /**

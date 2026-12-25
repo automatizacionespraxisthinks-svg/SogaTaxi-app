@@ -59,6 +59,7 @@ class BotonFlotante(private val contexto: Context) {
     private var boton: Disco? = null
     private var panel: View? = null
     private var lugar: WindowManager.LayoutParams? = null
+    private var arrastrando = false
 
     /** Lo que dice el botón: el texto y el color del aro. */
     data class Estado(val texto: String, val color: Int)
@@ -94,7 +95,12 @@ class BotonFlotante(private val contexto: Context) {
         }
         val estado = estadoDe(sesion)
         val actual = boton
-        if (actual == null) poner(estado) else actual.mostrar(estado)
+        if (actual == null) {
+            poner(estado)
+        } else {
+            actual.mostrar(estado)
+            acomodar()
+        }
     }
 
     private fun estadoDe(sesion: EstadoSesion): Estado {
@@ -116,7 +122,6 @@ class BotonFlotante(private val contexto: Context) {
     @SuppressLint("ClickableViewAccessibility")
     private fun poner(estado: Estado) {
         val vista = Disco(contexto).apply { mostrar(estado) }
-        val ancho = ventanas.currentWindowMetricsCompat().first
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -125,18 +130,39 @@ class BotonFlotante(private val contexto: Context) {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            // Donde lo dejó la última vez; la primera, arriba a la derecha.
-            x = plataforma.leer(CLAVE_X)?.toIntOrNull() ?: (ancho - vista.anchoPx - dp(8))
-            y = plataforma.leer(CLAVE_Y)?.toIntOrNull() ?: dp(150)
+            val (donde, aQueAltura) = lugarDe(vista)
+            x = donde
+            y = aQueAltura
         }
         vista.setOnTouchListener(Gestos(params))
-        vista.contentDescription = "SOGATAXI"
+        vista.contentDescription = "SOGATAXI: ${estado.texto}"
         ventanas.addView(vista, params)
         boton = vista
         lugar = params
     }
 
+    /** Donde lo dejó la última vez —la primera, arriba a la derecha—, siempre dentro de la pantalla. */
+    private fun lugarDe(vista: Disco): Pair<Int, Int> {
+        val (ancho, alto) = ventanas.currentWindowMetricsCompat()
+        val x = plataforma.leer(CLAVE_X)?.toIntOrNull() ?: (ancho - vista.anchoPx - dp(8))
+        val y = plataforma.leer(CLAVE_Y)?.toIntOrNull() ?: dp(150)
+        return x.coerceIn(0, (ancho - vista.anchoPx).coerceAtLeast(0)) to y.coerceIn(0, (alto - vista.altoPx).coerceAtLeast(0))
+    }
+
+    /** Al girar el teléfono el botón quedaba por fuera (24/12/2026): se vuelve a meter, y al enderezarlo regresa a su sitio. */
+    private fun acomodar() {
+        val vista = boton ?: return
+        val params = lugar ?: return
+        if (arrastrando) return
+        val (x, y) = lugarDe(vista)
+        if (params.x == x && params.y == y) return
+        params.x = x
+        params.y = y
+        runCatching { ventanas.updateViewLayout(vista, params) }
+    }
+
     private fun quitarBoton() {
+        arrastrando = false
         boton?.let { runCatching { ventanas.removeView(it) } }
         boton = null
         lugar = null
@@ -178,6 +204,7 @@ class BotonFlotante(private val contexto: Context) {
                     val dy = e.rawY - y0
                     if (!movido && (abs(dx) > holgura || abs(dy) > holgura)) {
                         movido = true
+                        arrastrando = true
                         espera?.cancel()
                     }
                     if (movido && !largo) {
@@ -192,6 +219,7 @@ class BotonFlotante(private val contexto: Context) {
                     if (movido) {
                         plataforma.guardar(CLAVE_X, params.x.toString(), false)
                         plataforma.guardar(CLAVE_Y, params.y.toString(), false)
+                        arrastrando = false
                     } else if (!largo && e.actionMasked == MotionEvent.ACTION_UP) {
                         abrirLaApp()
                     }
@@ -350,7 +378,7 @@ class BotonFlotante(private val contexto: Context) {
         }
         private var estado = Estado("Disponible", VERDE)
         val anchoPx = (84 * d).toInt()
-        private val altoPx = (82 * d).toInt()
+        val altoPx = (82 * d).toInt()
 
         fun mostrar(nuevo: Estado) {
             if (nuevo == estado) return

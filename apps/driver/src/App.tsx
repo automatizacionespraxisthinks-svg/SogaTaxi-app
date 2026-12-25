@@ -45,6 +45,7 @@ import {
   estadoInicial,
   guardarUltimoEstado,
   offerFromRide,
+  venceEn,
   offerFromSocket,
   loDeTurnos,
   sessionReducer,
@@ -121,6 +122,7 @@ interface DriverSessionResponse {
         distanceKm: number;
         etaMinutes: number;
         expiresAt: string;
+        restanMs?: number;
         ride: ApiRide;
       } & LoDeTurnos)
     | null;
@@ -408,7 +410,7 @@ export function App() {
       if (
         me.pendingOffer &&
         !ofertasRechazadas.has(me.pendingOffer.ride.id) &&
-        new Date(me.pendingOffer.expiresAt).getTime() > Date.now() + 1000
+        venceEn(me.pendingOffer) > Date.now() + 1000
       ) {
         const offer = offerFromRide(me.pendingOffer.ride);
         dispatch({
@@ -422,7 +424,7 @@ export function App() {
             ...offer,
             distanceKm: me.pendingOffer.distanceKm,
             etaMinutes: me.pendingOffer.etaMinutes,
-            expiresAt: new Date(me.pendingOffer.expiresAt).getTime(),
+            expiresAt: venceEn(me.pendingOffer),
             wave: Math.min(4, Math.max(1, me.pendingOffer.ride.wave ?? me.pendingOffer.wave)) as Oleada,
             // Desde el segundo intento ya dio una vuelta sin taxi (03/12/2026):
             // la oferta del socket lo dice; la recuperada se deduce igual.
@@ -1255,7 +1257,7 @@ export function App() {
   return chrome(
     <>
       {mensajes.pendiente && !verMensajes && !enOferta ? (
-        <FranjaDeMensaje mensaje={mensajes.pendiente} puedeResponder={mensajes.puedeEscribir} onAbrir={() => setVerMensajes(true)} />
+        <FranjaDeMensaje mensaje={mensajes.pendiente} puedeResponder={mensajes.puedeEscribir} compacta={session.phase === 'ride' && window.innerHeight < 700} onAbrir={() => setVerMensajes(true)} />
       ) : null}
       {verMensajes && !enOferta ? (
         <div className="absolute inset-x-0 bottom-0 top-[calc(3rem+env(safe-area-inset-top))] z-40 flex flex-col">

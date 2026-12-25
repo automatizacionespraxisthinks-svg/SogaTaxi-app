@@ -51,6 +51,17 @@ export class EmergenciasService {
   async activar(driverId: string, datos: { clave?: string; punto?: Point; haceSeg?: number }): Promise<void> {
     const abierta = await this.abiertaDe(driverId);
     if (abierta) return;
+    // El teléfono reintenta con la misma clave hasta saber que llegó (24/12/2026):
+    // si la oficina ya la cerró, el reintento no abre otra.
+    const clave = datos.clave?.slice(0, 80);
+    if (clave) {
+      const [ya] = await this.db
+        .select({ id: emergencias.id })
+        .from(emergencias)
+        .where(and(eq(emergencias.driverId, driverId), eq(emergencias.claveDelTelefono, clave)))
+        .limit(1);
+      if (ya) return;
+    }
 
     const [turno] = await this.db
       .select({ vehicleId: driverShifts.vehicleId })
@@ -75,7 +86,7 @@ export class EmergenciasService {
           rideId: carrera?.id ?? null,
           lat: punto?.lat ?? null,
           lng: punto?.lng ?? null,
-          claveDelTelefono: datos.clave?.slice(0, 80) ?? null,
+          claveDelTelefono: clave ?? null,
           oprimidaAt: new Date(Date.now() - haceSeg * 1000),
         });
         await tx.update(drivers).set({ enEmergencia: true, updatedAt: new Date() }).where(eq(drivers.id, driverId));

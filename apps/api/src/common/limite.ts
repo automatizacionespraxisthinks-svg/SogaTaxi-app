@@ -11,10 +11,13 @@ export function rutaDeLimite(request: { url: string; routeOptions?: { url?: stri
   return request.routeOptions?.url || request.url;
 }
 
-/** Rutas donde se prueba una credencial, y el registro del cliente: crear cuentas en serie también se frena por IP. */
+/** El registro del cliente: crear cuentas en serie también se frena por IP. */
+const esRegistro = (url: string) => url.split('?')[0] === '/v1/cliente/registro';
+
+/** Rutas donde se prueba una credencial, y el registro del cliente. */
 export function esAcceso(url: string): boolean {
   const ruta = url.split('?')[0];
-  return ruta === '/v1/auth/driver' || ruta === '/v1/auth/session' || ruta === '/v1/cliente/registro';
+  return ruta === '/v1/auth/driver' || ruta === '/v1/auth/session' || esRegistro(url);
 }
 
 /**
@@ -64,6 +67,9 @@ export function claveDeLimite(peticion: {
   authorization?: string;
   cookie?: string;
 }): string {
+  // Aparte (24/12/2026): muchos clientes registrándose desde la red de un
+  // operador móvil no pueden dejar sin entrar a los conductores de esa red.
+  if (esRegistro(peticion.url)) return `registro:${peticion.ip}`;
   if (esAcceso(peticion.url)) return `acceso:${peticion.ip}`;
   if (peticion.apiKey) return `k:${sha256Hex(peticion.apiKey)}`;
   // Las posiciones cuentan aparte: no le quitan cupo a «Aceptar» ni a «Llegué».

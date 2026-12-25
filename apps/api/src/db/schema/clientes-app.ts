@@ -23,6 +23,8 @@ export const clientesApp = pgTable(
     /** La oficina lo bloqueó por pedidos falsos. */
     bloqueadoEn: timestamp('bloqueado_en', { withTimezone: true }),
     cerradoEn: timestamp('cerrado_en', { withTimezone: true }),
+    /** La última vez que abrió la aplicación, al día (24/12/2026). */
+    vistoEn: timestamp('visto_en', { withTimezone: true }),
     creadoEn: timestamp('creado_en', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

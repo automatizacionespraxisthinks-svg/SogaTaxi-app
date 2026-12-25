@@ -145,7 +145,7 @@ export class DriverGuard implements CanActivate {
         hasta
           ? // De tú, como el resto de la aplicación (03/12/2026). Las versiones
             // nuevas reconocen «Estás suspendido» y «Está suspendido».
-            `Estás suspendido hasta el ${finDeSuspension(hasta)}. A esa hora puedes volver a entrar; para cualquier duda, llama a la oficina.`
+            `Estás suspendido hasta el ${finDeSuspension(hasta)}; a esa hora puedes volver a entrar. Para cualquier duda, llama a la oficina.`
           : vencida
             ? `${AVISO_SESION_VENCIDA}. Entra de nuevo con tu cédula y tu código.`
             : 'Token inválido o dispositivo revocado',

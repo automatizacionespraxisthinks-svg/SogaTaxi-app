@@ -27,6 +27,8 @@ RUN pnpm --filter @tax/shared build && pnpm --filter @tax/admin build
 
 FROM nginx:1.29-alpine AS runtime
 COPY apps/admin/nginx.conf /etc/nginx/conf.d/default.conf
+# Con un error en la configuración no se publica: sigue la versión anterior (24/12/2026).
+RUN nginx -t
 COPY --from=build /app/apps/admin/dist /usr/share/nginx/html
 
 EXPOSE 80

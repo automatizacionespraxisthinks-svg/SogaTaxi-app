@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
+import { conexionDeTrabajador } from '../../redis/redis.module';
 import { AVISO_REENVIO_JOB, DISPATCH_QUEUE, DispatchService, EXPIRE_UNASSIGNED_JOB, type AvisoReenvioJob } from './dispatch.service';
 import { BARRIDO_DE_TURNOS_JOB, DespachoPorTurnosService, PASO_DE_TURNOS_JOB, type PasoDeTurnosJob } from './despacho-por-turnos.service';
 import { TurnosService } from '../fleet/turnos.service';
@@ -17,7 +18,7 @@ import { TurnosService } from '../fleet/turnos.service';
  * `auto-relaunch`) que queden en la cola al desplegar no hacen nada: sus
  * carreras las retoma el barrido de cada minuto.
  */
-@Processor(DISPATCH_QUEUE, { concurrency: 8 })
+@Processor(DISPATCH_QUEUE, { concurrency: 8, connection: conexionDeTrabajador() })
 export class DispatchProcessor extends WorkerHost {
   private readonly logger = new Logger(DispatchProcessor.name);
 

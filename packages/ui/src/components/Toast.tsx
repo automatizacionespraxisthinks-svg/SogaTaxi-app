@@ -78,7 +78,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
+      {/* `--avisos-abajo`: el alto de la barra fija de la página, para no taparla. */}
+      <div className="pointer-events-none fixed bottom-[calc(1rem+var(--avisos-abajo,0px))] right-4 z-[60] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
         <AnimatePresence initial={false}>
           {toasts.map((toast) => {
             const Icon = ICON[toast.tone];

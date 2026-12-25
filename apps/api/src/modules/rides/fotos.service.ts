@@ -1,12 +1,15 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { lookup } from 'node:dns/promises';
-import { BlockList, isIP } from 'node:net';
+import { type LookupAddress, lookup as buscarNombre } from 'node:dns';
+import { type IncomingMessage, request as pedirHttp } from 'node:http';
+import { request as pedirHttps } from 'node:https';
+import { BlockList, type LookupFunction, isIP } from 'node:net';
 import { loadEnv } from '../../config/env';
 import { eq } from 'drizzle-orm';
 import { DB, type Database } from '../../db/db.module';
 import { ridePhotos, rides } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { AuditService } from '../audit/audit.service';
+import { sinMetadatos } from './metadatos-de-foto';
 import type { Actor } from './rides.service';
 
 /** Una foto de WhatsApp pesa unos cientos de KB; 5 MB es el techo del §8.2. */
@@ -25,8 +28,11 @@ for (const [red, bits] of [
   ['127.0.0.0', 8],
   ['169.254.0.0', 16],
   ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
   ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
   ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
 ] as const) {
   PRIVADAS.addSubnet(red, bits, 'ipv4');
 }
@@ -35,6 +41,10 @@ for (const [red, bits] of [
   ['::1', 128],
   ['fc00::', 7],
   ['fe80::', 10],
+  ['ff00::', 8],
+  // Las que llevan una IPv4 por dentro: podrían ser una de las de arriba.
+  ['64:ff9b::', 96],
+  ['2002::', 16],
 ] as const) {
   PRIVADAS.addSubnet(red, bits, 'ipv6');
 }
@@ -46,40 +56,73 @@ export function esPrivada(direccion: string): boolean {
   return PRIVADAS.check(direccion, isIP(direccion) === 6 ? 'ipv6' : 'ipv4');
 }
 
-async function destinoPermitido(url: URL): Promise<void> {
+/** Si el servidor está en la lista (nulo: no hay lista, decide la dirección). */
+function enLaLista(host: string): boolean | null {
+  const permitidos = loadEnv().FOTO_HOSTS_PERMITIDOS;
+  if (permitidos.length === 0) return null;
+  return permitidos.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
+function destinoPermitido(url: URL): void {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     throw new AppError('VALIDATION_FAILED', 'El enlace de la foto tiene que ser http o https');
   }
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  const permitidos = loadEnv().FOTO_HOSTS_PERMITIDOS;
-  if (permitidos.length > 0) {
-    if (!permitidos.some((h) => host === h || host.endsWith(`.${h}`))) {
-      throw new AppError('VALIDATION_FAILED', 'Ese servidor no está entre los permitidos para fotos');
+  const permitido = enLaLista(host);
+  if (permitido === false) {
+    throw new AppError('VALIDATION_FAILED', 'Ese servidor no está entre los permitidos para fotos');
+  }
+  // Un nombre se comprueba al conectar (`resolverSinPrivadas`); una IP escrita, aquí.
+  if (permitido === null && isIP(host) && esPrivada(host)) throw destinoPrivado();
+}
+
+const destinoPrivado = () => new AppError('VALIDATION_FAILED', 'El enlace de la foto apunta a una dirección no permitida');
+
+/**
+ * Resuelve el nombre y rechaza las direcciones internas en el mismo paso en
+ * que se conecta (24/12/2026). Antes se resolvía dos veces, una para mirar y
+ * otra para descargar, y entre las dos el nombre podía pasar a apuntar a la
+ * red del servidor.
+ */
+export const resolverSinPrivadas: LookupFunction = (host, opciones, listo) => {
+  buscarNombre(host, { ...opciones, all: true }, (error, direcciones: LookupAddress[]) => {
+    if (error) return listo(error, '', 4);
+    if (direcciones.length === 0 || direcciones.some((d) => esPrivada(d.address))) {
+      return listo(destinoPrivado() as NodeJS.ErrnoException, '', 4);
     }
-    return;
-  }
-  const direcciones = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
-  if (direcciones.length === 0 || direcciones.some((d) => esPrivada(d.address))) {
-    throw new AppError('VALIDATION_FAILED', 'El enlace de la foto apunta a una dirección no permitida');
-  }
+    if (opciones.all) return listo(null, direcciones);
+    return listo(null, direcciones[0]!.address, direcciones[0]!.family);
+  });
+};
+
+function pedir(url: URL, plazo: AbortSignal): Promise<IncomingMessage> {
+  const sinLista = loadEnv().FOTO_HOSTS_PERMITIDOS.length === 0;
+  return new Promise((bien, mal) => {
+    const peticion = (url.protocol === 'https:' ? pedirHttps : pedirHttp)(
+      url,
+      { signal: plazo, agent: false, headers: { accept: 'image/*,*/*;q=0.5', 'user-agent': 'SOGATAXI' }, ...(sinLista ? { lookup: resolverSinPrivadas } : {}) },
+      bien,
+    );
+    peticion.on('error', mal);
+    peticion.end();
+  });
 }
 
 /** Lee el cuerpo hasta `tope` bytes; si lo pasa, corta la descarga y devuelve nulo. */
-async function leerConTope(respuesta: Response, tope: number): Promise<Buffer | null> {
-  if (Number(respuesta.headers.get('content-length') ?? 0) > tope) return null;
-  if (!respuesta.body) return Buffer.alloc(0);
-  const lector = respuesta.body.getReader();
-  const partes: Uint8Array[] = [];
+async function leerConTope(respuesta: IncomingMessage, tope: number): Promise<Buffer | null> {
+  if (Number(respuesta.headers['content-length'] ?? 0) > tope) {
+    respuesta.destroy();
+    return null;
+  }
+  const partes: Buffer[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await lector.read();
-    if (done) break;
-    total += value.byteLength;
+  for await (const parte of respuesta as AsyncIterable<Buffer>) {
+    total += parte.byteLength;
     if (total > tope) {
-      await lector.cancel();
+      respuesta.destroy();
       return null;
     }
-    partes.push(value);
+    partes.push(parte);
   }
   return Buffer.concat(partes);
 }
@@ -116,10 +159,7 @@ export class FotosService {
     @Inject(AuditService) private readonly audit: AuditService,
   ) {
     /*
-     * Sin lista de servidores, cualquier enlace público vale y la única
-     * defensa es mirar a qué IP resuelve el nombre. Eso tiene una rendija:
-     * entre esa comprobación y la descarga el DNS puede cambiar a una
-     * dirección interna. Con la lista no se resuelve nada ajeno. No se obliga
+     * Sin lista de servidores, cualquier enlace público vale. No se obliga
      * para no dejar sin arrancar una instalación que hoy funciona, pero se
      * avisa en cada arranque.
      */
@@ -144,6 +184,8 @@ export class FotosService {
     }
     const mimeType = tipoDeImagen(bytes);
     if (!mimeType) throw new AppError('VALIDATION_FAILED', 'No es una foto JPEG, PNG ni WebP');
+    // Sin el GPS, la fecha ni el teléfono con que se tomó (24/12/2026).
+    bytes = sinMetadatos(bytes, mimeType);
 
     return this.db.transaction(async (tx) => {
       const [ride] = await tx
@@ -196,17 +238,18 @@ export class FotosService {
      */
     const plazo = AbortSignal.timeout(TIEMPO_DESCARGA_MS);
     let url = new URL(enlace);
-    let respuesta: Response | undefined;
+    let respuesta: IncomingMessage | undefined;
     try {
       for (let salto = 0; salto <= MAX_REDIRECCIONES; salto++) {
-        await destinoPermitido(url);
-        respuesta = await fetch(url, { redirect: 'manual', signal: plazo });
-        const destino = respuesta.headers.get('location');
-        if (respuesta.status >= 300 && respuesta.status < 400 && destino) {
+        destinoPermitido(url);
+        const una = await pedir(url, plazo);
+        const destino = una.headers.location;
+        if (una.statusCode! >= 300 && una.statusCode! < 400 && destino) {
+          una.destroy();
           url = new URL(destino, url);
-          respuesta = undefined;
           continue;
         }
+        respuesta = una;
         break;
       }
     } catch (error) {
@@ -215,11 +258,15 @@ export class FotosService {
       throw new AppError('VALIDATION_FAILED', 'No se pudo descargar la foto del enlace');
     }
     if (!respuesta) throw new AppError('VALIDATION_FAILED', 'El enlace de la foto redirige demasiadas veces');
-    if (!respuesta.ok) {
-      throw new AppError('VALIDATION_FAILED', `El enlace de la foto respondió HTTP ${respuesta.status}`);
+    if (respuesta.statusCode! < 200 || respuesta.statusCode! >= 300) {
+      respuesta.destroy();
+      throw new AppError('VALIDATION_FAILED', `El enlace de la foto respondió HTTP ${respuesta.statusCode}`);
     }
 
-    const contenido = await leerConTope(respuesta, MAX_FOTO_BYTES);
+    const contenido = await leerConTope(respuesta, MAX_FOTO_BYTES).catch((error: unknown) => {
+      this.logger.warn({ rideId, err: error }, 'Se cortó la descarga de la foto del lugar');
+      throw new AppError('VALIDATION_FAILED', 'No se pudo descargar la foto del enlace');
+    });
     if (!contenido) {
       throw new AppError('VALIDATION_FAILED', `La foto pesa más de ${MAX_FOTO_BYTES / 1024 / 1024} MB`);
     }

@@ -97,11 +97,13 @@ export function Operacion() {
           // Las de prueba no cuentan: son del equipo, no de clientes. Las
           // reservas hechas hoy para otro día tampoco (03/12/2026): no son
           // trabajo de hoy.
-          hint={`${
+          // El listado en vivo trae las 300 últimas: en un día de más, manda el informe (24/12/2026).
+          hint={`${Math.max(
             rides.filter(
               (r) => esDeHoy(r.createdAt) && !r.customerEsPrueba && (!r.scheduledFor || esDeHoy(r.scheduledFor)),
-            ).length
-          } pedidas hoy`}
+            ).length,
+            rides.length >= 300 ? (hoy?.carreras ?? 0) : 0,
+          )} pedidas hoy`}
         />
         <Stat
           label="Sin asignar"

@@ -238,7 +238,12 @@ export function Bitacora() {
         <span className="flex items-center gap-1.5">
           <Fingerprint className="size-3.5" />
           {verificacion.data ? (
-            verificacion.data.ok ? (
+            verificacion.data.ok && verificacion.data.sinClave ? (
+              <strong className="text-danger">
+                La cadena está completa, pero {verificacion.data.sinClave.cuantas} filas (de la {verificacion.data.sinClave.desdeSeq} a la{' '}
+                {verificacion.data.sinClave.hastaSeq}) no llevan la firma de la aplicación. Es normal solo si en esos días se volvió a una versión anterior.
+              </strong>
+            ) : verificacion.data.ok ? (
               <span className="font-medium text-ink">Nadie ha alterado la bitácora: la cadena está completa.</span>
             ) : (
               <strong className="text-danger">La cadena se rompe en la fila {verificacion.data.brokenAtSeq}: alguien la tocó.</strong>

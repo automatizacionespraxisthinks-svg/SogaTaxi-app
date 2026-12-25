@@ -23,9 +23,12 @@ import { AppError } from '../../common/problem';
 import { loadEnv } from '../../config/env';
 import { DB, type Database } from '../../db/db.module';
 import { clientesApp, customers, drivers, places, rides, vehicles, wahaSessions } from '../../db/schema';
+import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { contar } from '../../redis/contar';
 import { REDIS, redisKeys } from '../../redis/redis.module';
 import { AuditService } from '../audit/audit.service';
 import { FleetService } from '../fleet/fleet.service';
+import { cupoDeGoogle } from '../pricing/geocoding.service';
 import { BarriosService } from '../pricing/barrios.service';
 import { TrayectosService } from '../pricing/trayectos.service';
 import { RidesService, type Actor } from '../rides/rides.service';
@@ -39,6 +42,24 @@ const PEDIDOS_POR_HORA = 10;
 const CANCELACIONES_EN_DOS_HORAS = 8;
 /** Consultas de direcciones al día de un celular: cada una puede costar una consulta a Google. */
 const CONSULTAS_POR_DIA = 100;
+/*
+ * Topes por red y de toda la aplicación (24/12/2026). Los de arriba son por
+ * cuenta, y registrarse no pide nada: con cuentas en serie se saltaban. Van
+ * holgados, porque los operadores móviles sacan a muchos por la misma dirección.
+ */
+const REGISTROS_POR_HORA_Y_RED = 200;
+const CONSULTAS_POR_DIA_Y_RED = 500;
+/**
+ * Taxis de la aplicación buscando a la vez, pedidos en la última media hora.
+ * Pasado esto, se avisa a la oficina y no entran más. Los más viejos no
+ * cuentan: uno que nadie atendió sigue abierto hasta que la oficina lo cierre.
+ */
+const BUSCANDO_A_LA_VEZ = 40;
+const VENTANA_DE_AVALANCHA_MIN = 30;
+/** Taxis (no pedidos) de una misma red en esa media hora: una sola no llena el tope de todos. */
+const TAXIS_POR_RED = 60;
+const llena = () =>
+  new AppError('RATE_LIMITED', 'En este momento hay muchos pedidos. Espere unos minutos, o pida su taxi por WhatsApp.');
 /** Cuánto tiempo después de terminado sigue abriendo el enlace compartido. */
 const ENLACE_VIGENTE_MS = 2 * 3600_000;
 
@@ -83,11 +104,15 @@ export class ClienteService {
     private readonly trayectos: TrayectosService,
     private readonly barrios: BarriosService,
     private readonly audit: AuditService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   /* ------------------------------------------------------------- cuenta */
 
-  async registrar(datos: z.output<typeof registroDelClienteSchema>): Promise<{ token: string; cuenta: CuentaDelCliente }> {
+  async registrar(datos: z.output<typeof registroDelClienteSchema>, ip: string): Promise<{ token: string; cuenta: CuentaDelCliente }> {
+    if (!(await this.cabe('registros-red', ip, REGISTROS_POR_HORA_Y_RED, 3600))) {
+      throw new AppError('RATE_LIMITED', 'Hay muchos registros seguidos desde esta red. Espere un rato, o pida su taxi por WhatsApp.');
+    }
     // El bloqueo sigue a la instalación: cerrar sesión y registrarse otra vez no lo quita.
     const [bloqueada] = await this.db
       .select({ en: clientesApp.bloqueadoEn })
@@ -125,6 +150,8 @@ export class ClienteService {
   }
 
   async cerrarSesion(id: string): Promise<void> {
+    // Registrarse otra vez es otra cuenta: el taxi que viene quedaba sin poder verse ni cancelarse (24/12/2026).
+    if (await this.tieneTaxi(id)) throw new AppError('VALIDATION_FAILED', 'Tiene un taxi en curso. Cuando termine, puede cerrar la sesión.');
     await this.db.update(clientesApp).set({ cerradoEn: new Date(), pushSubscription: null }).where(eq(clientesApp.id, id));
   }
 
@@ -135,12 +162,7 @@ export class ClienteService {
    * oficina (`TitularesService.suprimir`), que sí confirma quién lo pide.
    */
   async borrarCuenta(cliente: ClientePrincipal): Promise<void> {
-    const [viva] = await this.db
-      .select({ id: rides.id })
-      .from(rides)
-      .where(and(eq(rides.clienteAppId, cliente.id), inArray(rides.status, OPEN_RIDE_STATUSES)))
-      .limit(1);
-    if (viva) throw new AppError('VALIDATION_FAILED', 'Tiene un taxi en curso. Cuando termine, puede borrar su cuenta.');
+    if (await this.tieneTaxi(cliente.id)) throw new AppError('VALIDATION_FAILED', 'Tiene un taxi en curso. Cuando termine, puede borrar su cuenta.');
     if (cliente.bloqueado) {
       // Sin sus datos, pero la fila sigue sosteniendo el bloqueo de ese celular.
       await this.db.update(rides).set({ clienteAppId: null }).where(eq(rides.clienteAppId, cliente.id));
@@ -160,7 +182,7 @@ export class ClienteService {
   /* -------------------------------------------------------- direcciones */
 
   /** Sitios del catálogo, barrios y direcciones que coinciden con lo que escribe. */
-  async buscar(cliente: ClientePrincipal, texto: string): Promise<LugarEncontrado[]> {
+  async buscar(cliente: ClientePrincipal, texto: string, ip: string): Promise<LugarEncontrado[]> {
     const palabras = normalizarParaBuscar(texto).split(' ').filter(Boolean);
     if (palabras.length === 0) return [];
     const catalogo = await this.db
@@ -190,13 +212,18 @@ export class ClienteService {
     // Una dirección, o un sitio que no está en el catálogo: el mismo buscador de «Nueva carrera».
     if (
       (/\d/.test(texto) || hallados.length === 0) &&
-      texto.length >= 5 &&
-      (await this.cabe('consultas', cliente.id, CONSULTAS_POR_DIA, 86_400))
+      texto.length >= 5
     ) {
-      const hallada = await this.rides.ubicarParaLaOficina(texto);
+      const hallada = await cupoDeGoogle.run(this.cupo(cliente.id, ip), () => this.rides.ubicarParaLaOficina(texto));
       if (hallada) {
         const barrio = this.barrios.barrioDe(hallada.point);
-        hallados.unshift({ nombre: texto, detalle: barrio ? `Barrio ${barrio}` : null, punto: hallada.point });
+        hallados.unshift({
+          nombre: texto,
+          detalle: hallada.aproximado ? 'Mueva el mapa hasta el punto exacto' : barrio ? `Barrio ${barrio}` : null,
+          punto: hallada.point,
+          // No es la puerta (24/12/2026): sin esto entraba como exacta y el taxi iba a otro lado.
+          ...(hallada.aproximado ? { aproximado: true } : {}),
+        });
       }
     }
     return hallados;
@@ -206,10 +233,13 @@ export class ClienteService {
   async direccionDe(
     cliente: ClientePrincipal,
     punto: Point,
+    ip: string,
   ): Promise<{ direccion: string | null; barrio: string | null; fuera: string | null }> {
     const barrio = this.barrios.barrioDe(punto);
-    if (!(await this.cabe('consultas', cliente.id, CONSULTAS_POR_DIA, 86_400))) return { direccion: null, barrio, fuera: null };
-    return { barrio, ...(await this.rides.direccionParaLaOficina(punto)) };
+    const { direccion, fuera, seguro } = await cupoDeGoogle.run(this.cupo(cliente.id, ip), () => this.rides.direccionParaLaOficina(punto));
+    // Sin cupo de Google no se sabe en qué municipio queda: no se le dice que
+    // hasta allá no se llega. Al pedirlo se vuelve a comprobar.
+    return { barrio, direccion, fuera: seguro ? fuera : null };
   }
 
   /* ------------------------------------------------------------- viajes */
@@ -228,11 +258,23 @@ export class ClienteService {
           sql`${rides.finishedAt} > now() - interval '2 hours'`,
         ),
       );
-    if (
-      (canceladas?.n ?? 0) >= CANCELACIONES_EN_DOS_HORAS ||
-      !(await this.cabe('pedidos', cliente.id, PEDIDOS_POR_HORA, 3600))
-    ) {
-      throw new AppError('RATE_LIMITED', 'Ha pedido o cancelado muchos taxis seguidos. Para pedir otro, comuníquese con la oficina.');
+    const muchos = () =>
+      new AppError('RATE_LIMITED', 'Ha pedido o cancelado muchos taxis seguidos. Para pedir otro, comuníquese con la oficina.');
+    if ((canceladas?.n ?? 0) >= CANCELACIONES_EN_DOS_HORAS) throw muchos();
+
+    // Antes de contarle el pedido: volver a tocar mientras pasa no gasta su cupo.
+    await this.frenarAvalancha(pedido.cantidad);
+    // Por red puede no ser culpa de quien pide: se le dice lo mismo que en una avalancha.
+    // Lo que no llega a ser un taxi no gasta el cupo de los demás de esa red.
+    const contarEnLaRed = (taxis: number) => this.cabe('taxis-red', ip, TAXIS_POR_RED, VENTANA_DE_AVALANCHA_MIN * 60, taxis);
+    if (!(await contarEnLaRed(pedido.cantidad))) {
+      await contarEnLaRed(-pedido.cantidad);
+      throw llena();
+    }
+    // El suyo, de último (24/12/2026): que su red estuviera llena no le gasta el cupo.
+    if (!(await this.cabe('pedidos', cliente.id, PEDIDOS_POR_HORA, 3600))) {
+      await contarEnLaRed(-pedido.cantidad);
+      throw muchos();
     }
 
     /*
@@ -241,13 +283,14 @@ export class ClienteService {
      * conductor pregunte por quien sí está esperando.
      */
     const [conocido] = await this.db
-      .select({ nombre: customers.name })
+      .select({ nombre: customers.name, autorizo: customers.consentVersion })
       .from(customers)
       .where(eq(customers.phone, cliente.celular))
       .limit(1);
     const otroNombre = conocido?.nombre && normalizarParaBuscar(conocido.nombre) !== normalizarParaBuscar(cliente.nombre);
 
-    await this.rides.create(
+    await this.rides
+      .create(
       {
         customerPhone: cliente.celular,
         ...(conocido?.nombre ? {} : { customerName: cliente.nombre }),
@@ -261,12 +304,53 @@ export class ClienteService {
         servicio: pedido.servicio,
         line: LINEA_APLICACION,
         notes: otroNombre ? `Lo espera ${cliente.nombre}.` : undefined,
-        consent: { version: 'app-2026-12', channel: 'aplicacion' },
+        // La autorización que ya dio por otro medio no se reemplaza: aquí
+        // nadie comprobó que el número sea suyo.
+        ...(conocido?.autorizo ? {} : { consent: { version: 'app-2026-12', channel: 'aplicacion' } }),
       },
       this.actor(cliente, ip),
       { clienteAppId: cliente.id },
-    );
+      )
+      .catch(async (error: unknown) => {
+        await contarEnLaRed(-pedido.cantidad);
+        return this.explicarCupo(error, cliente);
+      });
     return this.viajes(cliente, true);
+  }
+
+  /**
+   * El cupo es del número, y el número no está comprobado (24/12/2026). Si lo
+   * que lo llena no se pidió desde aquí, no se le dice: era una forma de
+   * averiguar si otra persona tiene un taxi en este momento.
+   */
+  private async explicarCupo(error: unknown, cliente: ClientePrincipal): Promise<never> {
+    if (error instanceof AppError && (error.code === 'RIDE_ALREADY_ACTIVE' || error.code === 'MAX_ACTIVE_RIDES')) {
+      if (!(await this.tieneTaxi(cliente.id))) throw new AppError('VALIDATION_FAILED', 'No se pudo pedir el taxi por la aplicación. Escriba o llame a la oficina y con gusto le ayudan.');
+    }
+    throw error;
+  }
+
+  /** Pedidos falsos en masa: que no saquen a toda la flota a la calle. */
+  private async frenarAvalancha(cantidad: number): Promise<void> {
+    const [van] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(rides)
+      .where(
+        and(
+          isNotNull(rides.clienteAppId),
+          inArray(rides.status, ['PENDING', 'NOTIFIED', 'UNASSIGNED']),
+          sql`${rides.createdAt} > now() - make_interval(mins => ${VENTANA_DE_AVALANCHA_MIN})`,
+        ),
+      );
+    if ((van?.n ?? 0) + cantidad <= BUSCANDO_A_LA_VEZ) return;
+    this.logger.warn({ buscando: van?.n }, 'Demasiados pedidos a la vez por la aplicación del cliente: no entran más por ahora');
+    if (await this.cabe('avalancha', 'aviso', 1, 600)) {
+      this.realtime.alertOffice({
+        kind: 'app_cliente_llena',
+        message: `Hay ${van?.n} taxis buscando pedidos por la aplicación del cliente. Revise que no sean falsos: por ahora no entran más por ahí.`,
+      });
+    }
+    throw llena();
   }
 
   /** Los viajes pedidos desde este celular. `vivos`: solo los abiertos y los que acaban de cerrarse. */
@@ -357,6 +441,15 @@ export class ClienteService {
 
   /* --------------------------------------------------------- por dentro */
 
+  private async tieneTaxi(clienteAppId: string): Promise<boolean> {
+    const [viva] = await this.db
+      .select({ id: rides.id })
+      .from(rides)
+      .where(and(eq(rides.clienteAppId, clienteAppId), inArray(rides.status, OPEN_RIDE_STATUSES)))
+      .limit(1);
+    return Boolean(viva);
+  }
+
   private consulta() {
     return this.db
       .select(CAMPOS)
@@ -402,13 +495,20 @@ export class ClienteService {
     return { kind: 'customer', name: 'Aplicación', id: cliente.id, role: 'aplicación', ip };
   }
 
+  /** Lo que se pregunta antes de cada llamada a Google: por celular, por red y de toda la aplicación al día. */
+  private cupo(id: string, ip: string): () => Promise<boolean> {
+    return async () =>
+      (await this.cabe('consultas', id, CONSULTAS_POR_DIA, 86_400)) &&
+      (await this.cabe('consultas-red', ip, CONSULTAS_POR_DIA_Y_RED, 86_400)) &&
+      (await this.cabe('consultas', 'todas', this.env.APP_CLIENTE_CONSULTAS_DIA, 86_400));
+  }
+
   /** Cuenta un uso y dice si todavía cabe. Sin Redis no se frena a nadie. */
-  private async cabe(que: string, id: string, tope: number, segundos: number): Promise<boolean> {
+  private async cabe(que: string, id: string, tope: number, segundos: number, cuantos = 1): Promise<boolean> {
     try {
-      const clave = redisKeys.clienteTope(que, id);
-      const van = await this.redis.incr(clave);
-      if (van === 1) await this.redis.expire(clave, segundos);
-      return van <= tope;
+      // Resumido: una dirección de internet no queda escrita en Redis.
+      const clave = redisKeys.clienteTope(que, sha256Hex(id).slice(0, 32));
+      return (await contar(this.redis, clave, segundos, cuantos)) <= tope;
     } catch (error) {
       this.logger.warn({ err: error }, 'No se pudo contar el uso de la aplicación del cliente');
       return true;

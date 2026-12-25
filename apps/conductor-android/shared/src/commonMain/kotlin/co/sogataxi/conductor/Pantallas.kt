@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -87,6 +89,7 @@ private fun CasillasDelCodigo(valor: String, alCambiar: (String) -> Unit) {
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Characters,
             keyboardType = KeyboardType.Ascii,
+            imeAction = ImeAction.Done,
         ),
         decorationBox = { _ ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -131,13 +134,15 @@ fun PantallaAcceso() {
             OutlinedTextField(
                 value = api, onValueChange = { api = it }, label = { Text("Dirección de la API (pruebas)") },
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), colors = coloresDeCampo(),
             )
         }
         OutlinedTextField(
             value = codigo, onValueChange = { codigo = it.trim() }, label = { Text("Cédula") },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            // «Siguiente» pasa a las casillas del código, que el teclado tapa en un celular pequeño (24/12/2026).
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+            colors = coloresDeCampo(),
         )
         Text("Código de acceso", color = Marca.tinta, fontWeight = FontWeight.Medium)
         CasillasDelCodigo(pin) { pin = it }
@@ -172,7 +177,23 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var enviando by remember { mutableStateOf(false) }
     var refresco by remember { mutableIntStateOf(0) }
-    val pedirPermisos = rememberPedirPermisos { refresco++ }
+    fun abrir() {
+        enviando = true
+        error = null
+        escena.launch {
+            error = Sesion.abrirTurno(placa)
+            if (error == null) alAbrir()
+            enviando = false
+        }
+    }
+    // Tocó «Iniciar turno» y salió el aviso de ubicación: al aceptarlo, sigue solo.
+    var abrirDespues by remember { mutableStateOf(false) }
+    val pedirPermisos = rememberPedirPermisos {
+        refresco++
+        val seguir = abrirDespues && !plataforma.faltaElAvisoDeUbicacion() && plataforma.tieneUbicacionSiempre()
+        abrirDespues = false
+        if (seguir && !enviando) abrir()
+    }
     // Al volver de Ajustes, el chequeo muestra lo que se acaba de conceder.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresco++ }
     // Una versión que ya no se entiende con la oficina no abre turno.
@@ -188,6 +209,12 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
         }
         return
     }
+    // Para qué sirve la campana, una vez por conductor (24/12/2026).
+    var porExplicar by remember { mutableStateOf(campanaPorExplicar()) }
+    if (porExplicar) {
+        ExplicarCampana { porExplicar = false }
+        return
+    }
 
     Columna {
         Text("Fuera de turno", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Marca.tinta)
@@ -199,6 +226,8 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
         OutlinedTextField(
             value = placa, onValueChange = { placa = it.uppercase().filter(Char::isLetterOrDigit).take(10) },
             label = { Text("Placa del vehículo de hoy") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
+            colors = coloresDeCampo(),
         )
         error?.let { Text(it, color = Marca.rojo) }
         if (hayQueActualizar) {
@@ -206,6 +235,7 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
         }
         // Fuera de turno llegan los papeles de todos sus carros; el servidor solo mira el elegido.
         val bloqueado = sesion.documentos.any { it.bloquea && (it.placa == null || it.placa.equals(placa, ignoreCase = true)) }
+        if (placa.length < 5) Text("Escoge o escribe la placa para iniciar turno.", color = Marca.tinta, fontSize = 16.sp)
         BotonGrande("Iniciar turno", habilitado = !enviando && placa.length >= 5 && !hayQueActualizar && !bloqueado, verde = true) {
             if (!plataforma.tienePermisoDeUbicacion()) {
                 error = "Primero permite la ubicación (arriba)."
@@ -216,13 +246,13 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
                 pedirPermisos()
                 return@BotonGrande
             }
-            enviando = true
-            error = null
-            escena.launch {
-                error = Sesion.abrirTurno(placa)
-                if (error == null) alAbrir()
-                enviando = false
+            if (plataforma.faltaElAvisoDeUbicacion()) {
+                error = null
+                abrirDespues = true
+                pedirPermisos()
+                return@BotonGrande
             }
+            abrir()
         }
         Text(
             "El GPS solo se registra con el turno abierto. Al cerrarlo deja de enviarse tu posición.",
@@ -246,19 +276,44 @@ fun PantallaFueraDeTurno(sesion: EstadoSesion, alAbrir: () -> Unit) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlacasPermitidas(elegida: String, alElegir: (String) -> Unit) {
+fun PlacasPermitidas(elegida: String, avisar: Boolean = false, actual: String? = null, alElegir: (String) -> Unit) {
     var placas by remember { mutableStateOf<List<Pair<String, String?>>>(emptyList()) }
-    LaunchedEffect(Unit) {
-        runCatching {
+    var intento by remember { mutableIntStateOf(0) }
+    var cargando by remember { mutableStateOf(true) }
+    var fallo by remember { mutableStateOf(false) }
+    // La de ahora: pudo escribirla mientras llegaba la lista.
+    val yaElegida by rememberUpdatedState(elegida)
+    LaunchedEffect(intento) {
+        cargando = true
+        fallo = runCatching {
             val lista = Api.get("/v1/driver/vehicles") as JsonArray
             placas = lista.mapNotNull { elemento ->
                 val v = elemento as? JsonObject ?: return@mapNotNull null
                 val placa = v.texto("plate") ?: return@mapNotNull null
                 placa to v.texto("interno")
             }
-        }
+        }.isFailure
+        // Con un solo carro no hay nada que escoger (24/12/2026): antes «Iniciar turno» salía gris sin decir por qué.
+        if (!avisar && placas.size == 1 && yaElegida.isEmpty()) alElegir(placas[0].first)
+        cargando = false
     }
-    if (placas.isEmpty()) return
+    if (placas.isEmpty()) {
+        // Donde no hay otra forma de escribir la placa (24/12/2026): antes, sin
+        // señal, «Cambiar de carro» salía vacía y sin decir por qué.
+        if (avisar && !cargando) {
+            Text(
+                if (fallo) "No se pudieron traer tus carros. Revisa la señal." else "No tienes carros asignados. Llama a la oficina.",
+                color = Marca.tinta, fontSize = 17.sp, lineHeight = 22.sp,
+            )
+            BotonSecundario("Intentar de nuevo") { intento++ }
+        }
+        return
+    }
+    // Cambiando de carro, sin otro al cual pasarse (24/12/2026): se dice, en vez de un botón gris.
+    if (actual != null && placas.all { it.first == actual }) {
+        Text("No tienes otro carro asignado. Si vas a manejar otro, llama a la oficina.", color = Marca.tinta, fontSize = 17.sp, lineHeight = 22.sp)
+        return
+    }
     Text("Tus vehículos", color = Marca.apagado, fontSize = 14.sp)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         placas.forEach { (placa, interno) ->
@@ -292,7 +347,7 @@ private fun CambiarConductor() {
     }
     // Antes cerraba la sesión de una vez; ahora pregunta, como en el menú ☰.
     Column(
-        Modifier.fillMaxWidth().background(Marca.superficie, RoundedCornerShape(14.dp)).padding(16.dp),
+        Modifier.aLaVista().fillMaxWidth().background(Marca.superficie, RoundedCornerShape(14.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("¿Cambiar de conductor?", color = Marca.tinta, fontSize = 19.sp, fontWeight = FontWeight.Bold)
@@ -370,7 +425,11 @@ private fun PrincipalEnTurno(sesion: EstadoSesion) {
     var error by remember { mutableStateOf<String?>(null) }
     var enviando by remember { mutableStateOf(false) }
     var refresco by remember { mutableIntStateOf(0) }
-    val pedirPermisos = rememberPedirPermisos { refresco++ }
+    val pedirPermisos = rememberPedirPermisos {
+        refresco++
+        // Dado el permiso, el GPS arranca ya, sin tener que salir y volver.
+        alinearTurno(Sesion.flujo.value.faseDelTurno, Diagnostico.flujo.value.turnoDesde != null)
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresco++ }
 
     /*
@@ -404,7 +463,9 @@ private fun PrincipalEnTurno(sesion: EstadoSesion) {
             delay(5_000)
         }
     }
-    val sinPermiso = remember(refresco) { !plataforma.tienePermisoDeUbicacion() } && esperando
+    val sinPermiso = remember(refresco, diag.turnoDesde) {
+        !plataforma.tienePermisoDeUbicacion() || (plataforma.faltaElAvisoDeUbicacion() && diag.turnoDesde == null)
+    } && esperando
     val ultimaSenal = maxOf(diag.ultimaLectura ?: 0L, sesion.turnoDesde ?: 0L, arranqueEn)
     val sinSenal = !sinPermiso && esperando && ahora - ultimaSenal > SIN_SENAL_MS
     var rojoCerrado by remember { mutableStateOf(false) }
@@ -456,7 +517,8 @@ private fun PrincipalEnTurno(sesion: EstadoSesion) {
                             Column(Modifier.weight(1f)) {
                                 Text("No llega tu ubicación", color = Marca.tinta, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "Revisa que el GPS esté encendido y que tengas señal. Si sigue así 20 minutos, el turno se cierra solo.",
+                                    "Revisa que el GPS esté encendido y que tengas señal. " +
+                                        (sesion.minutosSinUbicacion?.let { "Si sigue así $it minutos, el turno se cierra solo." } ?: "Si sigue así, el turno se cierra solo."),
                                     color = Marca.tinta, fontSize = 15.sp, lineHeight = 20.sp,
                                 )
                             }
@@ -607,7 +669,9 @@ fun PantallaResumen(sesion: EstadoSesion) {
 @Composable
 fun Columna(contenido: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(20.dp),
+        // El teclado encoge la zona que se desliza (24/12/2026): por dentro, el campo
+        // quedaba escondido detrás y no se veía lo que se escribía.
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) { contenido() }
 }
@@ -637,13 +701,13 @@ fun BotonGrande(texto: String, habilitado: Boolean = true, verde: Boolean = fals
     Button(
         onClick = alPulsar,
         enabled = habilitado,
-        modifier = Modifier.fillMaxWidth().height(if (verde) 76.dp else 64.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (verde) 76.dp else 64.dp),
         colors = if (verde) {
             ButtonDefaults.buttonColors(containerColor = Marca.disponible, contentColor = Color.White)
         } else {
             ButtonDefaults.buttonColors(containerColor = Marca.amarillo, contentColor = Marca.tinta)
         },
-    ) { Text(texto, fontSize = if (verde) 24.sp else 20.sp, fontWeight = FontWeight.Bold) }
+    ) { Text(texto, fontSize = if (verde) 24.sp else 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
 }
 
 /**
@@ -690,8 +754,8 @@ fun BotonSecundario(texto: String, habilitado: Boolean = true, alPulsar: () -> U
     OutlinedButton(
         onClick = alPulsar,
         enabled = habilitado,
-        modifier = Modifier.fillMaxWidth().height(56.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.5.dp, if (habilitado) Marca.tinta else Marca.linea),
-    ) { Text(texto, color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+    ) { Text(texto, color = Marca.tinta, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
 }

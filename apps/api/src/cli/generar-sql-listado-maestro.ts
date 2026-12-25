@@ -122,9 +122,8 @@ end $$;
 
 -- La huella de la cédula: HMAC-SHA256 con la ENCRYPTION_KEY, el mismo cálculo
 -- que hace la API, para que reconozca a estas personas en cargas futuras.
-create function pg_temp.huella(cedula text) returns text language plpgsql as $$
+create function pg_temp.hmac(clave bytea, dato text) returns bytea language plpgsql as $$
 declare
-  clave bytea := decode(current_setting('tax.clave'), 'hex');
   bloque bytea := clave || decode(repeat('00', 64 - length(clave)), 'hex');
   ipad bytea := bloque;
   opad bytea := bloque;
@@ -133,8 +132,11 @@ begin
     ipad := set_byte(ipad, i, get_byte(bloque, i) # 54);
     opad := set_byte(opad, i, get_byte(bloque, i) # 92);
   end loop;
-  return encode(sha256(opad || sha256(ipad || convert_to('documento:' || cedula, 'UTF8'))), 'hex');
+  return sha256(opad || sha256(ipad || convert_to(dato, 'UTF8')));
 end $$;
+create function pg_temp.huella(cedula text) returns text language sql as $$
+  select encode(pg_temp.hmac(decode(current_setting('tax.clave'), 'hex'), 'documento:' || cedula), 'hex')
+$$;
 
 /* ------------------------------------------------------------- los datos --- */
 
@@ -165,6 +167,16 @@ ${[...personas.values()]
   .join(',\n')};
 
 update carga_personas set huella = pg_temp.huella(cedula);
+
+-- Si en la base hay conductores con cédula y ninguno coincide con el Excel, la
+-- clave pegada es otra: se para antes de escribir nada.
+do $$
+begin
+  if exists (select 1 from drivers where document_hash is not null)
+     and not exists (select 1 from drivers d join carga_personas p on p.huella = d.document_hash) then
+    raise exception 'Ningún conductor de la base coincide con el Excel: revisa que la ENCRYPTION_KEY sea la de tax-api';
+  end if;
+end $$;
 
 create temp table carga_vinculos (interno text not null, cedula text not null, rol text not null) on commit drop;
 
@@ -307,8 +319,8 @@ insert into carga_informe select 7, 'Vínculos nuevos', count(*) from nuevos;
 /* --------------------------------------------------------------- la bitácora --- */
 
 -- Una entrada con lo que hizo la carga: números, ni cédulas ni PIN. La cadena
--- de la bitácora es un hash de cada fila con la anterior; se calcula igual que
--- la API, con las claves en el orden en que las guarda jsonb (por largo).
+-- de la bitácora es un sello de cada fila con la anterior; se calcula igual que
+-- la API (selloConClave), con las claves en el orden en que las guarda jsonb.
 do $$
 declare
   previo text;
@@ -328,7 +340,11 @@ begin
   );
   insert into audit_log (actor_name, role, action, entity, entity_id, before, after, at, prev_hash, hash)
   values ('Carga del listado maestro (SQL)', 'sistema', 'Cargó el listado maestro', 'drivers', '${archivo}',
-          null, (texto::jsonb) -> 'after', momento, previo, encode(sha256(convert_to(texto, 'UTF8')), 'hex'));
+          null, (texto::jsonb) -> 'after', momento, previo,
+          '2.' || encode(pg_temp.hmac(
+            pg_temp.hmac(decode(current_setting('tax.clave'), 'hex'), 'bitacora'),
+            '["' || encode(sha256(convert_to(texto, 'UTF8')), 'hex') || '",null,null]'
+          ), 'hex'));
 end $$;
 
 /* ---------------------------------------------------------------- resultados --- */

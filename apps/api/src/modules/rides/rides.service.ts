@@ -49,7 +49,7 @@ import { CatalogoService } from '../pricing/catalogo.service';
 import { DispatchService, type RevisionDeCambio } from '../dispatch/dispatch.service';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { contiene, patronDeBusqueda } from '../../common/buscar';
-import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { RealtimeGateway, restan } from '../../realtime/realtime.gateway';
 import { PushService } from '../push/push.service';
 import { enmascarar } from './titulares.service';
 import { FotosService } from './fotos.service';
@@ -80,6 +80,34 @@ const CARRERA_CON_RONDAS_DEL_INTENTO = {
       from jsonb_array_elements(${rides.waveLog}) with ordinality as t(e, i)
      where coalesce((t.e->>'intento')::int, ${rides.intentoDespacho}) = ${rides.intentoDespacho}
   )`.as('wave_log'),
+};
+
+/**
+ * Lo que recibe el conductor de una carrera que todavía no acepta
+ * (24/12/2026): lo mismo que la oferta del socket. Antes iba la fila entera,
+ * con las notas, donde a veces va el nombre de quien espera.
+ */
+const LO_QUE_VE_EN_LA_OFERTA = {
+  id: rides.id,
+  code: rides.code,
+  status: rides.status,
+  version: rides.version,
+  pickupText: rides.pickupText,
+  pickupReference: rides.pickupReference,
+  pickupLat: rides.pickupLat,
+  pickupLng: rides.pickupLng,
+  pickupSource: rides.pickupSource,
+  pickupNivel: rides.pickupNivel,
+  vehicleType: rides.vehicleType,
+  passengers: rides.passengers,
+  pagoElectronico: rides.pagoElectronico,
+  medioPago: rides.medioPago,
+  servicio: rides.servicio,
+  etaMinutes: rides.etaMinutes,
+  wave: rides.wave,
+  intentoDespacho: rides.intentoDespacho,
+  /** Solo si va por turnos: el estado de la búsqueda es de la oficina. */
+  porTurnos: sql<boolean>`${rides.despachoTurnos} is not null`,
 };
 
 /** Cómo se dice en el registro de dónde salió el punto de recogida. */
@@ -118,6 +146,8 @@ export interface TransitionOptions {
   soloConConductor?: string | null;
   /** Solo si la carrera sigue en este estado (se mira con la fila bloqueada). */
   soloDesde?: RideStatus;
+  /** El estado en que estaba, leído con la fila bloqueada. */
+  alBloquear?: (estado: RideStatus) => void;
   /**
    * Con el cambio ya guardado y antes de `ride:changed`: lo que hay que
    * decirle a alguien antes de que su aplicación vuelva a preguntar.
@@ -824,8 +854,14 @@ export class RidesService {
         throw new AppError('INVALID_TRANSITION', 'La carrera cambió mientras tanto. Vuelva a abrir la ficha para ver cómo está.');
       }
       if (options.soloConConductor !== undefined && current.driverId !== options.soloConConductor) {
-        throw new AppError('INVALID_TRANSITION', 'La carrera cambió de taxi mientras tanto. Vuelva a abrir la ficha para ver cómo está.');
+        throw new AppError(
+          'INVALID_TRANSITION',
+          actor.kind === 'driver'
+            ? 'Esta carrera ya no es tuya. Revisa la pantalla o llama a la oficina.'
+            : 'La carrera cambió de taxi mientras tanto. Vuelva a abrir la ficha para ver cómo está.',
+        );
       }
+      options.alBloquear?.(current.status);
 
       if (!canTransition(current.status, to, actor.kind)) {
         throw new AppError(
@@ -835,7 +871,9 @@ export class RidesService {
             ? 'Esta carrera ya cambió y ese paso no se puede dar. Revisa la pantalla o llama a la oficina.'
             : actor.kind === 'operator'
               ? 'La carrera ya cambió y ese paso no se puede dar. Vuelva a abrir la ficha para ver cómo está.'
-              : `${actor.kind} no puede pasar de ${current.status} a ${to}`,
+              : actor.kind === 'customer'
+                ? 'El viaje ya cambió y no se puede cancelar.'
+                : `${actor.kind} no puede pasar de ${current.status} a ${to}`,
         );
       }
 
@@ -1225,7 +1263,7 @@ export class RidesService {
    * dirección a medio escribir que Google no conozca costaría hasta cuatro
    * consultas más. Al crear la carrera sí se intentan.
    */
-  async ubicarParaLaOficina(texto: string): Promise<{ point: Point; direccion: string } | null> {
+  async ubicarParaLaOficina(texto: string): Promise<{ point: Point; direccion: string; aproximado?: boolean } | null> {
     /*
      * Un sitio por su nombre («Altos del Zohar casa 4»), de la lista de sitios
      * comprobados (15/12/2026). La creación ya los ubicaba, pero la pantalla
@@ -1254,7 +1292,9 @@ export class RidesService {
       lugar: (t) => this.catalogo.buscar(t),
       contarUso: async () => {},
     });
-    return hallazgo ? { point: hallazgo.point, direccion: hallazgo.direccion } : elSitio();
+    if (!hallazgo) return elSitio();
+    const aproximado = hallazgo.nivel === 'aproximada' || hallazgo.nivel === 'en_duda';
+    return { point: hallazgo.point, direccion: hallazgo.direccion, ...(aproximado ? { aproximado } : {}) };
   }
 
   /**
@@ -1262,10 +1302,15 @@ export class RidesService {
    * para llenar el campo cuando está vacío. `fuera` si el punto cae en otro
    * municipio: la carrera no se podría crear ahí.
    */
-  async direccionParaLaOficina(point: Point): Promise<{ direccion: string | null; fuera: string | null }> {
+  async direccionParaLaOficina(point: Point): Promise<{ direccion: string | null; fuera: string | null; seguro: boolean }> {
     // A la vez (14/12/2026): no depende una de la otra.
     const [{ direccion, municipio }, cobertura] = await Promise.all([this.geocoding.direccionDe(point), this.geocoding.cobertura(point)]);
-    return { direccion: cobertura.dentro ? direccion : null, fuera: cobertura.dentro ? null : (cobertura.municipio ?? municipio ?? 'otro municipio') };
+    return {
+      direccion: cobertura.dentro ? direccion : null,
+      fuera: cobertura.dentro ? null : (cobertura.municipio ?? municipio ?? 'otro municipio'),
+      // Sin respuesta de Google decide la cercanía: es una suposición (24/12/2026).
+      seguro: cobertura.como !== 'cerca' || municipio !== null,
+    };
   }
 
   /**
@@ -1503,7 +1548,17 @@ export class RidesService {
 
     if (active) {
       // Quién de la oficina la registró no es asunto del conductor.
-      const { createdByName: _oficina, ...carrera } = RidesService.flatten(active) as ReturnType<typeof RidesService.flatten> & { createdByName?: unknown };
+      const {
+        createdByName: _oficina,
+        createdBy: _quien,
+        customerId: _cliente,
+        clienteAppId: _cuenta,
+        customerEsPrueba: _prueba,
+        line: _linea,
+        waveLog: _rondas,
+        despachoTurnos: _busqueda,
+        ...carrera
+      } = RidesService.flatten(active);
       return { activeRide: { ...carrera, cambioDeDireccion: await this.ultimoCambioParaElConductor(carrera.id, carrera.assignedAt) }, pendingOffer: null };
     }
 
@@ -1519,7 +1574,7 @@ export class RidesService {
         distanceKm: rideOffers.distanceKm,
         etaMinutes: rideOffers.etaMinutes,
         expiresAt: rideOffers.expiresAt,
-        ride: rides,
+        ride: LO_QUE_VE_EN_LA_OFERTA,
       })
       .from(rideOffers)
       .innerJoin(rides, eq(rides.id, rideOffers.rideId))
@@ -1549,7 +1604,7 @@ export class RidesService {
         .catch(() => undefined);
     }
 
-    return { activeRide: null, pendingOffer: offer ?? null };
+    return { activeRide: null, pendingOffer: offer ? { ...offer, restanMs: restan(offer.expiresAt) } : null };
   }
 
   /**
@@ -2186,7 +2241,7 @@ export class RidesService {
      * que n8n le diga al cliente lo que corresponde. Va aparte de `code`, que
      * es el motivo del conductor y cuentan los reportes.
      */
-    opciones: { code?: string; at?: Point; cierre?: string } = {},
+    opciones: { code?: string; at?: Point; cierre?: string; soloConConductor?: string } = {},
   ) {
     const antes = await this.byId(rideId);
     // Una reserva que no se ha lanzado se pidió por teléfono y no le ha
@@ -2197,9 +2252,14 @@ export class RidesService {
     const yaNoTiene =
       antes.status === 'ASSIGNED' ? ' Ya no tienes que ir.' : antes.status === 'DRIVER_ARRIVED' ? ' Ya no tienes que esperar.' : '';
 
+    // El de la fila bloqueada, no el de la lectura de antes (24/12/2026): si un
+    // conductor la aceptó en ese instante, también recupera su puesto.
+    let previo: RideStatus = antes.status;
     const updated = await this.transition(rideId, 'CANCELLED', actor, {
       note: reason,
       at: opciones.at,
+      soloConConductor: opciones.soloConConductor,
+      alBloquear: (estado) => (previo = estado),
       patch: {
         cancelReason: reason,
         cancelledBy: actor.kind,
@@ -2238,7 +2298,7 @@ export class RidesService {
        * canceló el cliente o la oficina, o el cliente no salió). Si la
        * canceló él, vuelve de último.
        */
-      if (antes.status === 'ASSIGNED' || antes.status === 'DRIVER_ARRIVED') {
+      if (previo === 'ASSIGNED' || previo === 'DRIVER_ARRIVED') {
         const recupera = actor.kind !== 'driver' || opciones.code === 'cliente_no_aparece';
         // Si además recupera su puesto en la cola, es el mismo aviso, completado.
         await this.dispatch.puestoTrasCaerse(updated.driverId, rideId, recupera, actor.kind === 'driver' ? undefined : loQuePaso);

@@ -103,6 +103,8 @@ export function FormularioZona({ open, onClose }: { open: boolean; onClose: () =
     <Modal
       open={open}
       onClose={onClose}
+      // Un clic afuera no se lleva lo escrito (24/12/2026): se sale con «Cancelar».
+      soloConBotones
       width="lg"
       title="Nueva zona"
       subtitle="Un barrio o una vereda, como círculo. Sirve para las estadísticas: el despacho es por cercanía y no depende de la zona."
@@ -267,6 +269,8 @@ function MoverZona({
     <Modal
       open={open}
       onClose={onClose}
+      // Un clic afuera no se lleva lo escrito (24/12/2026): se sale con «Cancelar».
+      soloConBotones
       width="lg"
       title={zona ? `Mover ${zona.name}` : 'Mover la zona'}
       subtitle="El centro y el tamaño del círculo. Las carreras ya creadas conservan la zona que tenían."
@@ -487,6 +491,8 @@ function Lugar({ open, onClose, lugar, lugares }: PropsDeLugar) {
     <Modal
       open={open}
       onClose={onClose}
+      // Un clic afuera no se lleva lo escrito (24/12/2026): se sale con «Cancelar».
+      soloConBotones
       width="lg"
       title={lugar ? `Editar «${lugar.name}»` : 'Nuevo lugar'}
       subtitle="Un sitio de Sogamoso que los clientes nombran sin dirección. El taxi va al punto que marque."

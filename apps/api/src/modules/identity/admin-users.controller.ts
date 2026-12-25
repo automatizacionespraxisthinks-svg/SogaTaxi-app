@@ -84,6 +84,7 @@ export class AdminUsersController {
     @Body(zodBody(estadoSchema)) body: z.infer<typeof estadoSchema>,
   ) {
     await this.usuarios.setActive(userId, body.active, actorConPermisos(request));
+    void this.realtime.revisarOficina(userId);
   }
 
   /** Cambia el rol. Pide el código de la aplicación de quien lo cambia. */
@@ -106,6 +107,7 @@ export class AdminUsersController {
     @Body(zodBody(segundoFactorSchema)) body: z.infer<typeof segundoFactorSchema>,
   ) {
     await this.usuarios.reiniciarSegundoFactor(userId, body.codigo, actorConPermisos(request));
+    void this.realtime.revisarOficina(userId);
   }
 
   /**
@@ -118,6 +120,7 @@ export class AdminUsersController {
     @Param('userId', ParseUUIDPipe) userId: string,
   ) {
     const { email, password, expiresAt } = await this.usuarios.resetPassword(userId, actorConPermisos(request));
+    void this.realtime.revisarOficina(userId);
     return {
       email,
       password,

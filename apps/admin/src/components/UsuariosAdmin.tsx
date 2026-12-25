@@ -165,10 +165,13 @@ function ClaveUnaVez({ clave, onCerrar }: { clave: ClaveEntregable; onCerrar: ()
 function NuevoUsuario({
   roles,
   onCreado,
+  onCreando,
   cupoLleno,
 }: {
   roles: RolAsignable[];
   onCreado: (clave: ClaveEntregable) => void;
+  /** Mientras se crea, el panel no se puede cerrar. */
+  onCreando: (si: boolean) => void;
   cupoLleno: boolean;
 }) {
   const [nombre, setNombre] = useState('');
@@ -214,7 +217,8 @@ function NuevoUsuario({
   const enviar = () => {
     if (!puedeCrear || crear.isPending || enviando.current) return;
     enviando.current = true;
-    crear.mutate(undefined, { onSettled: () => { enviando.current = false; } });
+    onCreando(true);
+    crear.mutate(undefined, { onSettled: () => { enviando.current = false; onCreando(false); } });
   };
 
   return (
@@ -460,6 +464,8 @@ export function UsuariosAdmin() {
    * `RolesAdmin.guardar`. El segundo envío gastaba un intento hacia el cierre
    * de sesión.
    */
+  const pidioDesactivar = useRef(0);
+  const creandoUsuario = useRef(false);
   const enviandoRol = useRef(false);
   const enviarRol = (usuario: Usuario, rol: RolAsignable) => {
     if (codigoDeRol.length !== 6 || cambiarRol.isPending || enviandoRol.current) return;
@@ -484,7 +490,8 @@ export function UsuariosAdmin() {
   const cerrarPanel = () => {
     // Generando una contraseña no se cierra: llegaría sin nadie mirándola, y
     // aparecería al abrir a otra persona (15/12/2026).
-    if (reiniciar.isPending) return;
+    // Creando un usuario, igual (24/12/2026).
+    if (reiniciar.isPending || creandoUsuario.current) return;
     setPanel(null);
     setClave(null);
   };
@@ -593,7 +600,13 @@ export function UsuariosAdmin() {
                 variant={confirmando === u.id ? 'danger' : 'ghost'}
                 icon={<UserMinus className="size-4" />}
                 loading={cambiarEstado.isPending && cambiarEstado.variables?.usuario.id === u.id}
-                onClick={() => (confirmando === u.id ? cambiarEstado.mutate({ usuario: u, active: false }) : setConfirmando(u.id))}
+                onClick={() => {
+                  if (confirmando !== u.id) {
+                    pidioDesactivar.current = Date.now();
+                    setConfirmando(u.id);
+                    // Un doble clic no es una confirmación (24/12/2026).
+                  } else if (Date.now() - pidioDesactivar.current > 600) cambiarEstado.mutate({ usuario: u, active: false });
+                }}
               >
                 {confirmando === u.id ? '¿Desactivar?' : 'Desactivar'}
               </Button>
@@ -710,7 +723,7 @@ export function UsuariosAdmin() {
             }}
           />
         ) : panel?.tipo === 'nuevo' ? (
-          <NuevoUsuario roles={roles} onCreado={setClave} cupoLleno={cupoLleno} />
+          <NuevoUsuario roles={roles} onCreado={setClave} onCreando={(si) => { creandoUsuario.current = si; }} cupoLleno={cupoLleno} />
         ) : panel?.tipo === 'reiniciar' ? (
           <div className="space-y-4">
             <p className="text-base text-ink-secondary">

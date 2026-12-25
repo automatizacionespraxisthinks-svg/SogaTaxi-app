@@ -6,6 +6,8 @@ import { AppError } from '../../common/problem';
 import { DB, type Database } from '../../db/db.module';
 import { clientesApp } from '../../db/schema';
 
+const UN_DIA_MS = 86_400_000;
+
 export interface ClientePrincipal {
   id: string;
   nombre: string;
@@ -34,6 +36,9 @@ export class ClienteGuard implements CanActivate {
       .where(and(eq(clientesApp.tokenHash, sha256Hex(token)), isNull(clientesApp.cerradoEn)))
       .limit(1);
     if (!fila) throw new AppError('UNAUTHORIZED', 'Regístrese de nuevo para pedir su taxi');
+    if (!fila.vistoEn || Date.now() - fila.vistoEn.getTime() > UN_DIA_MS) {
+      await this.db.update(clientesApp).set({ vistoEn: new Date() }).where(eq(clientesApp.id, fila.id)).catch(() => undefined);
+    }
     request.cliente = { id: fila.id, nombre: fila.nombre, celular: fila.celular, bloqueado: fila.bloqueadoEn !== null };
     return true;
   }

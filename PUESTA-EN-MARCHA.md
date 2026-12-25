@@ -138,7 +138,7 @@ PORT=3000
 LOG_LEVEL=info
 
 DATABASE_URL=postgres://sogataxi:CONTRASEÑA_POSTGRES@sogataxi-postgres-yoxvda:5432/sogataxi
-DATABASE_POOL_MAX=10
+DATABASE_POOL_MAX=20
 
 REDIS_URL=redis://default:CONTRASEÑA_REDIS@sogataxi-memoria-temporal-fcem9j:6379/1
 REDIS_PREFIX=sogataxi:
@@ -193,13 +193,10 @@ POSITION_RETENTION_DAYS=3650
 POSITION_PURGE_CRON=0 4 * * *
 PURGE_TIMEZONE=America/Bogota
 
-# Cuando se publique el APK (ver apps/conductor-android/README.md).
-# APP_ANDROID_VERSION_CODE=20
-# APP_ANDROID_VERSION_NAME=0.8.6
-# APP_ANDROID_URL=https://conductor.sogataxi.praxisia.org/sogataxi-conductor.apk
-# Cada versión publicada es obligatoria: con una más vieja la app no deja
-# abrir turno hasta actualizar. Solo para dar margen, una mínima más baja:
-# APP_ANDROID_MIN_VERSION_CODE=
+# La app Android, cuando Google ya la haya publicado en Play Store. Cada
+# versión es obligatoria: con una más vieja no se abre turno.
+# APP_ANDROID_PLAY_VERSION_CODE=
+# APP_ANDROID_PLAY_VERSION_NAME=
 ```
 
 - Los `HOST_INTERNO_*` son los de Dokploy, no `localhost` ni el nombre que
@@ -249,18 +246,13 @@ mete dentro del código al compilar.
 Desplegar de una en una: tres construcciones a la vez pueden agotar la
 memoria.
 
-### Repartir la app a los conductores (sin tiendas)
+### Repartir la app a los conductores
 
 Un solo enlace para todos: **`https://conductor.sogataxi.praxisia.org/descargar`**.
 La página detecta el teléfono:
 
-- **Android:** descarga `sogataxi-conductor.apk`, firmado, servido por este
-  mismo contenedor (`apps/driver/public/`, con su tipo MIME en
-  `nginx.conf`). Para publicar una versión nueva: compilar el APK, copiarlo
-  a `apps/driver/public/sogataxi-conductor.apk`, desplegar
-  `sogataxi-conductor` y subir en la API `APP_ANDROID_VERSION_CODE`,
-  `APP_ANDROID_VERSION_NAME` y `APP_ANDROID_URL` (ver Paso 3). La app
-  avisa sola a los conductores.
+- **Android:** lleva a la ficha de Play Store, la única forma de instalarla
+  desde el 24/12/2026.
 - **iPhone:** explica cómo añadir la aplicación web a la pantalla de inicio
   desde Safari. Es la única forma de instalar en iPhone sin App Store ni
   cuenta de Apple Developer; se ve y se abre como una app y recibe avisos
@@ -329,18 +321,13 @@ media mañana o media tarde, con poca demanda, y nunca durante la purga de las
    | `POSITION_RETENTION_DAYS` | `3650` (10 años, decisión del 02/12) |
    | `OUTBOX_MAX_AGE_MINUTES` | añadir, `30` |
    | `OUTBOX_MAX_ATTEMPTS` | borrar: ya no se usa |
-   | `APP_ANDROID_VERSION_CODE` | `20`, si se publica el APK nuevo (ver la nota de abajo) |
-   | `APP_ANDROID_VERSION_NAME` | `0.8.6`, igual |
 
    Las demás del Paso 3 que falten toman su valor de fábrica, que es el
    mismo que aparece allí.
 
    **Ojo con la versión de Android:** cada versión publicada es obligatoria.
-   Subir `APP_ANDROID_VERSION_CODE` antes de que el APK nuevo esté en
-   `sogataxi-conductor` deja a los conductores sin poder abrir turno y sin
-   nada que descargar. Primero se despliega el APK (paso 6) y se comprueba
-   que `https://conductor.sogataxi.praxisia.org/sogataxi-conductor.apk` lo
-   baja; después se sube el número y se despliega otra vez la API.
+   `APP_ANDROID_PLAY_VERSION_CODE` se sube solo cuando esa versión ya se puede
+   instalar desde Play Store.
 4. **Desplegar `sogataxi-api` primero.** Al arrancar aplica las migraciones
    que falten (hasta la `0052_ver_secciones`). Todas añaden tablas,
    columnas, índices o permisos, menos la `0051`, que borra la tabla
@@ -357,9 +344,7 @@ media mañana o media tarde, con poca demanda, y nunca durante la purga de las
 
    postgres y redis en `true`. En los registros no debe haber errores
    repetidos.
-6. **Después `sogataxi-panel` y `sogataxi-conductor`**, de uno en uno. Si hay
-   APK nuevo, va dentro de `sogataxi-conductor`
-   (`apps/driver/public/sogataxi-conductor.apk`).
+6. **Después `sogataxi-panel` y `sogataxi-conductor`**, de uno en uno.
 7. **n8n:** si cambió algo en `flujos-n8n/sogataxi/corregidos/`, reimportar
    el flujo en n8n y activarlo. En la versión del 03/12/2026 cambió
    «Atención y pedidos de carreras» (el bot ya no ofrece recoger en otro

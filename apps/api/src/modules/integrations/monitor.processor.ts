@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
+import { conexionDeTrabajador } from '../../redis/redis.module';
 import { MONITOR_QUEUE, REVISAR_LINEAS_JOB, WahaMonitorService } from './waha-monitor.service';
 
 /**
@@ -10,7 +11,7 @@ import { MONITOR_QUEUE, REVISAR_LINEAS_JOB, WahaMonitorService } from './waha-mo
  * eventos a n8n no puede quedarse esperando detrás. Concurrencia 1 porque
  * dos revisiones solapadas alertarían dos veces de la misma caída.
  */
-@Processor(MONITOR_QUEUE, { concurrency: 1 })
+@Processor(MONITOR_QUEUE, { concurrency: 1, connection: conexionDeTrabajador() })
 export class MonitorProcessor extends WorkerHost {
   private readonly logger = new Logger(MonitorProcessor.name);
 

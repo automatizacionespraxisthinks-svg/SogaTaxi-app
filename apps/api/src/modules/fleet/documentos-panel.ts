@@ -6,6 +6,7 @@ import { uuidv7 } from 'uuidv7';
 import { z } from 'zod';
 import { ZONA_HORARIA_LOCAL, diasParaVencer } from '@tax/shared';
 import { AppError } from '../../common/problem';
+import { xlsxCabe } from '../../common/tamano-de-xlsx';
 import { zodBody } from '../../common/zod.pipe';
 import { DB, type Database } from '../../db/db.module';
 import {
@@ -55,6 +56,8 @@ const aplicarSchema = z.object({
           .regex(/^\d{4}-\d{2}-\d{2}$/)
           // Que exista: «2027-02-30» llegaba a Postgres y respondía un error 500.
           .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), 'Esa fecha no existe'),
+        /** La que se vio al revisar: si entre tanto alguien puso otra, se respeta la suya (24/12/2026). */
+        antes: z.string().max(10).nullable().optional(),
       }),
     )
     .min(1, 'No hay nada que guardar')
@@ -458,7 +461,9 @@ export class PanelDeDocumentosService {
     const { tipos, filas } = await this.rejilla(entidad);
     const libro = new ExcelJS.Workbook();
     try {
-      await libro.xlsx.load(Buffer.from(archivoEnBase64, 'base64') as unknown as ArrayBuffer);
+      const archivo = Buffer.from(archivoEnBase64, 'base64');
+      if (!xlsxCabe(archivo)) throw new Error('no cabe');
+      await libro.xlsx.load(archivo as unknown as ArrayBuffer);
     } catch {
       throw new AppError('VALIDATION_FAILED', 'No se pudo leer el archivo. Tiene que ser el Excel (.xlsx) de la plantilla.');
     }
@@ -601,12 +606,14 @@ export class PanelDeDocumentosService {
 
     const hechos: CambioDeCarga[] = [];
     await this.db.transaction(async (tx) => {
-      for (const c of entrada.cambios) {
+      // Siempre en el mismo orden: dos cargas a la vez no se traban una con otra.
+      for (const c of [...entrada.cambios].sort((a, b) => a.de.localeCompare(b.de))) {
         const tipo = tipoDe.get(c.clave);
         const fila = filaDe.get(c.de);
         if (!tipo || !fila) continue;
         const antes = fila.docs[c.clave]?.venceEl ?? null;
         if (antes === c.venceEl) continue;
+        if (c.antes !== undefined && c.antes !== antes) continue;
         await this.escribir(tx as unknown as Database, entrada.entidad, tipo, c.de, c.venceEl, quien.id);
         hechos.push({ de: c.de, quien: entrada.entidad === 'vehiculo' ? (fila.placa ?? '') : fila.detalle.replace(/^código /, ''), clave: c.clave, antes, despues: c.venceEl });
       }

@@ -23,9 +23,12 @@ import { hashSecret, randomHex, randomToken } from '../common/crypto';
  */
 
 async function main(): Promise<void> {
-  const [name, ...scopes] = process.argv.slice(2);
-  if (!name) {
-    console.error('Uso: crear-clave-api.ts <nombre> [ámbito...]');
+  const [name, ...resto] = process.argv.slice(2);
+  const scopes = resto.filter((a) => !a.startsWith('--dias='));
+  const dias = Number(resto.find((a) => a.startsWith('--dias='))?.slice(7) ?? 0);
+  // Una opción mal escrita («--dias 365») no puede quedar como ámbito: la clave salía mal y sin vencer.
+  if (!name || name.startsWith('--') || scopes.some((a) => !a.includes(':')) || !Number.isInteger(dias) || dias < 0) {
+    console.error('Uso: crear-clave-api.ts <nombre> [ámbito...] [--dias=365]');
     process.exitCode = 1;
     return;
   }
@@ -47,10 +50,12 @@ async function main(): Promise<void> {
     keyHash: await hashSecret(secret),
     scopes: scopes.length > 0 ? scopes : ['rides:write'],
     webhookSecret: randomToken(32),
+    expiresAt: dias > 0 ? new Date(Date.now() + dias * 86_400_000) : null,
   });
 
   await pool.end();
 
+  if (!dias) console.log('\nSin fecha de vencimiento: cámbiela cada seis meses (el panel lo recuerda en Sistema).');
   console.log(`\nClave para «${name}» (no se vuelve a mostrar):\n`);
   console.log(`  tax_${prefix}_${secret}\n`);
 }

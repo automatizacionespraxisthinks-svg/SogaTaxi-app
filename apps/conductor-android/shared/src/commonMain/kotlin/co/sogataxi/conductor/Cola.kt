@@ -104,7 +104,7 @@ object Cola {
                     cuerpoAlEnviar(siguiente),
                     idempotencia = siguiente.id,
                 )
-                if (siguiente.ruta == Mensajes.RUTA) Mensajes.enviado(respuesta as? JsonObject)
+                if (siguiente.ruta == Mensajes.RUTA) Mensajes.enviado(respuesta as? JsonObject) else Sesion.cambioDesdeAqui()
                 // «Finalizar» ya entró: un `/me` viejo no la vuelve a poner en curso.
                 RUTA_DE_FINALIZAR.find(siguiente.ruta)?.let { Sesion.finalizadaAqui(it.groupValues[1]) }
                 Diagnostico.evento("Enviada: ${siguiente.nombre}")

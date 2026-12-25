@@ -2,14 +2,30 @@ package co.sogataxi.conductor
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -36,6 +52,7 @@ private val TIPOS = mapOf(
 
 private class Archivos(private val contexto: Context) : WebViewClient() {
     var alCargar: (() -> Unit)? = null
+    var alCaerse: (() -> Unit)? = null
 
     override fun shouldInterceptRequest(vista: WebView, pedido: WebResourceRequest): WebResourceResponse? {
         val url = pedido.url
@@ -53,6 +70,16 @@ private class Archivos(private val contexto: Context) : WebViewClient() {
     }
 
     override fun shouldOverrideUrlLoading(vista: WebView, pedido: WebResourceRequest): Boolean = true
+
+    /**
+     * El motor del mapa se cayó, casi siempre por falta de memoria
+     * (24/12/2026). Si no se atiende, Android cierra la aplicación entera, con
+     * el turno abierto.
+     */
+    override fun onRenderProcessGone(vista: WebView, detalle: RenderProcessGoneDetail): Boolean {
+        alCaerse?.invoke()
+        return true
+    }
 
     override fun onPageFinished(vista: WebView, url: String?) {
         alCargar?.invoke()
@@ -72,14 +99,42 @@ private class EstadoDelMapa {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 actual fun MapaWeb(datos: String?, centrar: Int, modifier: Modifier) {
+    var intento by remember { mutableIntStateOf(0) }
+    var caido by remember { mutableStateOf(false) }
+    if (caido) {
+        Column(
+            modifier.background(Marca.superficie).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+        ) {
+            Text("El mapa no se pudo abrir", color = Marca.tinta, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Tu turno sigue igual y recibes carreras como siempre.", color = Marca.tinta, fontSize = 17.sp)
+            BotonSecundario("Intentar de nuevo") {
+                intento++
+                caido = false
+            }
+        }
+        return
+    }
+    key(intento) { VistaDelMapa(datos, centrar, modifier, alCaerse = { caido = true }) }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun VistaDelMapa(datos: String?, centrar: Int, modifier: Modifier, alCaerse: () -> Unit) {
     val estado = remember { EstadoDelMapa() }
+    val contextoDeAqui = LocalContext.current
+    // El teléfono puede no tener WebView, o estarlo actualizando: crear uno lanza una excepción.
+    val creado = remember { runCatching { WebView(contextoDeAqui) }.getOrNull() }
+    if (creado == null) {
+        LaunchedEffect(Unit) { alCaerse() }
+        return
+    }
     AndroidView(
         modifier = modifier,
         factory = { contexto ->
-            WebView(contexto).apply {
+            creado.apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
@@ -88,6 +143,10 @@ actual fun MapaWeb(datos: String?, centrar: Int, modifier: Modifier) {
                 archivos.alCargar = {
                     estado.cargado = true
                     estado.poner(estado.ultimo)
+                }
+                archivos.alCaerse = {
+                    estado.vista = null
+                    alCaerse()
                 }
                 webViewClient = archivos
                 estado.vista = this

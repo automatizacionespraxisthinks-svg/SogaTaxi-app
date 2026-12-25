@@ -275,6 +275,15 @@ function cumpleLasExigencias(exige: ExigenciasDeCarrera) {
   return condiciones;
 }
 
+/** Cuánto sirve una misma lectura del mapa de taxis. */
+const FOTO_DEL_MAPA_MS = 2_000;
+
+/** Lo que Redis guarda de un conductor (`at`, `lat`, `lng`, `rumbo`), si es de ahora. */
+function posicionDelMapa([at, lat, lng, rumbo]: (string | null)[]): { lat: number; lng: number; rumbo: number | null } | null {
+  if (!at || !lat || !lng || Date.now() - Number(at) > POSICION_VIGENTE_MS) return null;
+  return { lat: Number(lat), lng: Number(lng), rumbo: rumbo != null ? Number(rumbo) : null };
+}
+
 @Injectable()
 export class FleetService {
   private readonly logger = new Logger(FleetService.name);
@@ -1359,9 +1368,11 @@ export class FleetService {
     }
 
     // Si está enturnado, se mira si sigue en su cola (etapa 2). No frena la ubicación.
-    if (this.turnos && !options.rideId) {
+    // Una lectura que puede errar por cuadras no dice si salió de su barrio (24/12/2026).
+    // Con carrera ya no figura en ninguna cola, así que lo que diga el teléfono de ella no hace falta mirarlo.
+    if (this.turnos) {
       await this.turnos
-        .alMoverse(driverId, point)
+        .alMoverse(driverId, point, (options.accuracyMeters ?? 0) <= 150)
         .catch((error: unknown) => this.logger.warn({ err: error, driverId }, 'No se revisó la cola con la ubicación'));
     }
     return { rumbo };
@@ -1484,6 +1495,33 @@ export class FleetService {
       .from(drivers)
       .where(eq(drivers.id, driverId))
       .limit(1);
+    const esPrueba = yo?.esPrueba === true;
+    /*
+     * Una sola lectura para todos los que lo tienen abierto (24/12/2026): cada
+     * teléfono pregunta cada diez segundos, y con la flota entera mirando cada
+     * uno volvía a leer a los demás.
+     */
+    let guardada = this.fotoDelMapa.get(esPrueba);
+    if (!guardada || Date.now() - guardada.en > FOTO_DEL_MAPA_MS) {
+      guardada = { en: Date.now(), taxis: this.taxisDelMapa(esPrueba) };
+      this.fotoDelMapa.set(esPrueba, guardada);
+      const esta = guardada;
+      esta.taxis.catch(() => this.fotoDelMapa.get(esPrueba) === esta && this.fotoDelMapa.delete(esPrueba));
+    }
+    const [todos, meta] = await Promise.all([
+      guardada.taxis,
+      this.redis.hmget(redisKeys.driverMeta(driverId), 'at', 'lat', 'lng', 'rumbo'),
+    ]);
+    return {
+      yo: posicionDelMapa(meta),
+      taxis: todos.filter((t) => t.driverId !== driverId).map(({ driverId: _suyo, ...taxi }) => taxi),
+    };
+  }
+
+  /** La última lectura del mapa, aparte la de los conductores de prueba. */
+  private readonly fotoDelMapa = new Map<boolean, { en: number; taxis: Promise<(TaxiEnElMapa & { driverId: string })[]> }>();
+
+  private async taxisDelMapa(esPrueba: boolean): Promise<(TaxiEnElMapa & { driverId: string })[]> {
     const filas = await this.db
       .select({ id: drivers.id, status: drivers.status })
       .from(drivers)
@@ -1493,22 +1531,14 @@ export class FleetService {
           inArray(drivers.status, ['AVAILABLE', 'ON_RIDE', 'BUSY']),
           eq(drivers.active, true),
           isNull(drivers.eliminadoAt),
-          eq(drivers.esPrueba, yo?.esPrueba === true),
+          eq(drivers.esPrueba, esPrueba),
         ),
       );
-    const ids = [...new Set([driverId, ...filas.map((f) => f.id)])];
     const pipeline = this.redis.pipeline();
-    for (const id of ids) pipeline.hmget(redisKeys.driverMeta(id), 'at', 'lat', 'lng', 'rumbo');
+    for (const f of filas) pipeline.hmget(redisKeys.driverMeta(f.id), 'at', 'lat', 'lng', 'rumbo');
     const metas = (await pipeline.exec()) ?? [];
-    const donde = new Map<string, { lat: number; lng: number; rumbo: number | null }>();
-    const ahora = Date.now();
-    ids.forEach((id, i) => {
-      const [at, lat, lng, rumbo] = (metas[i]?.[1] as (string | null)[] | undefined) ?? [];
-      if (!at || !lat || !lng || ahora - Number(at) > POSICION_VIGENTE_MS) return;
-      donde.set(id, { lat: Number(lat), lng: Number(lng), rumbo: rumbo != null ? Number(rumbo) : null });
-    });
 
-    const enCarrera = filas.filter((f) => f.status === 'ON_RIDE' && f.id !== driverId).map((f) => f.id);
+    const enCarrera = filas.filter((f) => f.status === 'ON_RIDE').map((f) => f.id);
     const carreras = enCarrera.length
       ? await this.db
           .select({ driverId: rides.driverId, status: rides.status })
@@ -1518,13 +1548,13 @@ export class FleetService {
     const carreraDe = new Map<string, RideStatus>(carreras.map((c) => [c.driverId!, c.status as RideStatus]));
 
     const dia = new Date().toLocaleDateString('en-CA', { timeZone: ZONA_HORARIA_LOCAL });
-    const taxis: TaxiEnElMapa[] = [];
-    for (const f of filas) {
-      const p = donde.get(f.id);
-      if (f.id === driverId || !p) continue;
-      taxis.push({ id: idDelDia(f.id, dia), ...p, estado: estadoEnElMapa(f.status === 'BUSY' ? 'IN_PROGRESS' : f.status === 'ON_RIDE' ? carreraDe.get(f.id) ?? 'ASSIGNED' : null) });
+    const taxis: (TaxiEnElMapa & { driverId: string })[] = [];
+    for (const [i, f] of filas.entries()) {
+      const p = posicionDelMapa((metas[i]?.[1] as (string | null)[] | undefined) ?? []);
+      if (!p) continue;
+      taxis.push({ driverId: f.id, id: idDelDia(f.id, dia), ...p, estado: estadoEnElMapa(f.status === 'BUSY' ? 'IN_PROGRESS' : f.status === 'ON_RIDE' ? carreraDe.get(f.id) ?? 'ASSIGNED' : null) });
     }
-    return { yo: donde.get(driverId) ?? null, taxis };
+    return taxis;
   }
 
   /**

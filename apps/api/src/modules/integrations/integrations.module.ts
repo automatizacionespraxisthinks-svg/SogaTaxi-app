@@ -1,6 +1,8 @@
-import { Logger, Module, type OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Logger, Module, type OnApplicationBootstrap } from '@nestjs/common';
 import { BullModule, InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
+import type { Redis } from 'ioredis';
+import { REDIS, alTenerRedis, conexionDeCola } from '../../redis/redis.module';
 import { OUTBOX_QUEUE, SWEEP_JOB, OutboxService } from './outbox.service';
 import { OutboxProcessor } from './outbox.processor';
 import { OutboxController } from './outbox.controller';
@@ -17,8 +19,8 @@ import { MonitorProcessor } from './monitor.processor';
  */
 @Module({
   imports: [
-    BullModule.registerQueue({ name: OUTBOX_QUEUE }),
-    BullModule.registerQueue({ name: MONITOR_QUEUE }),
+    BullModule.registerQueue({ name: OUTBOX_QUEUE, connection: conexionDeCola() }),
+    BullModule.registerQueue({ name: MONITOR_QUEUE, connection: conexionDeCola() }),
   ],
   controllers: [OutboxController, WahaController],
   providers: [OutboxService, OutboxProcessor, WahaMonitorService, MonitorProcessor],
@@ -31,6 +33,7 @@ export class IntegrationsModule implements OnApplicationBootstrap {
     @InjectQueue(OUTBOX_QUEUE) private readonly queue: Queue,
     @InjectQueue(MONITOR_QUEUE) private readonly monitorQueue: Queue,
     private readonly monitor: WahaMonitorService,
+    @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
   /**
@@ -41,6 +44,10 @@ export class IntegrationsModule implements OnApplicationBootstrap {
    * justo después del commit.
    */
   async onApplicationBootstrap(): Promise<void> {
+    await alTenerRedis(this.redis, this.logger, 'la entrega de avisos y la revisión de las líneas', () => this.programar());
+  }
+
+  private async programar(): Promise<void> {
     // `upsertJobScheduler` es idempotente: aunque el proceso reinicie varias
     // veces, queda un único barrido programado con ese identificador.
     await this.queue.upsertJobScheduler(

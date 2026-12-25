@@ -1,4 +1,4 @@
-import { Global, Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
+import { Global, Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { loadEnv } from '../config/env';
 
@@ -21,9 +21,7 @@ export const REDIS = Symbol('REDIS');
         const env = loadEnv();
         return new Redis(env.REDIS_URL, {
           keyPrefix: env.REDIS_PREFIX,
-          // BullMQ exige null; aquí también evita que un bloqueo deje la
-          // petición esperando para siempre.
-          maxRetriesPerRequest: null,
+          ...FALLAR_PRONTO,
           enableReadyCheck: true,
           lazyConnect: false,
         });
@@ -38,6 +36,46 @@ export class RedisModule implements OnApplicationShutdown {
   async onApplicationShutdown(): Promise<void> {
     await this.redis.quit();
   }
+}
+
+/**
+ * Con Redis caído, un comando falla en un par de segundos en vez de esperar a
+ * que vuelva (24/12/2026): esperando, ninguna petición contestaba, ni las que
+ * solo usan la base. Los trabajadores de BullMQ no llevan esto: ellos sí se
+ * quedan esperando el siguiente trabajo.
+ */
+export const FALLAR_PRONTO = { maxRetriesPerRequest: 1, commandTimeout: 2_000 } as const;
+
+/** La conexión con la que se encolan trabajos: también falla pronto. */
+export const conexionDeCola = () => ({ url: loadEnv().REDIS_URL, maxRetriesPerRequest: 1, commandTimeout: 5_000 });
+
+/** La de quien los atiende: espera a Redis lo que haga falta. */
+export const conexionDeTrabajador = () => ({ url: loadEnv().REDIS_URL });
+
+/**
+ * Hace algo al arrancar y otra vez cada vez que vuelve la conexión con Redis
+ * (24/12/2026). Lo que vive solo en Redis —los trabajos periódicos, en qué
+ * cola está cada conductor— se perdía si Redis se reiniciaba sin sus datos, y
+ * no volvía hasta reiniciar la API. `tarea` tiene que poder repetirse.
+ */
+export async function alTenerRedis(redis: Redis, logger: Logger, que: string, tarea: () => Promise<unknown>): Promise<void> {
+  let enCurso: Promise<void> | null = null;
+  const intentar = async () => {
+    for (let intento = 1; intento <= 10; intento += 1) {
+      try {
+        await tarea();
+        return;
+      } catch (error) {
+        logger.warn({ err: error, intento }, `No se pudo dejar listo: ${que}`);
+        if (redis.status === 'end') return;
+        await new Promise((listo) => setTimeout(listo, Math.min(intento * 2_000, 15_000)).unref());
+      }
+    }
+  };
+  const hacer = () => (enCurso ??= intentar().finally(() => (enCurso = null)));
+  redis.on('ready', () => void hacer());
+  // Con Redis arriba se espera a que quede listo; caído, la API arranca igual y lo hace cuando vuelva.
+  if (redis.status === 'ready') await hacer();
 }
 
 /** Claves de Redis en un solo sitio, para no escribirlas sueltas por ahí. */

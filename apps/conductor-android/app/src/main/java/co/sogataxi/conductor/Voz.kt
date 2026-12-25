@@ -80,13 +80,20 @@ object Voz {
             preparar(context)
             return
         }
-        decirAhora(frase)
+        if (decirAhora(frase)) return
+        // El motor de voz se murió (Android lo cierra para ahorrar memoria,
+        // 24/12/2026): se arma otro y la frase se dice al estar listo. Antes la
+        // voz se quedaba muda hasta cerrar el turno.
+        soltar()
+        pendiente = frase
+        preparar(context)
     }
 
-    private fun decirAhora(frase: String) {
+    /** Devuelve si el motor de voz aceptó la frase. */
+    private fun decirAhora(frase: String): Boolean =
         runCatching { motor?.speak(frase, TextToSpeech.QUEUE_FLUSH, Bundle(), "oferta") }
             .onFailure { Diagnostico.evento("No pudo hablar: ${it.message}") }
-    }
+            .getOrNull() == TextToSpeech.SUCCESS
 
     fun callar() {
         pendiente = null

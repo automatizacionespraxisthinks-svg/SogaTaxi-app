@@ -22,8 +22,9 @@ object Mapas {
 
     /** Los servicios de mapas que se aceptan como enlace (`enlace-de-mapa.ts`). */
     private val HOSTS = listOf(
-        Regex("^(www\\.)?google\\.[a-z.]+$"),
-        Regex("^maps\\.google\\.[a-z.]+$"),
+        // Los dominios de Google, uno por uno (24/12/2026): con «google.» y
+        // cualquier cosa detrás pasaba uno como google.sitio.co, que no es de Google.
+        Regex("^(www\\.|maps\\.)?google\\.(com|es|com\\.(co|ve|ec|pe|mx|ar|br))$"),
         Regex("^maps\\.app\\.goo\\.gl$"),
         Regex("^goo\\.gl$"),
         Regex("^(www\\.)?waze\\.com$"),
@@ -31,23 +32,22 @@ object Mapas {
         Regex("^(www\\.)?openstreetmap\\.org$"),
     )
 
-    /** esquema://[usuario@]host[:puerto][ruta] */
-    private val PARTES = Regex("^(https?)://([^/?#]*)([^?#]*)")
+    /** esquema://host[ruta], sin usuario ni puerto: un enlace de mapas de verdad no los trae. */
+    private val PARTES = Regex("^https?://([A-Za-z0-9.-]+)([/?#].*)?$")
 
     internal fun enlaceValido(enlace: String?): String? {
         if (enlace.isNullOrBlank()) return null
         val limpio = enlace.trim()
         val partes = PARTES.find(limpio) ?: return null
-        val autoridad = partes.groupValues[2]
-        // Con usuario delante («https://google.com@malo.example»), el host es
-        // lo que va después de la arroba: eso es lo que se valida.
-        val host = autoridad.substringAfterLast('@').substringBefore(':').lowercase()
-        if (host.isEmpty()) return null
+        val host = partes.groupValues[1].lowercase()
         if (HOSTS.none { it.matches(host) }) return null
-        val ruta = partes.groupValues[3]
+        val resto = partes.groupValues[2]
+        if (resto.any { it == '\\' || it.isWhitespace() || it.isISOControl() }) return null
+        val ruta = resto.substringBefore('?').substringBefore('#')
         if (Regex("^(www\\.)?google\\.").containsMatchIn(host) && !ruta.startsWith("/maps")) return null
         if (host == "goo.gl" && !ruta.startsWith("/maps")) return null
-        return limpio
+        // Siempre por HTTPS, aunque el cliente lo haya copiado sin la «s».
+        return "https://$host$resto"
     }
 
     private const val HEX = "0123456789ABCDEF"

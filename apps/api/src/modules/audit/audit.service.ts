@@ -2,7 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import { desc, gt, sql } from 'drizzle-orm';
 import { DB, type Database } from '../../db/db.module';
 import { auditLog } from '../../db/schema';
-import { sha256Hex } from '../../common/crypto';
+import { createHmac } from 'node:crypto';
+import { safeEqual, sha256Hex } from '../../common/crypto';
+import { loadEnv } from '../../config/env';
 
 export interface AuditEntryInput {
   actorId?: string;
@@ -67,6 +69,44 @@ export function sello(fila: Sellable): string {
       at: fila.at.toISOString(),
     }),
   );
+}
+
+/**
+ * El sello desde el 24/12/2026: con una clave que no está en la base, y con
+ * quién lo hizo y desde dónde. El de antes era un resumen sin clave: quien
+ * pudiera escribir en la base podía rehacer toda la cadena, y cambiar el
+ * autor o la IP no se notaba. El «2.» dice qué sello es.
+ */
+export function selloConClave(fila: Sellable & { actorId: string | null; ip: string | null }, claveHex: string): string {
+  const clave = createHmac('sha256', Buffer.from(claveHex, 'hex')).update('bitacora').digest();
+  const texto = JSON.stringify([sello(fila), fila.actorId, fila.ip]);
+  return `2.${createHmac('sha256', clave).update(texto).digest('hex')}`;
+}
+
+/**
+ * Cuánto después del primer sello con clave es normal todavía uno sin clave:
+ * lo que dura un despliegue, con la versión de antes terminando su trabajo.
+ * Pasado eso, la verificación lo cuenta aparte.
+ */
+const RELEVO_DE_SELLOS_MS = 60 * 60_000;
+
+/**
+ * Desde esta fecha toda fila lleva sello con clave, haya o no otras con clave
+ * antes. Sin una fecha fija, quien rehiciera la bitácora entera con sellos de
+ * los viejos la dejaba «completa».
+ */
+const TODAS_CON_CLAVE_DESDE = Date.UTC(2027, 1, 1);
+
+export interface RevisionDeLaBitacora {
+  ok: boolean;
+  revisadas?: number;
+  brokenAtSeq?: number;
+  /**
+   * Filas sin clave después del relevo. No es lo mismo que una alterada: si se
+   * volvió un rato a la versión anterior, son de esas horas. Si no, las
+   * escribió alguien directo en la base.
+   */
+  sinClave?: { cuantas: number; desdeSeq: number; hastaSeq: number };
 }
 
 /**
@@ -195,6 +235,8 @@ export class AuditService {
   /** Identificador arbitrario pero fijo del lock de la cadena. */
   private static readonly LOCK_KEY = 4713_0001;
 
+  private readonly clave = loadEnv().ENCRYPTION_KEY;
+
   constructor(@Inject(DB) private readonly db: Database) {}
 
   async record(entry: AuditEntryInput, tx?: Database): Promise<void> {
@@ -210,7 +252,15 @@ export class AuditService {
       const prevHash = last?.hash ?? GENESIS;
       const at = new Date();
 
-      const hash = sello({
+      // Una IPv6 se sella escrita como la base la devuelve: si no, la misma
+      // dirección escrita de otra forma parecería una fila alterada.
+      const ip = entry.ip?.includes(':')
+        ? ((await database.execute<{ ip: string }>(sql`select host(${entry.ip}::inet) as ip`)).rows[0]?.ip ?? entry.ip)
+        : (entry.ip ?? null);
+
+      const hash = selloConClave({
+        actorId: entry.actorId ?? null,
+        ip,
         prevHash,
         actorName: entry.actorName,
         role: entry.role,
@@ -222,7 +272,7 @@ export class AuditService {
         before: ordenJsonb(entry.before ?? null),
         after: ordenJsonb(entry.after ?? null),
         at,
-      });
+      }, this.clave);
 
       await database.insert(auditLog).values({
         actorId: entry.actorId,
@@ -253,7 +303,7 @@ export class AuditService {
    * Recorre la cadena y devuelve la primera fila que no cuadra.
    * Lo usa el administrador para demostrar que la bitácora no se ha tocado.
    */
-  async verifyChain(): Promise<{ ok: true; revisadas: number } | { ok: false; brokenAtSeq: number }> {
+  async verifyChain(): Promise<RevisionDeLaBitacora> {
     /*
      * Toda la cadena, por tandas (03/12/2026). Antes se leían solo las
      * primeras 5000 filas y se respondía «ok»: lo reciente, que es lo que
@@ -265,6 +315,10 @@ export class AuditService {
     let expectedPrev = GENESIS;
     let ultimo = 0;
     let revisadas = 0;
+    // Hasta cuándo vale un sello sin clave. Se acorta con la primera fila con clave.
+    let relevoHasta = TODAS_CON_CLAVE_DESDE;
+    let relevoCumplido = false;
+    let sinClave: RevisionDeLaBitacora['sinClave'];
     for (;;) {
       const rows = await this.db
         .select()
@@ -272,7 +326,7 @@ export class AuditService {
         .where(gt(auditLog.seq, ultimo))
         .orderBy(auditLog.seq)
         .limit(TANDA);
-      if (rows.length === 0) return { ok: true, revisadas };
+      if (rows.length === 0) return { ok: true, revisadas, ...(sinClave ? { sinClave } : {}) };
 
       for (const row of rows) {
         if (row.prevHash !== expectedPrev) return { ok: false, brokenAtSeq: row.seq };
@@ -289,7 +343,21 @@ export class AuditService {
           at: row.at,
         };
 
-        const { valido, permuto } = await selloValidoCediendo(fila, row.hash);
+        let valido: boolean;
+        let permuto = false;
+        if (row.hash.startsWith('2.')) {
+          relevoHasta = Math.min(relevoHasta, row.at.getTime() + RELEVO_DE_SELLOS_MS);
+          // Por el orden de las filas y no solo por su fecha: la fecha de una
+          // fila sin clave la pone quien la escribe.
+          relevoCumplido ||= row.at.getTime() > relevoHasta;
+          const ordenada = { ...fila, before: ordenJsonb(fila.before), after: ordenJsonb(fila.after), actorId: row.actorId, ip: row.ip };
+          valido = safeEqual(selloConClave(ordenada, this.clave), row.hash);
+        } else {
+          ({ valido, permuto } = await selloValidoCediendo(fila, row.hash));
+          if (relevoCumplido || row.at.getTime() > relevoHasta) {
+            sinClave = { cuantas: (sinClave?.cuantas ?? 0) + 1, desdeSeq: sinClave?.desdeSeq ?? row.seq, hastaSeq: row.seq };
+          }
+        }
         if (!valido) return { ok: false, brokenAtSeq: row.seq };
         expectedPrev = row.hash;
         ultimo = row.seq;

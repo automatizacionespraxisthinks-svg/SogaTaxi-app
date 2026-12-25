@@ -19,6 +19,7 @@ import { DispatchService } from '../dispatch/dispatch.service';
 import { FleetService } from '../fleet/fleet.service';
 import { TurnosService } from '../fleet/turnos.service';
 import { EmergenciasService } from '../fleet/emergencias.service';
+import { ZonesService } from '../pricing/zones.service';
 import { FotosService } from './fotos.service';
 import { DireccionesAprendidasService } from './direcciones-aprendidas';
 import { DireccionesConProblemasService } from './direcciones-con-problemas';
@@ -94,6 +95,7 @@ export class DriverRidesController {
     private readonly conProblemas: DireccionesConProblemasService,
     private readonly turnos: TurnosService,
     private readonly emergencias: EmergenciasService,
+    private readonly zones: ZonesService,
   ) {}
 
   /**
@@ -191,6 +193,9 @@ export class DriverRidesController {
         // y si la oficina cambiaba `ARRIVAL_RADIUS_METERS` la pantalla decía
         // una cosa y el servidor registraba otra.
         arrivalRadiusMeters: this.env.ARRIVAL_RADIUS_METERS,
+        // A los cuántos minutos sin ubicación se cierra solo el turno (24/12/2026):
+        // la app decía siempre «20», aunque la oficina lo cambiara en Ajustes.
+        posicionMaximaMin: this.zones.ajustesDespacho().posicionMaximaMin,
         positionSeconds: {
           ride: this.env.POSITION_REPORT_RIDE_SECONDS,
           idle: this.env.POSITION_REPORT_IDLE_SECONDS,
@@ -201,7 +206,7 @@ export class DriverRidesController {
       pendingOffer: session.pendingOffer
         ? {
             ...session.pendingOffer,
-            ...(session.pendingOffer.ride.despachoTurnos
+            ...(session.pendingOffer.ride.porTurnos
               ? await this.turnos
                   .paraLaOferta(driver.id, session.pendingOffer.ride, session.pendingOffer.deTurno)
                   .catch(() => ({}))
@@ -281,6 +286,7 @@ export class DriverRidesController {
 
     const arrivedAt = horaMarcada(body.haceSeg, ride.assignedAt, await this.conSenalHasta(driver.id, body.haceSeg));
     return this.rides.transition(rideId, 'DRIVER_ARRIVED', actorFrom(request), {
+      soloConConductor: driver.id,
       note,
       at: body.at,
       // Detenido o andando (11/12/2026): un «Llegué» marcado andando no enseña dónde es la recogida.
@@ -300,6 +306,7 @@ export class DriverRidesController {
     if (yaPaso(ride.status, 'IN_PROGRESS')) return ride;
 
     const aBordo = await this.rides.transition(rideId, 'IN_PROGRESS', actorFrom(request), {
+      soloConConductor: driver.id,
       note: 'Pasajero a bordo',
       at: body.at,
       patch: {
@@ -360,6 +367,7 @@ export class DriverRidesController {
     const cierre = await this.rides.cierreDeCarrera(ride, body.at);
 
     const updated = await this.rides.transition(rideId, 'COMPLETED', actorFrom(request), {
+      soloConConductor: driver.id,
       at: body.at,
       note: cierre.note,
       patch: { finishedAt: finalizada, ...cierre.patch },
@@ -433,6 +441,7 @@ export class DriverRidesController {
     const cancelada = await this.rides.cancel(rideId, motivo, actorFrom(request), {
       code: body.motivo,
       at: body.at,
+      soloConConductor: driver.id,
     });
 
     this.realtime.alertOffice({

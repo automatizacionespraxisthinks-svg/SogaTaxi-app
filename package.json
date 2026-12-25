@@ -31,7 +31,9 @@
       "ws@>=8.0.0 <8.23.0": "^8.23.0",
       "cross-spawn@>=7.0.0 <7.1.0": "^7.1.0",
       "terser@>=5.0.0 <5.51.3": "^5.51.3",
-      "exceljs>uuid": "^11.1.1"
+      "exceljs>uuid": "^11.1.1",
+      "exceljs>unzipper": "^0.12.5",
+      "semver@>=7.0.0 <7.8.6": "^7.8.6"
     },
     "onlyBuiltDependencies": [
       "esbuild",

@@ -6,69 +6,66 @@ export interface VersionDeLaApp {
   /** Nulo: la oficina no ha publicado ninguna, la app no avisa de nada. */
   versionCode: number | null;
   versionName: string | null;
-  /** De dónde se descarga el APK. Siempre HTTPS. */
+  /** La ficha en la tienda. */
   url: string | null;
   /** Por debajo de esta, la app no deja abrir turno hasta actualizar. */
   minVersionCode: number | null;
 }
 
+/** La única forma de instalar la app del conductor en Android (24/12/2026). */
+export const FICHA_DE_PLAY = 'https://play.google.com/store/apps/details?id=co.sogataxi.conductor';
+
+const NINGUNA: VersionDeLaApp = { versionCode: null, versionName: null, url: null, minVersionCode: null };
+
 /**
- * La versión publicada sale del entorno: no hay tienda que lo sepa, porque la
- * app se instala desde un APK que entrega la empresa.
- *
- * Sin número de versión o sin enlace no se anuncia nada: un aviso de
- * «actualiza» que no lleva a ningún lado es peor que no avisar.
+ * La versión publicada en Play Store. Sale del entorno y se pone cuando Google
+ * ya la publicó, no antes: revisa cada paquete durante horas o días, y exigir
+ * una versión que la tienda todavía no tiene dejaría a todos sin abrir turno.
  */
-export function versionPublicada(env: {
-  APP_ANDROID_VERSION_CODE?: number;
-  APP_ANDROID_VERSION_NAME?: string;
-  APP_ANDROID_URL?: string;
-}): VersionDeLaApp {
-  if (!env.APP_ANDROID_VERSION_CODE || !env.APP_ANDROID_URL) {
-    return { versionCode: null, versionName: null, url: null, minVersionCode: null };
-  }
+export function versionEnPlay(env: { APP_ANDROID_PLAY_VERSION_CODE?: number; APP_ANDROID_PLAY_VERSION_NAME?: string }): VersionDeLaApp {
+  const version = env.APP_ANDROID_PLAY_VERSION_CODE;
+  if (!version) return NINGUNA;
   return {
-    versionCode: env.APP_ANDROID_VERSION_CODE,
-    versionName: env.APP_ANDROID_VERSION_NAME ?? null,
-    url: env.APP_ANDROID_URL,
+    versionCode: version,
+    versionName: env.APP_ANDROID_PLAY_VERSION_NAME ?? null,
+    url: FICHA_DE_PLAY,
     // Decisión de la empresa (03/12/2026): cada versión publicada es
     // obligatoria, para que todos usen las mejoras. La mínima es la publicada.
-    minVersionCode: env.APP_ANDROID_VERSION_CODE,
+    minVersionCode: version,
   };
 }
 
 /**
- * La indicación para las apps de antes de la 0.9.3 (13/12/2026).
- *
- * En la 0.9.0, «Actualizar» abre Play Store, donde la app todavía no está, y
- * se queda en «Reintentar». Esa versión no se puede cambiar, pero sí pinta en
- * su aviso el nombre de la versión que le da el servidor: ahí va dónde tocar.
- * Su único enlace a una página nuestra es «Política de privacidad», que ofrece
- * la descarga en Android. Desde la 0.9.3 la app dice su versión
- * (`x-app-version`) y recibe el nombre limpio. Quitar cuando nadie siga en la
- * 0.9.0.
+ * Para las copias que se instalaron con el archivo suelto, antes de Play Store
+ * (24/12/2026). Su botón «Actualizar» intenta descargar un archivo que ya no
+ * existe y no se puede cambiar, pero sí pintan el nombre de la versión que les
+ * da el servidor: ahí va qué hacer. Y no se les exige: bloquearles el turno
+ * con un botón que no sirve los dejaría sin trabajar.
  */
-export const INDICACION_PARA_APPS_VIEJAS =
-  'Si «Actualizar» abre Play Store y no deja, baja hasta el final de esta pantalla y toca «Política de privacidad»';
+export const INDICACION_PARA_APPS_VIEJAS = 'Abre Play Store, busca «SOGATAXI Conductor» y toca «Instalar» o «Actualizar»';
 
-export function versionParaLaApp(publicada: VersionDeLaApp, versionDeLaApp: string | undefined): VersionDeLaApp {
-  if (versionDeLaApp || !publicada.versionName) return publicada;
-  return { ...publicada, versionName: `${publicada.versionName}. ${INDICACION_PARA_APPS_VIEJAS}` };
+export function versionParaAppsViejas(enPlay: VersionDeLaApp): VersionDeLaApp {
+  if (!enPlay.versionCode) return enPlay;
+  return {
+    ...enPlay,
+    versionName: enPlay.versionName ? `${enPlay.versionName}. ${INDICACION_PARA_APPS_VIEJAS}` : INDICACION_PARA_APPS_VIEJAS,
+    minVersionCode: null,
+  };
 }
 
 /**
  * Pública a propósito: la app la consulta también antes de entrar, y no dice
- * nada que no se vea instalando el APK.
+ * nada que no se vea en la tienda.
  */
 @Controller('v1/app')
 export class AppConductorController {
-  private readonly version = versionPublicada(loadEnv());
+  private readonly enPlay = versionEnPlay(loadEnv());
 
   @Get('conductor-android')
   @Header('cache-control', 'public, max-age=300')
-  // La respuesta cambia según la versión que diga la app.
-  @Header('vary', 'x-app-version')
-  conductorAndroid(@Headers('x-app-version') versionDeLaApp?: string): VersionDeLaApp {
-    return versionParaLaApp(this.version, versionDeLaApp);
+  // La respuesta cambia según la tienda que diga la app.
+  @Header('vary', 'x-app-tienda')
+  conductorAndroid(@Headers('x-app-tienda') tienda?: string): VersionDeLaApp {
+    return tienda === 'play' ? this.enPlay : versionParaAppsViejas(this.enPlay);
   }
 }

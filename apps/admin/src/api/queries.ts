@@ -72,7 +72,7 @@ export function usePlazos() {
 export function useAuditVerification() {
   return useQuery({
     queryKey: ['audit-verify'],
-    queryFn: () => api.get<{ ok: boolean; brokenAtSeq?: number }>('/v1/audit/verify'),
+    queryFn: () => api.get<{ ok: boolean; brokenAtSeq?: number; sinClave?: { cuantas: number; desdeSeq: number; hastaSeq: number } }>('/v1/audit/verify'),
     staleTime: 5 * 60_000,
     retry: false,
   });

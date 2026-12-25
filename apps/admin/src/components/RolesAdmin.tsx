@@ -383,6 +383,7 @@ function EditorDeRol({ rol, movidos, onListo }: { rol?: Rol; movidos?: Permiso[]
   const [codigo, setCodigo] = useState('');
   const [error, setError] = useState<string>();
   const [confirmarBorrado, setConfirmarBorrado] = useState(false);
+  const pidioBorrar = useRef(0);
 
   useEffect(() => {
     if (!confirmarBorrado) return;
@@ -562,7 +563,13 @@ function EditorDeRol({ rol, movidos, onListo }: { rol?: Rol; movidos?: Permiso[]
             variant={confirmarBorrado ? 'danger' : 'ghost'}
             icon={<Trash2 className="size-4" />}
             loading={borrar.isPending}
-            onClick={() => (confirmarBorrado ? borrar.mutate() : setConfirmarBorrado(true))}
+            onClick={() => {
+              if (!confirmarBorrado) {
+                pidioBorrar.current = Date.now();
+                setConfirmarBorrado(true);
+                // Un doble clic no es una confirmación (24/12/2026).
+              } else if (Date.now() - pidioBorrar.current > 600) borrar.mutate();
+            }}
           >
             {confirmarBorrado ? '¿Borrar el rol?' : 'Borrar'}
           </Button>

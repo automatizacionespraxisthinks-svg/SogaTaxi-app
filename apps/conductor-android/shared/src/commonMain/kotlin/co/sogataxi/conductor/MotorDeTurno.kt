@@ -90,10 +90,14 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
     private var cadenciaEspera = 2
     private var ultimoEnvio = 0L
 
+    /** Falso mientras el sistema lo revivió y la oficina no ha dicho que el turno sigue. */
+    private var confirmado = true
+
     /** `revivido`: lo arrancó el sistema solo, no el conductor desde la pantalla. */
     fun iniciar(revivido: Boolean) {
         if (activo) return
         activo = true
+        confirmado = !revivido
         // Si quedaba el aviso de un turno interrumpido, ya no aplica.
         Avisos.quitar()
         avisoSinGps = false
@@ -124,12 +128,35 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
             // También si la API confirma que ya no hay turno (la oficina lo
             // cerró con el socket caído y se perdió `shift:closed`): sin esto
             // el GPS seguía enviando cada 2 s y la API rechazaba cada envío.
-            Sesion.flujo.map { it.fase to it.enLinea }.distinctUntilChanged().collect { (fase, enLinea) ->
-                if (fase == Fase.ACCESO || (fase == Fase.FUERA_DE_TURNO && enLinea)) detener()
-                else configurarGps(modoGps(fase))
+            Sesion.flujo.map { Triple(it.fase, it.enLinea, it.turnoDesde != null) }.distinctUntilChanged()
+                .collect { (fase, enLinea, conTurno) ->
+                    // Viendo el resumen también se puede haber cerrado (24/12/2026).
+                    val cerrado = fase == Fase.FUERA_DE_TURNO || (fase == Fase.RESUMEN && !conTurno)
+                    if (fase == Fase.ACCESO || (cerrado && enLinea)) detener() else configurarGps(modoGps(fase))
+                }
+        }
+        if (revivido) escena.launch {
+            // Lo que el teléfono recuerda puede ser de ayer (24/12/2026): antes
+            // de leer la ubicación, la oficina confirma que el turno sigue abierto.
+            while (activo && !confirmado) {
+                if (Sesion.refrescar()) {
+                    confirmado = true
+                    // Los dos minutos sin lecturas se cuentan desde aquí.
+                    iniciadoEn = ahoraMs()
+                    val fase = Sesion.flujo.value.faseDelTurno
+                    if (fase != Fase.ACCESO && fase != Fase.FUERA_DE_TURNO) configurarGps(modoGps(fase), forzar = true)
+                } else {
+                    delay(15_000)
+                }
             }
         }
     }
+
+    /**
+     * Revivido sin señal en plena carrera se lee igual, sin enviar: si no, los
+     * metros a la recogida no salían y «Llegué» quedaba sin su sitio.
+     */
+    private fun puedeLeer() = confirmado || Sesion.flujo.value.fase == Fase.CARRERA
 
     /** Al volver la red (wifi o datos), se reenvía la cola sin esperar al socket. */
     fun volvioLaRed() {
@@ -148,14 +175,21 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
      * minutos sin una sola lectura (fuera de la pausa), se le avisa una vez.
      */
     private fun vigilarGps() {
-        if (!activo || modoActual == ModoGps.PAUSA) return
+        if (!activo || !confirmado || modoActual == ModoGps.PAUSA) return
         // El conductor abrió la app (eso quita el aviso) y la ubicación sigue
         // sin llegar: se le vuelve a avisar pasados otros dos minutos
         // (02/12/2026). Antes el aviso salía una sola vez por turno.
         if (avisoSinGps && Avisos.sinGpsQuitadoEn > avisadoSinGpsEn) avisoSinGps = false
         if (avisoSinGps) return
         val desde = maxOf(ultimaLecturaEn, iniciadoEn, Avisos.sinGpsQuitadoEn)
-        if (ahoraMs() - desde < SIN_GPS_MS) return
+        val callado = ahoraMs() - desde
+        if (callado < 0) {
+            // Le corrigieron la hora hacia atrás: los dos minutos empiezan de nuevo.
+            ultimaLecturaEn = ahoraMs()
+            iniciadoEn = ultimaLecturaEn
+            Avisos.sinGpsQuitadoEn = 0L
+        }
+        if (callado < SIN_GPS_MS) return
         avisoSinGps = true
         avisadoSinGpsEn = ahoraMs()
         Diagnostico.evento("Dos minutos sin lecturas de GPS con el turno abierto")
@@ -193,7 +227,7 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
             plataforma.quitarAviso(Avisos.SIN_GPS)
         }
         Diagnostico.lectura(contarHueco)
-        Posicion.ultima = punto.lat to punto.lng
+        Posicion.poner(punto.lat, punto.lng)
 
         // Distancia a la recogida mientras va por el cliente: la pantalla
         // dice cuánto falta y si ya puede marcar "Llegué".
@@ -204,6 +238,9 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         ) {
             Sesion.acercarse(metrosEntre(punto.lat, punto.lng, carrera.lat, carrera.lng))
         }
+
+        // Leída para la pantalla y las etapas; a la oficina, cuando confirme el turno.
+        if (!confirmado) return
 
         val rideId = Sesion.carreraEnCurso
         val cadencia = when {
@@ -216,7 +253,9 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
         // Con holgura: la lectura llega al mismo ritmo que el envío, y una
         // que se adelante unos milisegundos no puede saltarse su turno
         // (el taxi se movería a saltos del doble en el mapa).
-        if (ahoraMs() - ultimoEnvio < cadencia - HOLGURA_ENVIO_MS) return
+        // Una resta negativa es que al teléfono le corrigieron la hora hacia
+        // atrás (24/12/2026): se envía ya, en vez de callar hasta alcanzarla.
+        if (ahoraMs() - ultimoEnvio in 0 until cadencia - HOLGURA_ENVIO_MS) return
         ultimoEnvio = ahoraMs()
 
         val cuerpo = buildJsonObject {
@@ -255,7 +294,7 @@ class MotorDeTurno(private val anfitrion: AnfitrionDeTurno) : OyenteTiempoReal {
      */
     private fun configurarGps(modo: ModoGps, forzar: Boolean = false) {
         // Nunca después de detener: dejaría el GPS encendido sin turno.
-        if (!activo) return
+        if (!activo || !puedeLeer()) return
         if (modo == modoActual && !forzar) return
         val intervaloMs = when (modo) {
             ModoGps.CARRERA -> 1_000L

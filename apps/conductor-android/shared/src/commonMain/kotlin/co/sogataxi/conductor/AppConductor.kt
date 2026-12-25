@@ -96,6 +96,28 @@ private fun Raiz() {
     val diag by Diagnostico.flujo.collectAsState()
     val versionNueva by Actualizacion.flujo.collectAsState()
 
+    /*
+     * El aviso de para qué se usa la ubicación va antes que el GPS, también si
+     * el turno ya estaba abierto (24/12/2026): otro conductor que entra en un
+     * teléfono con el permiso dado, o quien se actualiza en pleno turno.
+     */
+    val pedirUbicacion = rememberPedirPermisos {
+        // Dijo que no con el turno corriendo: se deja de registrar ya.
+        if (plataforma.rechazoElAvisoDeUbicacion() && Diagnostico.flujo.value.turnoDesde != null) plataforma.detenerTurno()
+        alinearTurno(Sesion.flujo.value.faseDelTurno, Diagnostico.flujo.value.turnoDesde != null)
+    }
+    var avisando by remember { mutableStateOf(false) }
+    fun alinear() {
+        val fase = Sesion.flujo.value.faseDelTurno
+        val corriendo = Diagnostico.flujo.value.turnoDesde != null
+        alinearTurno(fase, corriendo)
+        // Nunca encima de una oferta: dura segundos y el aviso se lee despacio.
+        val falta = abierto(fase) && Ofertas.flujo.value == null &&
+            plataforma.tienePermisoDeUbicacion() && plataforma.faltaElAvisoDeUbicacion()
+        if (falta && !avisando) pedirUbicacion()
+        avisando = falta
+    }
+
     // Al volver a la app: el estado real de la API, y el turno alineado con
     // él. Si el turno está abierto pero el sistema lo mató, se vuelve a
     // iniciar desde aquí, que es primer plano.
@@ -104,16 +126,32 @@ private fun Raiz() {
         Mensajes.enPantalla(true)
         escena.launch {
             Sesion.refrescar()
+            // El turno se retoma antes de pedir nada más (24/12/2026): si el
+            // conductor se pasa a Maps mientras tanto, Android ya no lo deja.
+            avisando = false
+            alinear()
             Mensajes.cargar()
-            alinearTurno(Sesion.flujo.value.fase, Diagnostico.flujo.value.turnoDesde != null)
             Actualizacion.revisar()
         }
-        Actualizacion.alVolver()
+    }
+
+    // Las etapas guardadas las reenvía el servicio. Con el servicio apagado
+    // —sin permiso de ubicación, o tras un «Ahora no»— no lo hacía nadie
+    // (24/12/2026): la oficina seguía viendo la carrera sin terminar.
+    val ciclo = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                Diagnostico.flujo.value.turnoDesde == null && Prefs.token != null && Cola.hayDelConductor()
+            ) {
+                Cola.vaciar()
+            }
+            delay(20_000)
+        }
     }
 
     // Con la app en pantalla también se pregunta cada cinco minutos (13/12/2026):
     // quien la deja abierta todo el turno se entera igual de una versión nueva.
-    val ciclo = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
         while (true) {
             delay(Actualizacion.CON_LA_APP_ABIERTA_MS)
@@ -127,12 +165,26 @@ private fun Raiz() {
     // primera composición se salta: la fase guardada puede ser vieja y la
     // alinea ON_RESUME después de preguntar a la API.
     val primeraFase = remember { mutableStateOf(true) }
-    LaunchedEffect(sesion.fase) {
+    LaunchedEffect(sesion.faseDelTurno) {
         if (primeraFase.value) {
             primeraFase.value = false
         } else {
-            alinearTurno(sesion.fase, Diagnostico.flujo.value.turnoDesde != null)
+            alinear()
         }
+    }
+
+    // Llega una oferta: el aviso de ubicación se quita, que la taparía. Al
+    // irse la oferta vuelve a salir.
+    val hayOferta = Ofertas.flujo.collectAsState().value != null
+    val huboOferta = remember { mutableStateOf(false) }
+    LaunchedEffect(hayOferta) {
+        if (hayOferta) {
+            plataforma.cerrarAvisoDeUbicacion()
+            avisando = false
+        } else if (huboOferta.value) {
+            alinear()
+        }
+        huboOferta.value = hayOferta
     }
 
     // Con la app atrás o el teléfono bloqueado nada queda «leído».
@@ -154,33 +206,36 @@ private fun Raiz() {
     LaunchedEffect(pedirMensajes) { if (pedirMensajes > 0 && conSesion) verMensajes = true }
     AlRetroceder(verMensajes) { verMensajes = false }
 
-    Column(Modifier.fillMaxSize().background(Marca.fondo)) {
-        Cabecera(
-            sesion, diag.turnoDesde != null, mensajes.sinLeer.takeIf { conSesion },
-            alAbrirMenu = if (conMenu && !verMensajes) {
-                { Navegacion.ir(if (Navegacion.flujo.value == Vista.MENU) Vista.PRINCIPAL else Vista.MENU) }
-            } else {
-                null
-            },
-        ) { verMensajes = true }
-        if (verMensajes && conSesion) {
-            PantallaMensajes(mensajes, alVolver = { verMensajes = false })
-            return@Column
-        }
-        if (conSesion && oferta == null) {
-            mensajes.pendiente?.let { FranjaDeMensaje(it, mensajes.puedeEscribir) { verMensajes = true } }
-        }
-        Letreros(sesion, versionNueva)
-        when (sesion.fase) {
-            Fase.ACCESO -> PantallaAcceso()
-            Fase.FUERA_DE_TURNO -> PantallaFueraDeTurno(sesion, alAbrir = {
-                alinearTurno(Fase.DISPONIBLE, false)
-            })
-            Fase.DISPONIBLE, Fase.PAUSA, Fase.OCUPADO -> PantallaEnTurno(sesion, alCerrar = {
-                plataforma.detenerTurno()
-            })
-            Fase.CARRERA -> PantallaCarrera(sesion)
-            Fase.RESUMEN -> PantallaResumen(sesion)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val pantallaBaja = maxHeight < 700.dp
+        Column(Modifier.fillMaxSize().background(Marca.fondo)) {
+            Cabecera(
+                sesion, diag.turnoDesde != null, mensajes.sinLeer.takeIf { conSesion },
+                alAbrirMenu = if (conMenu && !verMensajes) {
+                    { Navegacion.ir(if (Navegacion.flujo.value == Vista.MENU) Vista.PRINCIPAL else Vista.MENU) }
+                } else {
+                    null
+                },
+            ) { verMensajes = true }
+            if (verMensajes && conSesion) {
+                PantallaMensajes(mensajes, alVolver = { verMensajes = false })
+                return@Column
+            }
+            if (conSesion && oferta == null) {
+                mensajes.pendiente?.let { FranjaDeMensaje(it, mensajes.puedeEscribir, compacta = sesion.fase == Fase.CARRERA && pantallaBaja) { verMensajes = true } }
+            }
+            Letreros(sesion, versionNueva, sinUbicacion = diag.turnoDesde == null, alActivarUbicacion = pedirUbicacion)
+            when (sesion.fase) {
+                Fase.ACCESO -> PantallaAcceso()
+                Fase.FUERA_DE_TURNO -> PantallaFueraDeTurno(sesion, alAbrir = {
+                    alinearTurno(Fase.DISPONIBLE, false)
+                })
+                Fase.DISPONIBLE, Fase.PAUSA, Fase.OCUPADO -> PantallaEnTurno(sesion, alCerrar = {
+                    plataforma.detenerTurno()
+                })
+                Fase.CARRERA -> PantallaCarrera(sesion)
+                Fase.RESUMEN -> PantallaResumen(sesion)
+            }
         }
     }
 }
@@ -238,7 +293,12 @@ private fun AvisoImportante() {
                 sesion.tituloDelAviso ?: "Aviso",
                 color = Marca.tinta, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold,
             )
-            Text(texto, color = Marca.tinta.copy(alpha = 0.8f), fontSize = 18.sp, lineHeight = 24.sp)
+            // Con letra grande o un texto largo se desliza (24/12/2026): antes
+            // empujaba «Entendido» fuera de la pantalla y no se podía seguir.
+            Text(
+                texto, color = Marca.tinta.copy(alpha = 0.8f), fontSize = 18.sp, lineHeight = 24.sp,
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            )
             Spacer(Modifier.height(8.dp))
             // Tinta: «funciona, sigo». No es una acción de marca ni una alerta.
             Button(
@@ -253,10 +313,12 @@ private fun AvisoImportante() {
     }
 }
 
+private fun abierto(fase: Fase) = fase != Fase.ACCESO && fase != Fase.FUERA_DE_TURNO
+
 /** El turno corre en el teléfono si y solo si hay turno abierto en la oficina. */
-private fun alinearTurno(fase: Fase, corriendo: Boolean) {
-    val enTurno = fase == Fase.DISPONIBLE || fase == Fase.PAUSA || fase == Fase.OCUPADO || fase == Fase.CARRERA || fase == Fase.RESUMEN
-    if (enTurno && !corriendo && plataforma.tienePermisoDeUbicacion()) plataforma.iniciarTurno()
+internal fun alinearTurno(fase: Fase, corriendo: Boolean) {
+    val enTurno = abierto(fase)
+    if (enTurno && !corriendo && plataforma.tienePermisoDeUbicacion() && !plataforma.faltaElAvisoDeUbicacion()) plataforma.iniciarTurno()
     if (!enTurno && corriendo) plataforma.detenerTurno()
 }
 
@@ -338,8 +400,7 @@ private fun Cabecera(sesion: EstadoSesion, servicio: Boolean, sinLeer: Int?, alA
  * no va a actualizar la app ni a renovar el SOAT.
  */
 @Composable
-private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?) {
-    val descargaActual by Actualizacion.flujoDeDescarga.collectAsState()
+private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?, sinUbicacion: Boolean, alActivarUbicacion: () -> Unit) {
     val enCarrera = sesion.fase == Fase.CARRERA
     val version = versionNueva?.takeIf { !enCarrera }
     // Con turno abierto solo cuentan los papeles del conductor y los del carro
@@ -351,7 +412,10 @@ private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?) {
         .takeIf { !enCarrera && sesion.fase != Fase.ACCESO }.orEmpty()
         .filter { placaDelTurno == null || it.placa == null || it.placa.equals(placaDelTurno, ignoreCase = true) }
     val conDocumentos = documentos.any { it.bloquea || !it.visto } || (sesion.excepciones.isNotEmpty() && !enCarrera && sesion.fase != Fase.ACCESO)
-    if (sesion.encoladas == 0 && version == null && !conDocumentos) return
+    // En turno lo dice su propia pantalla; en carrera no lo decía nadie.
+    val apagada = enCarrera && sinUbicacion &&
+        (!plataforma.tienePermisoDeUbicacion() || plataforma.faltaElAvisoDeUbicacion())
+    if (sesion.encoladas == 0 && version == null && !conDocumentos && !apagada) return
 
     // Con tope y desplazamiento propio: en un teléfono pequeño, tres letreros
     // no pueden dejar sin sitio el botón de iniciar turno.
@@ -363,6 +427,15 @@ private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?) {
             .padding(start = 12.dp, end = 12.dp, top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (apagada) {
+            Letrero(
+                Tono.CRITICO,
+                titulo = "Tu ubicación está apagada",
+                texto = "La oficina y el cliente no ven tu taxi.",
+                accion = "Activar",
+                alPulsar = alActivarUbicacion,
+            )
+        }
         if (sesion.encoladas > 0) {
             val una = sesion.encoladas == 1
             Letrero(
@@ -372,24 +445,14 @@ private fun Letreros(sesion: EstadoSesion, versionNueva: VersionNueva?) {
             )
         }
         version?.let {
-            // Mientras baja e instala, el letrero dice cómo va y el botón no se
-            // repite (13/12/2026): antes no se sabía si el toque había servido.
-            val descarga = descargaActual
-            val ocupado = descarga is Descarga.Bajando || descarga == Descarga.Instalando
             Letrero(
                 if (it.obligatoria) Tono.CRITICO else Tono.EXITO,
                 titulo = if (it.obligatoria) "Actualiza la app para abrir turno" else "Hay una versión nueva",
-                texto = when (descarga) {
-                    is Descarga.Bajando -> "Descargando la versión nueva" + (descarga.porciento?.let { p -> "… $p %" } ?: "…")
-                    Descarga.Instalando -> "Android te pregunta si quieres actualizar: toca «Actualizar» o «Instalar»."
-                    Descarga.FaltaPermiso -> "Activa «Permitir de esta fuente» para SOGATAXI y vuelve: la instalación sigue sola."
-                    is Descarga.Fallo -> descarga.texto
-                    Descarga.Quieta -> listOfNotNull(
-                        it.nombre?.let { nombre -> "Versión $nombre." },
-                        if (it.obligatoria) "La que tienes ya no funciona con la oficina." else "Instálala cuando estés sin carrera.",
-                    ).joinToString(" ")
-                },
-                accion = if (ocupado) null else "Actualizar",
+                texto = listOfNotNull(
+                    it.nombre?.let { nombre -> "Versión $nombre." },
+                    if (it.obligatoria) "La que tienes ya no funciona con la oficina." else "Instálala cuando estés sin carrera.",
+                ).joinToString(" "),
+                accion = "Actualizar",
                 alPulsar = { plataforma.actualizar(it.enlace) },
             )
         }

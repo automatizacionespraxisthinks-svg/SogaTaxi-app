@@ -410,6 +410,7 @@ export function Carreras() {
           <Reservas
             reservas={reservas}
             cargando={pendientes.isLoading}
+            fallo={pendientes.isError}
             onCambio={actualizar}
             onAbrir={(ride) => navigate({ pathname: `/carreras/${ride.id}`, search: location.search })}
           />

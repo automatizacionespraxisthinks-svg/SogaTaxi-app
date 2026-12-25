@@ -177,7 +177,7 @@ fun LetreroDeDocumentos(
             Text(d.texto, color = Marca.tinta, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (d.id.isNotEmpty()) {
                 Box(
-                    Modifier.size(48.dp).clip(CircleShape).clickable { alLeer(d) },
+                    Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Quitar este aviso") { alLeer(d) },
                     contentAlignment = Alignment.Center,
                 ) { Text("✕", color = Marca.tinta, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
             }

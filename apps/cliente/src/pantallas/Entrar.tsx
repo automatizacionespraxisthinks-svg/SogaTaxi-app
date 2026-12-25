@@ -21,6 +21,10 @@ export function Entrar({ onEntrar }: { onEntrar: (s: Sesion) => void }) {
     try {
       const sesion = await pedir<Sesion>('/v1/cliente/registro', { body: datos.data });
       guardarSesion(sesion);
+      // Si entra otro número, no hereda la casa ni el trabajo de quien usó antes
+      // este celular (24/12/2026). El mismo número los encuentra como los dejó.
+      const deCasa = (n: string) => n.replace(/\D/g, '').slice(-10);
+      if (deCasa(leer('celular', '')) !== deCasa(celular)) for (const k of ['medio', 'lugares', 'recientes']) guardar(k, null);
       guardar('nombre', nombre.trim());
       guardar('celular', celular.trim());
       onEntrar(sesion);

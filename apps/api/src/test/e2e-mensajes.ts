@@ -97,7 +97,8 @@ async function main() {
   try {
     const tokenUno = await entrar(UNO);
     const tokenOtro = await entrar(OTRO);
-    // Punto de partida: el 101 en turno, el 102 fuera.
+    // Punto de partida: el 101 en turno, el 102 fuera, y sin mensajes por leer que dejara otra prueba.
+    await db.query(`update driver_messages set read_at = now() where driver_id = $1 and de = 'conductor' and read_at is null`, [idUno]);
     await llamar('/v1/driver/shift/close', { token: tokenOtro, body: {} });
     await llamar('/v1/driver/shift/close', { token: tokenUno, body: {} });
     const abrir = await llamar('/v1/driver/shift/open', { token: tokenUno, body: { plate: UNO.plate } });

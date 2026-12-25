@@ -193,6 +193,13 @@ export class DireccionesAprendidasService {
   private async refrescar(): Promise<void> {
     if (Date.now() - this.leidasEn < REFRESCO_MS) return;
     this.leyendo ??= this.leer().finally(() => (this.leyendo = null));
+    // Ya hay unas (24/12/2026): se sigue con ellas y las nuevas llegan por
+    // detrás, para que quien pide un taxi no espere. Si falla, se vuelve a
+    // intentar en un minuto.
+    if (this.leidasEn > 0) {
+      this.leyendo.catch(() => (this.leidasEn = Date.now() - REFRESCO_MS + 60_000));
+      return;
+    }
     await this.leyendo;
   }
 

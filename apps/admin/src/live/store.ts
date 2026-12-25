@@ -4,6 +4,7 @@ import { OPEN_RIDE_STATUSES, pointInPolygon, type Point } from '@tax/shared';
 import { ApiError, api } from '../api/client';
 import { connectOfficeSocket, type OfficeAlert } from '../api/socket';
 import { sonarAlarma } from './alarma';
+import { conCalma } from './con-calma';
 import {
   toDriver,
   toRide,
@@ -260,11 +261,16 @@ function cerrada(ride: Ride): boolean {
  * descarta, para que no vuelva a pintar lo de antes del cambio.
  */
 let lecturaDeFlota = 0;
+let ultimaFlotaAplicada = 0;
 
 async function loadDrivers(): Promise<void> {
   const esta = ++lecturaDeFlota;
   const rows = await api.get<ApiDriver[]>('/v1/admin/drivers');
-  if (esta !== lecturaDeFlota) return;
+  // Solo si ya se aplicó una más nueva (24/12/2026). Descartar toda la que no
+  // fuera la última pedida dejaba la flota congelada en hora pico: siempre
+  // había otra en camino.
+  if (esta < ultimaFlotaAplicada) return;
+  ultimaFlotaAplicada = esta;
   emit({ drivers: rows.map(toDriver) });
 }
 
@@ -311,39 +317,19 @@ export async function loadRideDetail(rideId: string): Promise<Ride> {
 
 /* -------------------------------------------------- refresco con rebote --- */
 
-let refreshTimer: number | undefined;
-
-/**
- * Varios eventos seguidos —una oleada ofreciendo a cinco conductores— no
- * deben disparar cinco recargas de la lista completa.
- */
-function scheduleRefresh(): void {
-  if (refreshTimer !== undefined) return;
-  refreshTimer = window.setTimeout(() => {
-    refreshTimer = undefined;
-    void loadRides()
+const scheduleRefresh = conCalma(
+  () =>
+    loadRides()
       // Si el listado vuelve a cargar, el letrero de error ya no es verdad.
       .then(() => {
         if (state.error) emit({ error: null });
       })
-      .catch(reportError);
-  }, 400);
-}
+      .catch(reportError),
+  2_500,
+);
 
-/**
- * La flota se vuelve a pedir cuando el servidor avisa que un conductor
- * cambió de estado (02/12/2026). Varios avisos seguidos —una oleada que
- * acepta, tres que abren turno— hacen una sola petición.
- */
-let flotaTimer: number | undefined;
-
-function scheduleFlota(): void {
-  if (flotaTimer !== undefined) return;
-  flotaTimer = window.setTimeout(() => {
-    flotaTimer = undefined;
-    void loadDrivers().catch(() => undefined);
-  }, 400);
-}
+/** La flota, cuando el servidor avisa que un conductor cambió de estado (02/12/2026). */
+const scheduleFlota = conCalma(() => loadDrivers().catch(() => undefined), 2_000);
 
 /** Los que suenan pero no tienen letrero propio en la lista: no ocupan cupo. */
 const AVISOS_SIN_LETRERO = new Set(['no_driver', 'line_down']);
@@ -538,6 +524,10 @@ export function startLive(): () => void {
       if (everConnected) {
         // Durante la caída pasaron cosas de las que el socket ya no avisará.
         void bootstrap();
+      } else {
+        // Lo que cambió entre la carga inicial y esta conexión (24/12/2026).
+        scheduleRefresh();
+        scheduleFlota();
       }
       everConnected = true;
     },
@@ -582,7 +572,7 @@ export function startLive(): () => void {
       // oleada, no cuando termina de volver una peticion.
       emit({
         rides: state.rides.map((ride) =>
-          ride.id === rideId ? { ...ride, wave: entrada.wave, waveLog: [...(ride.waveLog ?? []), entrada] } : ride,
+          ride.id === rideId ? { ...ride, wave: entrada.wave, waveLog: unirRondas(ride.waveLog ?? [], [entrada]) } : ride,
         ),
       });
 

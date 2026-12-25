@@ -207,12 +207,20 @@ export const DIAS_DE_AVISOS_ENTREGADOS = 30;
 /** Días que se conserva una sesión del panel que ya no sirve: por si hay que revisar desde dónde entraron. */
 export const DIAS_DE_SESIONES_VENCIDAS = 30;
 
+/**
+ * Días sin abrir la aplicación del cliente tras los que su cuenta se borra
+ * (24/12/2026): el nombre y el celular no se guardan para siempre, y una
+ * sesión olvidada en un celular viejo deja de servir. Las carreras quedan.
+ */
+export const DIAS_DE_CUENTA_SIN_USO = 180;
+
 /** Cuántas filas se fueron de cada tabla. */
 export interface TablasDeServicio {
   claves: number;
   avisos: number;
   sesiones: number;
   reportes: number;
+  cuentas: number;
 }
 
 /**
@@ -241,11 +249,18 @@ export async function purgarTablasDeServicio(db: Database): Promise<TablasDeServ
   const reportes = await db.execute(
     sql`delete from report_exports where created_at < now() - make_interval(days => ${DIAS_DE_REPORTES})`,
   );
+  // La bloqueada se queda: es la que sostiene el bloqueo de ese celular.
+  const cuentas = await db.execute(sql`
+    delete from clientes_app c
+     where c.bloqueado_en is null
+       and greatest(c.creado_en, c.visto_en) < now() - make_interval(days => ${DIAS_DE_CUENTA_SIN_USO})
+       and not exists (select 1 from rides r where r.cliente_app_id = c.id and r.created_at > now() - interval '2 days')`);
   return {
     claves: claves.rowCount ?? 0,
     avisos: avisos.rowCount ?? 0,
     sesiones: sesiones.rowCount ?? 0,
     reportes: reportes.rowCount ?? 0,
+    cuentas: cuentas.rowCount ?? 0,
   };
 }
 

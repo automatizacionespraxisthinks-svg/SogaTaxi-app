@@ -42,7 +42,8 @@ object Api {
 
     /** Bytes crudos (la foto del lugar), con el token del conductor. */
     suspend fun bytes(ruta: String): ByteArray {
-        val respuesta = enviar("GET", ruta, cabeceras(), null, "Sin señal")
+        // Una descarga larga no sirve para medir el reloj.
+        val respuesta = enviar("GET", ruta, cabeceras(), null, "Sin señal", conReloj = false)
         if (respuesta.estado !in 200..299) throw ApiError(respuesta.estado, null, "No se pudo cargar la foto.")
         return respuesta.cuerpo
     }
@@ -51,6 +52,7 @@ object Api {
         Prefs.token?.let { put("authorization", "Bearer $it") }
         // Para que el panel sepa quién ya actualizó (13/12/2026).
         plataforma.versionDeLaApp?.let { put("x-app-version", it.toString()) }
+        plataforma.tienda?.let { put("x-app-tienda", it) }
     }
 
     private suspend fun enviar(
@@ -59,8 +61,11 @@ object Api {
         cabeceras: Map<String, String>,
         cuerpo: String?,
         sinSenal: String,
+        conReloj: Boolean = true,
     ): RespuestaHttp = try {
+        val antes = ahoraMs()
         plataforma.http(metodo, Prefs.apiBase + ruta, cabeceras, cuerpo, TIEMPO_MS)
+            .also { if (conReloj) Reloj.medir(it.fecha, antes, ahoraMs()) }
     } catch (e: SinSenal) {
         // Con la fecha mal puesta «sin señal» lo dejaba así para siempre: se
         // dice lo que la plataforma averiguó.

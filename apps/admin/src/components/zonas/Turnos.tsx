@@ -130,14 +130,35 @@ function Turnos({ guardados, editable }: { guardados: AjustesDespacho; editable:
   const cercaniaS = distancias.length * t.cercaniaEsperaSeg;
 
   const guardar = async () => {
-    const nuevos = { ...guardados, lejanos: { ...guardados.lejanos, candidatos }, posicionMaximaMin: sinReportar, turnos: t };
+    if (guardando) return;
+    /*
+     * Solo lo que se cambió aquí, encima de lo que hay guardado ahora
+     * (24/12/2026): con todo lo de la pantalla, quien la tenía abierta desde
+     * antes le deshacía el cambio a otro administrador sin que nadie lo viera.
+     */
+    setGuardando(true);
+    setError(null);
+    let actuales: AjustesDespacho;
+    try {
+      actuales = await api.get<AjustesDespacho>('/v1/admin/dispatch');
+    } catch {
+      setError('No se pudo guardar. Revise la conexión y vuelva a intentarlo.');
+      setGuardando(false);
+      return;
+    }
+    const cambiados = Object.fromEntries(Object.entries(t).filter(([campo, valor]) => valor !== base[campo as keyof AjustesTurnos]));
+    const nuevos = {
+      ...actuales,
+      lejanos: { ...actuales.lejanos, ...(candidatos !== guardados.lejanos.candidatos ? { candidatos } : {}) },
+      posicionMaximaMin: sinReportar !== guardados.posicionMaximaMin ? sinReportar : actuales.posicionMaximaMin,
+      turnos: { ...AJUSTES_TURNOS_DE_FABRICA, ...actuales.turnos, ...cambiados },
+    };
     const validacion = ajustesDespachoSchema.safeParse(nuevos);
     if (!validacion.success) {
       setError(validacion.error.issues[0]?.message ?? 'Revise los valores');
+      setGuardando(false);
       return;
     }
-    setGuardando(true);
-    setError(null);
     try {
       const datos = await api.patch<AjustesDespacho>('/v1/admin/dispatch', validacion.data);
       cliente.setQueryData(AJUSTES, datos);

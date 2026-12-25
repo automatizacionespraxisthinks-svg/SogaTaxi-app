@@ -1,5 +1,6 @@
 package co.sogataxi.conductor
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,7 +98,7 @@ fun BotonTinta(texto: String, habilitado: Boolean = true, alPulsar: () -> Unit) 
     Button(
         onClick = alPulsar,
         enabled = habilitado,
-        modifier = Modifier.fillMaxWidth().height(64.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Marca.tinta, contentColor = Marca.sobreTinta,
@@ -222,7 +225,7 @@ fun BloqueDeTurno(turnos: EstadoDeTurnos, apretado: Boolean = false) {
             when {
                 turno.conservaHasta != null -> AvisoEnTinta(
                     "Saliste del barrio",
-                    "Conservas tu puesto si vuelves antes de las ${horaConMeridiano(turno.conservaHasta)}.",
+                    "Conservas tu puesto si vuelves antes de las ${horaConMeridiano(turno.conservaHasta)}",
                 )
                 turno.puesto == 1 -> AvisoEnTinta("Eres el primero de la cola", "El próximo servicio de este barrio es tuyo. Ten el celular a la mano.")
                 turno.puesto == 2 -> AvisoEnTinta("Estás de 2 en la cola", "Pronto te toca. Ten el celular a la mano.")
@@ -359,6 +362,18 @@ private fun OpcionDelMenu(icono: String, texto: String, rojo: Boolean = false, a
     Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFEDEBE4)))
 }
 
+/**
+ * Lo que aparece más abajo se muestra solo (24/12/2026): en un celular pequeño,
+ * o con un mensaje arriba, la pregunta quedaba con los botones por fuera.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.aLaVista(): Modifier {
+    val pedido = remember { BringIntoViewRequester() }
+    LaunchedEffect(Unit) { pedido.bringIntoView() }
+    return bringIntoViewRequester(pedido)
+}
+
 /** El menú del conductor: lo que antes llenaba la pantalla principal y lo nuevo. */
 @Composable
 fun MenuDelConductor(alCerrarTurno: () -> Unit) {
@@ -381,7 +396,7 @@ fun MenuDelConductor(alCerrarTurno: () -> Unit) {
         OpcionDelMenu("📱", "Revisar mi teléfono") { Navegacion.ir(Vista.TELEFONO) }
         OpcionDelMenu("👤", "Cambiar de conductor") { cambiarConductor = true }
         if (cambiarConductor) {
-            Column(Modifier.fillMaxWidth().background(Marca.fondo).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.aLaVista().fillMaxWidth().background(Marca.fondo).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("¿Cambiar de conductor?", color = Marca.tinta, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Text("Se cierra tu turno y tu sesión en este celular.", color = Marca.tinta, fontSize = 16.sp)
                 BotonTinta("Sí, cambiar", habilitado = !enviando) {
@@ -633,6 +648,11 @@ fun RevisarTelefono() {
                 plataforma.mensajeBreve("La oferta de prueba llega en 5 segundos")
                 Ofertas.probarEn(5_000)
             }
+            Tarjeta {
+                Text("La campana pide ayuda", color = Marca.tinta, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                TextoDeLaCampana()
+            }
         }
     }
 }
@@ -648,12 +668,10 @@ fun CambiarDeCarro(sesion: EstadoSesion) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("¿A qué carro te cambias?", color = Marca.tinta, fontWeight = FontWeight.Bold, fontSize = 20.sp)
             sesion.placa?.let { Text("Ahora vas en el $it.", color = Marca.apagado, fontSize = 16.sp) }
-            PlacasPermitidas(elegida = placaNueva, alElegir = { placaNueva = it })
+            PlacasPermitidas(elegida = placaNueva, avisar = true, actual = sesion.placa, alElegir = { placaNueva = it })
             error?.let { Text(it, color = Marca.rojo, fontSize = 16.sp) }
-            BotonGrande(
-                if (placaNueva.length >= 5) "Cambiar al $placaNueva" else "Elige un carro",
-                habilitado = placaNueva.length >= 5 && placaNueva != sesion.placa && !enviando,
-            ) {
+            // Sale al escoger otro carro (24/12/2026): sin escoger era un botón gris que no hacía nada.
+            if (placaNueva.isNotEmpty() && placaNueva != sesion.placa) BotonGrande("Cambiar al $placaNueva", habilitado = !enviando) {
                 enviando = true
                 error = null
                 escena.launch {

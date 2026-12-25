@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** Una línea puesta pero vacía vale como no puesta: como número daría cero (24/12/2026). */
+const vaciaEsNada = (valor: unknown) => (typeof valor === 'string' && valor.trim() === '' ? undefined : valor);
+
 /**
  * Configuración del proceso.
  *
@@ -13,8 +16,11 @@ const envSchema = z.object({
 
   /** Base `tax` dentro del PostgreSQL 16 existente, con usuario propio. */
   DATABASE_URL: z.string().url(),
-  /** El pool se limita a 10 conexiones para convivir en el VPS (§4.2). */
-  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
+  /**
+   * Conexiones con la base. Eran 10; con la flota entera trabajando y los
+   * informes abiertos se quedaban cortas (24/12/2026).
+   */
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(20),
 
   /** Redis 7 existente, usuario ACL `tax` limitado al prefijo `tax:`. */
   REDIS_URL: z.string().url(),
@@ -214,9 +220,8 @@ const envSchema = z.object({
    * debajo de ella la app no deja ABRIR turno hasta actualizar; la carrera o
    * el turno en curso no se cortan.
    */
-  APP_ANDROID_VERSION_CODE: z.coerce.number().int().min(1).optional(),
-  APP_ANDROID_VERSION_NAME: z.string().max(40).optional(),
-  APP_ANDROID_URL: z.string().url().max(500).optional(),
+  APP_ANDROID_PLAY_VERSION_CODE: z.preprocess(vaciaEsNada, z.coerce.number().int().min(1).optional()),
+  APP_ANDROID_PLAY_VERSION_NAME: z.string().max(40).optional(),
 
   /**
    * Los números de la oficina que ve el cliente en su aplicación (15/12/2026):
@@ -225,6 +230,13 @@ const envSchema = z.object({
    */
   OFICINA_WHATSAPP: z.string().regex(/^\+?\d{10,15}$/, 'Solo números, por ejemplo 573001234567').optional(),
   OFICINA_TELEFONO: z.string().regex(/^\+?\d{7,15}$/, 'Solo números').optional(),
+
+  /**
+   * Consultas de direcciones al día de toda la aplicación del cliente
+   * (24/12/2026): cada una puede costar una consulta a Google. Al llegar, la
+   * aplicación sigue buscando con los sitios, los barrios y las calles propias.
+   */
+  APP_CLIENTE_CONSULTAS_DIA: z.preprocess(vaciaEsNada, z.coerce.number().int().min(0).default(1500)),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 }).superRefine((env, ctx) => {
@@ -237,16 +249,6 @@ const envSchema = z.object({
   }
 
   if (env.NODE_ENV !== 'production') return;
-
-  // El conductor instala lo que baje de este enlace: por HTTP cualquiera en
-  // su red podría cambiarle el APK por otro.
-  if (env.APP_ANDROID_URL && !env.APP_ANDROID_URL.startsWith('https://')) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['APP_ANDROID_URL'],
-      message: 'El enlace de descarga de la app tiene que ser HTTPS',
-    });
-  }
 
   // Sin PUBLIC_ORIGINS se usaban los de localhost sin avisar (03/12/2026):
   // el panel y la PWA de verdad quedaban fuera, y localhost dentro.

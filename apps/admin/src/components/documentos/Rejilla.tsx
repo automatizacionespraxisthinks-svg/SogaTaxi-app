@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Check, Search } from 'lucide-react';
-import { EmptyState, Input, Segmented, cn, useToast } from '@tax/ui';
+import { Button, EmptyState, Input, Segmented, cn, useToast } from '@tax/ui';
 import { ApiError } from '../../api/client';
 import {
   guardarValor,
@@ -47,7 +47,7 @@ export function Rejilla({ editable }: { editable: boolean }) {
   const [entidad, setEntidad] = useState<Entidad>('vehiculo');
   const [ver, setVer] = useState<'pendientes' | 'todos'>('pendientes');
   const [buscado, setBuscado] = useState('');
-  const { data, isLoading } = useRejilla(entidad);
+  const { data, isLoading, refetch } = useRejilla(entidad);
   const toast = useToast();
   const refrescar = useRefrescarDocumentos();
   /** Cuántas van de una columna pegada: se guardan por turnos y se refresca una sola vez. */
@@ -177,7 +177,7 @@ export function Rejilla({ editable }: { editable: boolean }) {
       {isLoading ? (
         <p className="text-base text-ink-muted">Cargando…</p>
       ) : !data ? (
-        <EmptyState icon={<Search className="size-4" />} title="No se pudo cargar" description="Revise la conexión y vuelva a intentarlo." />
+        <EmptyState icon={<Search className="size-4" />} title="No se pudo cargar" description="Revise la conexión y vuelva a intentarlo." action={<Button onClick={() => void refetch()}>Reintentar</Button>} />
       ) : filas.length === 0 ? (
         <div className="rounded-lg border border-line bg-surface">
           <EmptyState

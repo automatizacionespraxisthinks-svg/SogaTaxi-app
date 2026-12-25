@@ -37,7 +37,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 /*
  * El asistente de la primera vez (13/12/2026).
  *
- * Al instalar por fuera de la tienda, los conductores se perdían entre los
+ * Al instalar la app, los conductores se perdían entre los
  * permisos: la tarjeta «Prepara el teléfono» los mostraba todos juntos. La
  * primera vez que entran, ahora sale a pantalla completa un permiso a la
  * vez: para qué sirve, qué va a aparecer y qué tocar, con un solo botón.

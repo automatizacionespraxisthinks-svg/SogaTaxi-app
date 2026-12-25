@@ -285,7 +285,7 @@ export const createRideSchema = z.object({
   customerPhone: z
     .string()
     .regex(/^\+\d{8,15}$/, 'Teléfono en formato E.164, por ejemplo +573001234567'),
-  customerName: z.string().min(2).optional(),
+  customerName: z.string().min(2).max(120).optional(),
   /**
    * El nombre de WhatsApp no sirve («Dd», «.», un número) y el agente tenía
    * que preguntarlo (21/11/2026). Con esto en true, una carrera sin un nombre

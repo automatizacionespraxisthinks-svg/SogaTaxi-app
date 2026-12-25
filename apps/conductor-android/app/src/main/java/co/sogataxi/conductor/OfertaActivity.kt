@@ -62,6 +62,21 @@ class OfertaActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        OfertaALaVista.volvio(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        OfertaALaVista.seFue(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        OfertaALaVista.seDetuvo()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         atender(intent)
@@ -75,6 +90,10 @@ class OfertaActivity : ComponentActivity() {
     private fun aceptar(rideId: String) {
         Ofertas.aceptar(rideId) { error ->
             if (error != null) Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+            // Sin señal, la oferta sigue viva (24/12/2026): se queda aquí con su
+            // botón. Antes se cerraba y, con el teléfono bloqueado, no había
+            // dónde volver a tocar «Aceptar».
+            if (error != null && Ofertas.flujo.value?.rideId == rideId) return@aceptar
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             finish()
         }

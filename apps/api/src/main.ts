@@ -74,7 +74,12 @@ async function bootstrap(): Promise<void> {
       return esAcceso(ruta) ? 20 : esPosicion(ruta) ? POSICIONES_POR_MINUTO : 240;
     },
     timeWindow: '1 minute',
-    redis: new Redis(env.REDIS_URL, { keyPrefix: 'tax:rl:', maxRetriesPerRequest: null }),
+    redis: new Redis(env.REDIS_URL, { keyPrefix: 'tax:rl:', maxRetriesPerRequest: 1, commandTimeout: 1_000 }),
+    // Con Redis caído se atiende sin contar (24/12/2026): la base sigue
+    // frenando por su lado las claves y los PIN equivocados.
+    skipOnError: true,
+    // La sonda de vida no depende de nada más que del proceso.
+    allowList: (request) => rutaDeLimite(request) === '/health',
     // Por conductor, por clave de API o por IP: ver `claveDeLimite`.
     // Un token o una cookie solo cuentan aparte si son de verdad (03/12/2026):
     // inventados, la petición cae en el cubo de su IP. Ver `credencialVigente`.
@@ -89,10 +94,11 @@ async function bootstrap(): Promise<void> {
         if (sesion && !(await identidad.credencialVigente('sesion', sesion).catch(() => false))) cookie = undefined;
       }
       // La clave de API cuenta por su prefijo, y solo si existe: con una
-      // inventada (o con el prefijo bueno y otro secreto) se cuenta por IP.
+      // inventada se cuenta por IP. Con la IP dentro (24/12/2026): el prefijo se
+      // ve en el panel, y con él solo cualquiera le gastaba el cupo a n8n.
       const prefijo = /^tax_([0-9a-f]{8})_/.exec((request.headers['x-api-key'] as string | undefined) ?? '')?.[1];
       const apiKey =
-        prefijo && (await identidad.credencialVigente('clave', prefijo).catch(() => false)) ? `tax_${prefijo}` : undefined;
+        prefijo && (await identidad.credencialVigente('clave', prefijo).catch(() => false)) ? `tax_${prefijo}|${request.ip}` : undefined;
       return claveDeLimite({
         url,
         ip: request.ip,
@@ -127,6 +133,9 @@ async function bootstrap(): Promise<void> {
     // con «Failed to fetch» antes de llegar a la API.
     methods: ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE'],
     allowedHeaders: ['content-type', 'authorization', 'x-api-key', 'idempotency-key'],
+    // El permiso previo del navegador vale diez minutos (24/12/2026): con los
+    // cinco segundos de fábrica, cada consulta repetida costaba dos viajes.
+    maxAge: 600,
   });
 
   // Dokploy manda SIGTERM: hay que cerrar colas, socket y pool antes de irse.

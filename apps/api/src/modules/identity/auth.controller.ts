@@ -8,11 +8,14 @@ import { zodBody } from '../../common/zod.pipe';
 import { loadEnv } from '../../config/env';
 import {
   IdentityService,
+  INTENTOS_DE_USUARIO,
   INTENTOS_POR_CELULAR,
   MENSAJE_ACCESO_CONDUCTOR,
+  MENSAJE_ACCESO_OFICINA,
   MINUTOS_DE_BLOQUEO,
   claveDeAcceso,
 } from './identity.service';
+import { contar } from '../../redis/contar';
 import { REDIS } from '../../redis/redis.module';
 import { normalizarCodigoDeAcceso } from '@tax/shared';
 import { AppError } from '../../common/problem';
@@ -91,7 +94,8 @@ export class AuthController {
      * probando cinco PIN por código. El tope de la cuenta, más alto, sigue en
      * `IdentityService` para un ataque desde muchas redes.
      */
-    const clave = `acceso:conductor:${createHash('sha256').update(`${claveDeAcceso(body.code)}|${request.ip}`).digest('hex').slice(0, 32)}`;
+    const vigente = await this.identity.resumenDeLaClave('conductor', body.code);
+    const clave = `acceso:conductor:${createHash('sha256').update(`${claveDeAcceso(body.code)}|${request.ip}|${vigente}`).digest('hex').slice(0, 32)}`;
     /*
      * El intento se reserva con INCR antes de verificar (03/12/2026). Antes se
      * leía el contador y se sumaba después del PIN: una ráfaga a la vez leía
@@ -102,14 +106,7 @@ export class AuthController {
     // INCR y caducidad en un solo paso: si el proceso cayera entre los dos,
     // la clave quedaba sin caducidad y ese celular bloqueado para siempre. La
     // caducidad se pone solo al crearla: los intentos no alargan la pausa.
-    const intento = Number(
-      await this.redis.eval(
-        "local n = redis.call('incr', KEYS[1]) if redis.call('ttl', KEYS[1]) < 0 then redis.call('expire', KEYS[1], ARGV[1]) end return n",
-        1,
-        clave,
-        String(MINUTOS_DE_BLOQUEO * 60),
-      ),
-    );
+    const intento = await contar(this.redis, clave, MINUTOS_DE_BLOQUEO * 60);
     if (intento > INTENTOS_POR_CELULAR) {
       await this.devolverIntento(clave);
       throw new AppError('UNAUTHORIZED', MENSAJE_ACCESO_CONDUCTOR);
@@ -154,13 +151,33 @@ export class AuthController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const env = loadEnv();
-    const { user, token, expiresAt } = await this.identity.loginUser(
-      body.email,
-      body.password,
-      body.totp,
-      request.ip,
-      request.headers['user-agent'],
-    );
+    /*
+     * Cinco contraseñas malas desde la misma red pausan esa cuenta 15 minutos
+     * SOLO desde esa red (24/12/2026), como el acceso del conductor. Antes el
+     * tope era de la cuenta entera: cualquiera que supiera un usuario dejaba
+     * a la oficina sin poder entrar. El de la cuenta sigue, más alto, en
+     * `IdentityService`, para un ataque desde muchas redes.
+     */
+    const vigente = await this.identity.resumenDeLaClave('oficina', body.email);
+    const clave = `acceso:oficina:${createHash('sha256').update(`${normalizeLogin(body.email)}|${request.ip}|${vigente}`).digest('hex').slice(0, 32)}`;
+    const intento = await contar(this.redis, clave, MINUTOS_DE_BLOQUEO * 60);
+    if (intento > INTENTOS_DE_USUARIO) {
+      await this.devolverIntento(clave);
+      throw new AppError('UNAUTHORIZED', MENSAJE_ACCESO_OFICINA);
+    }
+    let acceso: Awaited<ReturnType<IdentityService['loginUser']>>;
+    try {
+      acceso = await this.identity.loginUser(body.email, body.password, body.totp, request.ip, request.headers['user-agent']);
+    } catch (error) {
+      // Una contraseña o un código malos quedan contados; pedirle el segundo
+      // factor, una clave temporal vencida o una falla de la base, no.
+      if (!(error instanceof AppError && (error.code === 'UNAUTHORIZED' || error.code === 'TOTP_INVALID'))) {
+        await this.devolverIntento(clave);
+      }
+      throw error;
+    }
+    await this.redis.del(clave);
+    const { user, token, expiresAt } = acceso;
 
     void reply.setCookie(SESSION_COOKIE, token, {
       httpOnly: true,
@@ -217,7 +234,7 @@ export class AuthController {
       body.newPassword,
       request.cookies?.[SESSION_COOKIE],
       request.ip,
-    );
+    ).finally(() => void this.realtime.revisarOficina(request.user!.id));
   }
 
   /* --------------------------------------------------- segundo factor --- */
@@ -253,7 +270,8 @@ export class AuthController {
   @AllowWithoutTotp()
   async logout(@Req() request: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const token = request.cookies?.[SESSION_COOKIE];
-    if (token) await this.identity.logout(token);
+    const deQuien = token ? await this.identity.logout(token) : null;
+    if (deQuien) void this.realtime.revisarOficina(deQuien);
     void reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
   }

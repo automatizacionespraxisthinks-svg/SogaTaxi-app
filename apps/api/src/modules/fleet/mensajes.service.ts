@@ -14,6 +14,7 @@ import {
 } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
 import { driverMessages, driverShifts, drivers } from '../../db/schema';
+import { contar } from '../../redis/contar';
 import { REDIS } from '../../redis/redis.module';
 import { AppError } from '../../common/problem';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
@@ -74,8 +75,7 @@ export class MensajesService {
   /** Un cubo por minuto: al pasarse, 429. */
   private async limitar(quien: string, tope: number): Promise<void> {
     const clave = `msg:rl:${quien}:${Math.floor(Date.now() / 60_000)}`;
-    const van = await this.redis.incr(clave);
-    if (van === 1) await this.redis.expire(clave, 90);
+    const van = await contar(this.redis, clave, 90);
     // De tú al conductor y de usted a la oficina (03/12/2026).
     const esConductor = quien.startsWith('d:');
     if (van > tope) {

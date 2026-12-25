@@ -25,9 +25,12 @@ import kotlin.math.sqrt
 
 fun ahoraMs(): Long = Clock.System.now().toEpochMilliseconds()
 
-/** Una fecha de la API («2026-11-25T14:03:00.000Z») en milisegundos; nulo si no se entiende. */
+/**
+ * Una fecha de la API («2026-11-25T14:03:00.000Z») en milisegundos del reloj
+ * de este teléfono (ver `Reloj`); nulo si no se entiende.
+ */
 fun instanteMs(iso: String?): Long? =
-    iso?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() }
+    iso?.let { runCatching { Reloj.aLaDelTelefono(Instant.parse(it).toEpochMilliseconds()) }.getOrNull() }
 
 /* ----------------------------------------------------------------- formato */
 

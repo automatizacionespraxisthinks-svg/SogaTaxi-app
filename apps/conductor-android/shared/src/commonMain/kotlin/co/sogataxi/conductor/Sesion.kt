@@ -201,7 +201,29 @@ object Sesion {
      * Devuelve si la API contestó (también con un 401); falso sin señal.
      */
     suspend fun refrescar(): Boolean = refrescando.withLock {
-        if (Prefs.token == null) return@withLock false
+        // Tres intentos bastan: cada uno solo sobra si el conductor tocó algo
+        // justo mientras contestaba.
+        repeat(3) { preguntar()?.let { return@withLock it } }
+        true
+    }
+
+    /**
+     * Cuántas cosas cambió el conductor desde aquí (24/12/2026): pausar,
+     * ocuparse, cerrar el turno, una etapa. Un `/me` que salió antes y contesta
+     * después trae el estado viejo: la pantalla volvía de «En pausa» a
+     * «Esperando carrera» y se quedaba así hasta la próxima consulta.
+     */
+    private var cambiosDeAqui = 0L
+
+    fun cambioDesdeAqui() {
+        cambiosDeAqui++
+    }
+
+    /** Un `/me`. Nulo si mientras contestaba cambió algo aquí: hay que volver a preguntar. */
+    private suspend fun preguntar(): Boolean? {
+        val token = Prefs.token ?: return false
+        val cambiosAntes = cambiosDeAqui
+        fun yaEsVieja() = cambiosDeAqui != cambiosAntes || Prefs.token != token
         // La oferta que ya estaba en pantalla antes de preguntar: solo esa
         // puede retirarse con lo que conteste `/me` (ver más abajo).
         val ofertaAntes = Ofertas.flujo.value?.rideId
@@ -211,9 +233,10 @@ object Sesion {
             // medio desplegar) se trata como sin señal, no tumba la app.
             Api.get("/v1/driver/rides/me") as? JsonObject ?: run {
                 enLinea(false)
-                return@withLock false
+                return false
             }
         } catch (e: ApiError) {
+            if (yaEsVieja()) return null
             if (e.status == 401) {
                 carreraPorConfirmar = null
                 /*
@@ -251,11 +274,12 @@ object Sesion {
                 // Los mensajes —también los que no se enviaron— no se quedan
                 // al pasar al acceso (03/12/2026), como en la PWA.
                 Mensajes.olvidar()
-                return@withLock true
+                return true
             }
             enLinea(false)
-            return@withLock false
+            return false
         }
+        if (yaEsVieja()) return null
         // La API contestó: lo que diga manda sobre la carrera provisional de «Aceptar».
         carreraPorConfirmar = null
 
@@ -300,6 +324,7 @@ object Sesion {
                 if (viejo != null && viejo != nuevo) {
                     Cola.cambiarDueno(viejo, nuevo)
                     Campana.cambiarDueno(viejo, nuevo)
+                    plataforma.cambiarDuenoDelAviso(viejo, nuevo)
                 }
                 Prefs.codigo = nuevo
             }
@@ -324,6 +349,7 @@ object Sesion {
                 carrerasHoy = totales?.entero("rides") ?: antes.carrerasHoy,
                 minutosMinimos = reglas?.entero("minRideMinutes") ?: antes.minutosMinimos,
                 radioLlegada = reglas?.entero("arrivalRadiusMeters") ?: antes.radioLlegada,
+                minutosSinUbicacion = reglas?.entero("posicionMaximaMin") ?: antes.minutosSinUbicacion,
                 enLinea = true,
                 documentos = documentos,
                 excepciones = excepciones,
@@ -389,6 +415,7 @@ object Sesion {
             }
         }
 
+        if (estado.value.carrera == null) plataforma.quitarAviso(Avisos.CAMBIO_DE_DIRECCION)
         anunciarCambio(estado.value.carrera)
 
         /*
@@ -413,10 +440,10 @@ object Sesion {
         // segundo, no se vuelve a poner (03/12/2026), con el mismo margen de
         // la PWA: al vencer se recupera la sesión, y el servidor puede tardar
         // un segundo en retirarla; sin esto volvía la misma oferta en cero.
-        val venceEn = instanteMs(pendiente?.texto("expiresAt"))
-        if (activa == null && pendiente != null && Ofertas.flujo.value == null &&
-            (venceEn == null || venceEn > ahoraMs() + 1_000)
-        ) {
+        val venceEn = Reloj.venceEn(
+            instanteMs(pendiente?.texto("expiresAt")), pendiente?.largo("restanMs"), siNoSeSabe = 30_000,
+        )
+        if (activa == null && pendiente != null && Ofertas.flujo.value == null && venceEn > ahoraMs() + 1_000) {
             val carrera = pendiente.objeto("ride")
             val rideId = carrera?.texto("id")
             if (carrera != null && rideId != null) {
@@ -435,7 +462,7 @@ object Sesion {
                         pasajeros = carrera.entero("passengers") ?: 1,
                         distanciaKm = pendiente.doble("distanceKm") ?: 0.0,
                         etaMin = pendiente.entero("etaMinutes") ?: 0,
-                        venceEn = venceEn ?: (ahoraMs() + 30_000),
+                        venceEn = venceEn,
                         urgente = (carrera.entero("intentoDespacho") ?: 1) >= 2,
                         // La ronda actual es la de la carrera; la de la oferta es en la que se creó.
                         ronda = (carrera.entero("wave") ?: pendiente.entero("wave") ?: 1).coerceIn(1, 4),
@@ -444,7 +471,7 @@ object Sesion {
                 )
             }
         }
-        true
+        return true
     }
 
     /* --------------------------------------------- cambio de dirección */
@@ -546,6 +573,7 @@ object Sesion {
     /** Abrir turno va directo: sin señal se le dice y lo intenta de nuevo. */
     suspend fun abrirTurno(placa: String): String? = try {
         Api.post("/v1/driver/shift/open", buildJsonObject { put("plate", placa) })
+        cambioDesdeAqui()
         Prefs.placa = placa
         // El turno ya está abierto en la oficina: la fase se adelanta aquí
         // para que, si `refrescar` falla por señal, un ON_RESUME con la fase
@@ -572,6 +600,7 @@ object Sesion {
 
     suspend fun cerrarTurno(): String? = try {
         Api.post("/v1/driver/shift/close")
+        cambioDesdeAqui()
         cambiar { it.copy(fase = Fase.FUERA_DE_TURNO, turnoDesde = null, carrera = null) }
         null
     } catch (e: Exception) {
@@ -580,6 +609,7 @@ object Sesion {
 
     suspend fun pausar(): String? = try {
         Api.post("/v1/driver/shift/pause")
+        cambioDesdeAqui()
         cambiar { it.copy(fase = Fase.PAUSA) }
         null
     } catch (e: Exception) {
@@ -589,6 +619,7 @@ object Sesion {
     /** «Ocupado» (15/12/2026): lleva un pasajero por su cuenta. Se sale con `reanudar`. */
     suspend fun ocupado(): String? = try {
         Api.post("/v1/driver/shift/ocupado")
+        cambioDesdeAqui()
         cambiar { it.copy(fase = Fase.OCUPADO, ocupadoDesde = ahoraMs()) }
         null
     } catch (e: Exception) {
@@ -597,13 +628,14 @@ object Sesion {
 
     suspend fun reanudar(): String? = try {
         Api.post("/v1/driver/shift/resume")
+        cambioDesdeAqui()
         cambiar { it.copy(fase = Fase.DISPONIBLE) }
         null
     } catch (e: Exception) {
         alFallarElTurno(e)
     }
 
-    private fun dondeEstoy(): JsonObject? = Posicion.ultima?.let { (lat, lng) ->
+    private fun dondeEstoy(): JsonObject? = Posicion.reciente()?.let { (lat, lng) ->
         buildJsonObject {
             put("lat", lat)
             put("lng", lng)
@@ -614,6 +646,7 @@ object Sesion {
     fun etapa(cual: Etapa) {
         val actual = estado.value
         val carrera = actual.carrera ?: return
+        cambioDesdeAqui()
         val cuerpo = buildJsonObject { si("at", dondeEstoy()) }
         Cola.encolar("/v1/driver/rides/${carrera.rideId}/${cual.ruta}", cuerpo, cual.nombre)
         Diagnostico.evento("Etapa: ${cual.nombre}${if (actual.enLinea) "" else " (guardada sin señal)"}")
@@ -632,7 +665,14 @@ object Sesion {
 
     /** Del resumen a esperar la siguiente. */
     fun volverADisponible() {
-        cambiar { it.copy(fase = Fase.DISPONIBLE, carrera = null, estadoCarrera = EstadoCarrera.ASSIGNED) }
+        // Si la oficina cerró el turno mientras veía el resumen, no hay turno
+        // al que volver (24/12/2026): antes arrancaba el GPS por un momento.
+        cambiar {
+            it.copy(
+                fase = if (it.turnoDesde == null) Fase.FUERA_DE_TURNO else Fase.DISPONIBLE,
+                carrera = null, estadoCarrera = EstadoCarrera.ASSIGNED,
+            )
+        }
         refrescarLuego()
     }
 
@@ -658,6 +698,7 @@ object Sesion {
                 si("at", dondeEstoy())
             }
             val respuesta = Api.post("/v1/driver/rides/${carrera.rideId}/cancel", cuerpo, idempotencia = Api.nuevaClave())
+            cambioDesdeAqui()
             Diagnostico.evento("Canceló la carrera ${carrera.codigo}")
             /*
              * Sancionado (03/12/2026): el turno sigue abierto, en pausa. Al
@@ -739,6 +780,11 @@ object Sesion {
         Mensajes.olvidar()
         Turnos.olvidar()
         Campana.olvidar()
+        // Lo del que sale no se queda para el que entra (24/12/2026): dónde
+        // estaba y los avisos con la dirección de su última carrera.
+        Posicion.olvidar()
+        Avisos.quitar()
+        plataforma.quitarAviso(Avisos.CAMBIO_DE_DIRECCION)
         cambiar { EstadoSesion(fase = Fase.ACCESO) }
         return null
     }

@@ -137,7 +137,8 @@ function driversToGeoJson(
   return {
     type: 'FeatureCollection',
     features: drivers
-      .filter((driver) => driver.position && !ocultos.has(driver.id))
+      // Fuera de turno no se dibuja, aunque quede su última ubicación (24/12/2026).
+      .filter((driver) => driver.position && driver.status !== 'OFF_SHIFT' && !ocultos.has(driver.id))
       .map((driver) => ({
         type: 'Feature' as const,
         id: driver.id,
@@ -664,7 +665,8 @@ function Mapa({ rides, selectedRideId, onSelectRide, className, onReintentar }: 
     /* Línea entre el conductor asignado y el punto de recogida. */
     const ride = rides.find((r) => r.id === selectedRideId);
     const driver = ride?.driverId ? visibles.find((d) => d.id === ride.driverId) : undefined;
-    if (!ride?.pickup.point || ride.pickupSource === 'sin_ubicar' || !driver?.position) {
+    // Con el pasajero a bordo ya no va hacia la recogida (24/12/2026).
+    if (!ride?.pickup.point || ride.status === 'IN_PROGRESS' || ride.pickupSource === 'sin_ubicar' || !driver?.position) {
       if (todo || hayRuta.current) publish('ruta', EMPTY);
       hayRuta.current = false;
       return enCamino;
@@ -810,7 +812,7 @@ function Mapa({ rides, selectedRideId, onSelectRide, className, onReintentar }: 
     return () => cancelAnimationFrame(frame);
   }, [ready]);
 
-  const onShift = drivers.filter((d) => d.position).length;
+  const onShift = drivers.filter((d) => d.position && d.status !== 'OFF_SHIFT').length;
 
   return (
     <div

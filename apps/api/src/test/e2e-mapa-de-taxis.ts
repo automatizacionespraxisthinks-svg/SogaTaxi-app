@@ -225,8 +225,11 @@ async function main(): Promise<void> {
 
     console.log('\n3b. Con la velocidad y el rumbo del GPS del teléfono (15/12/2026)');
     const aqui = cerca(0.004, -0.00298);
-    const verlo = async () =>
-      ((await llamar('/v1/driver/mapa', { token: yo!.token })).body as unknown as MapaDeTaxis).taxis.find((t) => Math.abs(t.lat - aqui.lat) < 1e-6);
+    // La API lee el mapa una vez cada dos segundos para todos (24/12/2026).
+    const verlo = async () => {
+      await new Promise((listo) => setTimeout(listo, 2_100));
+      return ((await llamar('/v1/driver/mapa', { token: yo!.token })).body as unknown as MapaDeTaxis).taxis.find((t) => Math.abs(t.lat - aqui.lat) < 1e-6);
+    };
     const conGps = (speedMps: unknown, headingDegrees: unknown) =>
       llamar('/v1/driver/position', { token: quieto!.token, body: { point: aqui, accuracyMeters: 5, speedMps, headingDegrees } });
     await conGps(5, 91.4);

@@ -565,7 +565,7 @@ function AvisoSinSenal({ onCerrar }: { onCerrar: () => void }) {
       <div className="flex-1">
         <p className="text-lg font-semibold text-[var(--tone-ink)]">No llega tu ubicación</p>
         <p className="text-base text-ink">
-          Revisa que el GPS esté encendido y que tengas señal. Si sigue así 20 minutos, el turno se cierra solo.
+          Revisa que el GPS esté encendido y que tengas señal. Si sigue así, el turno se cierra solo.
         </p>
       </div>
       <Cerrar onCerrar={onCerrar} />

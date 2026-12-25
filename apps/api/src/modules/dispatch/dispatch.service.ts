@@ -619,6 +619,7 @@ export class DispatchService {
     let suspendidoHasta: Date | null = null;
 
     await this.ridesService.transition(rideId, 'NOTIFIED', SYSTEM, {
+      soloConConductor: conductor.id,
       note: `${conductor.name} (${conductor.code}) canceló: ${motivo.texto}. Se busca otro taxi.${
         sancion ? ` Quedó suspendido ${sancion.minutos} minutos.` : ''
       }`,
@@ -682,7 +683,7 @@ export class DispatchService {
       if (sancion && suspendidoHasta && !(await this.fleet.tieneTurnoAbierto(conductor.id))) {
         this.realtime.turnoCerrado(
           conductor.id,
-          `Quedaste suspendido hasta el ${finDeSuspension(suspendidoHasta)}. Para cualquier duda, llama a la oficina.`,
+          `Quedaste suspendido hasta el ${finDeSuspension(suspendidoHasta)}; para cualquier duda, llama a la oficina.`,
         );
       }
     }

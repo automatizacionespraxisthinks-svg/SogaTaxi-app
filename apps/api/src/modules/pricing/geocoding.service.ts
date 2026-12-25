@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Inject, Injectable, Logger, Optional, type OnModuleInit } from '@nestjs/common';
 import type Redis from 'ioredis';
 import {
@@ -192,6 +193,19 @@ type Respuesta = { resuelta: DireccionResuelta | null; motivo: MotivoGeocodifica
  * Al arrancar prueba la clave con una dirección conocida, y cada consulta
  * deja dicho en los registros si Google trabajó o no y por qué.
  */
+/**
+ * Quien ubica con cupo pone aquí a quién preguntarle antes de cada llamada a
+ * Google (24/12/2026): la aplicación del cliente, que es pública. Así el cupo
+ * se gasta solo en lo que Google cobra, y cuando se acaba siguen sirviendo el
+ * callejero, los sitios y lo ya consultado.
+ */
+export const cupoDeGoogle = new AsyncLocalStorage<() => Promise<boolean>>();
+
+const sinCupo = async (): Promise<boolean> => {
+  const cabe = cupoDeGoogle.getStore();
+  return cabe ? !(await cabe()) : false;
+};
+
 @Injectable()
 export class GeocodingService implements OnModuleInit {
   private readonly logger = new Logger(GeocodingService.name);
@@ -403,7 +417,9 @@ export class GeocodingService implements OnModuleInit {
     );
     this.contar(r.motivo);
 
-    const datos = { direccion, motivo: r.motivo, ...(r.detalle ? { detalle: r.detalle } : {}) };
+    // La dirección del cliente, solo al depurar (24/12/2026): los registros los guarda el servidor aparte.
+    const detallado = this.env.LOG_LEVEL === 'debug' || this.env.LOG_LEVEL === 'trace';
+    const datos = { ...(detallado ? { direccion } : {}), motivo: r.motivo, ...(r.detalle ? { detalle: r.detalle } : {}) };
     switch (r.motivo) {
       case 'sin_clave':
         this.logger.log(datos, 'Dirección sin ubicar: no hay clave de Google, no se consultó');
@@ -416,19 +432,19 @@ export class GeocodingService implements OnModuleInit {
         break;
       case 'google':
         this.logger.log(
-          { ...datos, formatted: r.resuelta?.formatted, exacta: r.resuelta?.exacta },
+          { ...datos, exacta: r.resuelta?.exacta },
           'Dirección ubicada con Google',
         );
         break;
       case 'callejero':
         this.logger.log(
-          { ...datos, formatted: r.resuelta?.formatted, exacta: r.resuelta?.exacta, ...(r.resuelta?.nivel ? { nivel: r.resuelta.nivel } : {}) },
+          { ...datos, exacta: r.resuelta?.exacta, ...(r.resuelta?.nivel ? { nivel: r.resuelta.nivel } : {}) },
           'Dirección ubicada con el callejero (Google no se consultó)',
         );
         break;
       case 'dane':
         this.logger.log(
-          { ...datos, formatted: r.resuelta?.formatted, nivel: r.resuelta?.nivel, fuente: r.resuelta?.fuente },
+          { ...datos, nivel: r.resuelta?.nivel, fuente: r.resuelta?.fuente },
           'Dirección ubicada con las direcciones del DANE (Google no se consultó)',
         );
         break;
@@ -504,13 +520,13 @@ export class GeocodingService implements OnModuleInit {
     const { municipio, motivo } = await this.municipioDe(point);
     if (municipio) {
       const dentro = esElMunicipio(municipio) || esMunicipioAtendido(municipio) !== null;
-      this.logger.log({ point, municipio, motivo, dentro }, 'Punto fuera de las zonas: municipio según Google');
+      this.logger.log({ municipio, motivo, dentro }, 'Punto fuera de las zonas: municipio según Google');
       return { dentro, como: 'google', municipio };
     }
 
     const dentro = cercaDelMunicipio(point, TOLERANCIA_DEL_LIMITE_KM);
     this.logger.warn(
-      { point, motivo, dentro },
+      { motivo, dentro },
       'Punto fuera de las zonas y Google no dijo el municipio: se decide por la cercanía al límite municipal',
     );
     return { dentro, como: 'cerca', municipio: null };
@@ -538,6 +554,7 @@ export class GeocodingService implements OnModuleInit {
     } catch {
       // Sin caché se le pregunta a Google.
     }
+    if (await sinCupo()) return { direccion: null, municipio: null };
 
     const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
     url.searchParams.set('latlng', `${point.lat},${point.lng}`);
@@ -596,6 +613,7 @@ export class GeocodingService implements OnModuleInit {
     } catch {
       // Redis caído no puede impedir pedir un taxi.
     }
+    if (await sinCupo()) return { municipio: null, motivo: 'sin_respuesta' };
 
     const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
     url.searchParams.set('latlng', `${point.lat},${point.lng}`);
@@ -985,6 +1003,8 @@ export class GeocodingService implements OnModuleInit {
     para: 'direcciones' | 'pruebas',
     opciones: { limiteMs?: number; soloCruce?: boolean; pueblo?: PuebloConocido; municipio?: MunicipioConocido } = {},
   ): Promise<Respuesta> {
+    // «Sin respuesta» no se guarda en la caché: mañana se vuelve a preguntar.
+    if (await sinCupo()) return { resuelta: null, motivo: 'sin_respuesta', detalle: 'Se acabó el cupo de consultas de hoy' };
     const espera = Math.min(GeocodingService.TIEMPO_LIMITE_MS, opciones.limiteMs ?? GeocodingService.TIEMPO_LIMITE_MS);
     // En otro municipio la búsqueda se sesga hacia su casco (unos 3 km a la redonda), no hacia Sogamoso.
     const centro = opciones.pueblo ? centroDelPueblo(opciones.pueblo) : null;

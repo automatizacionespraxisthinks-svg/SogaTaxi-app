@@ -1,6 +1,7 @@
 package co.sogataxi.conductor
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -49,3 +50,9 @@ fun TemaSogaTaxi(contenido: @Composable () -> Unit) {
         content = contenido,
     )
 }
+
+/** Los campos de escribir, en tinta (24/12/2026): en amarillo, el nombre del campo no se leía sobre el fondo claro. */
+@Composable
+fun coloresDeCampo() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = Marca.tinta, focusedLabelColor = Marca.tinta, cursorColor = Marca.tinta,
+)

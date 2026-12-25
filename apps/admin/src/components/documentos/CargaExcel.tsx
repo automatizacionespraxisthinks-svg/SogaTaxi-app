@@ -92,7 +92,7 @@ export function CargaExcel({ abierta, onCerrar }: { abierta: boolean; onCerrar: 
     try {
       const r = await api.post<{ guardadas: number }>('/v1/admin/documentos/carga', {
         entidad,
-        cambios: paraGuardar.map((c) => ({ de: c.de, clave: c.clave, venceEl: c.despues })),
+        cambios: paraGuardar.map((c) => ({ de: c.de, clave: c.clave, venceEl: c.despues, antes: c.antes ?? null })),
       });
       toast.push({ tone: r.guardadas > 0 ? 'positive' : 'info', title: `${r.guardadas} ${r.guardadas === 1 ? 'fecha guardada' : 'fechas guardadas'}`, description: r.guardadas > 0 ? 'Se puede deshacer durante 24 horas.' : 'Ya estaban guardadas o alguien las cambió antes.' });
       await Promise.all([refrescar(), cargas.refetch()]);

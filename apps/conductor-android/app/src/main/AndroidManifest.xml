@@ -103,15 +103,12 @@
             android:name=".AccionOfertaReceiver"
             android:exported="false" />
 
-        <!-- El resultado del instalador de Android al actualizar la app (13/12/2026). -->
-        <receiver
-            android:name=".InstaladorReceiver"
-            android:exported="false" />
-
-        <!-- Retoma el turno al prender el celular o al actualizar la app (04/12/2026). -->
+        <!-- Retoma el turno al prender el celular o al actualizar la app (04/12/2026).
+             Sin exportar (24/12/2026): estos avisos los manda Android, que igual
+             le llegan, y ninguna otra app puede hacerlos pasar por suyos. -->
         <receiver
             android:name=".ArranqueReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

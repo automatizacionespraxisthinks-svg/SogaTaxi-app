@@ -6,7 +6,7 @@ import { loadEnv } from './config/env';
 import { RequierePermiso, SessionGuard } from './modules/identity/guards';
 import { WahaMonitorService } from './modules/integrations/waha-monitor.service';
 import { GeocodingService } from './modules/pricing/geocoding.service';
-import { versionPublicada } from './app-conductor.controller';
+import { versionEnPlay } from './app-conductor.controller';
 
 /** Más que esto sin respuesta y el servicio cuenta como caído. */
 const TIEMPO_LIMITE_MS = 3_000;
@@ -59,7 +59,7 @@ export class SystemController {
 
   /** Qué versión está publicada y en cuántos celulares hay una sesión viva. */
   private async appDeConductores() {
-    const publicada = versionPublicada(this.env);
+    const publicada = versionEnPlay(this.env);
     const { rows } = await this.db.execute<{
       vivos: number;
       semana: number;

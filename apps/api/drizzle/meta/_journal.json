@@ -456,6 +456,20 @@
       "when": 1797367289227,
       "tag": "0064_app_del_cliente",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798107711643,
+      "tag": "0065_endurecimiento",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798116861738,
+      "tag": "0066_ofertas_pendientes",
+      "breakpoints": true
     }
   ]
 }

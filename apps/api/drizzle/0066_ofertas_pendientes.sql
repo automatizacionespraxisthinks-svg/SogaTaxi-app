@@ -1,0 +1,1 @@
+CREATE INDEX "ride_offers_pendientes_idx" ON "ride_offers" USING btree ("driver_id") WHERE "ride_offers"."response" = 'pending';

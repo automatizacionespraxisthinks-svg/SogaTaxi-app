@@ -8,7 +8,7 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import type { IncomingMessage } from 'node:http';
-import { Server, Socket } from 'socket.io';
+import { type Namespace, Server, Socket } from 'socket.io';
 import { loadEnv } from '../config/env';
 import { origenPermitido } from '../common/origen';
 import { IdentityService } from '../modules/identity/identity.service';
@@ -63,12 +63,19 @@ export interface OfficeAlert {
     /** Una reserva ya lanzada sigue sin taxi cerca de su hora (03/12/2026). */
     | 'reserva_sin_taxi'
     /** Una reserva salió tarde: la API estuvo sin servicio a su hora. */
-    | 'reserva_tarde';
+    | 'reserva_tarde'
+    /** Demasiados taxis pedidos a la vez por la aplicación del cliente (24/12/2026). */
+    | 'app_cliente_llena';
   rideId?: string;
   code?: string;
   /** La línea de WhatsApp, en `line_down` y `line_up`. */
   lineId?: string;
   message: string;
+}
+
+interface DatosDelSocket {
+  credencial?: { tipo: 'conductor' | 'oficina'; token: string };
+  principal?: unknown;
 }
 
 /**
@@ -102,7 +109,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   @WebSocketServer()
   private server!: Server;
 
-  constructor(private readonly identity: IdentityService) {}
+  constructor(private readonly identity: IdentityService) {
+    identity.alCerrarSesiones = (userId) => void this.revisarOficina(userId);
+  }
 
   /**
    * Autenticación en la conexión, no por mensaje: un socket anónimo no entra
@@ -114,21 +123,39 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
    * recibiendo eventos mientras el socket no se cayera. Cada cinco minutos se
    * repasan los sockets abiertos y se cortan los que ya no valen.
    */
-  afterInit(): void {
+  afterInit(espacio?: Namespace): void {
     this.revision = setInterval(() => void this.revisarSockets(), 5 * 60_000);
     this.revision.unref();
+    /*
+     * Solo se atiende en `/rt` (24/12/2026). socket.io abre además el espacio
+     * `/`, donde nadie se identifica: ahí cualquiera dejaba conexiones
+     * abiertas. Rechazado, el socket sin espacio se cierra solo.
+     */
+    espacio?.server?.of('/').use((_socket, seguir) => seguir(new Error('No disponible')));
   }
 
   onModuleDestroy(): void {
     if (this.revision) clearInterval(this.revision);
   }
 
-  private async revisarSockets(): Promise<void> {
+  /**
+   * Corta ya los paneles abiertos de alguien cuya sesión dejó de valer: salió,
+   * lo desactivaron, le reiniciaron la clave (24/12/2026). Antes seguían
+   * recibiendo carreras y ubicaciones hasta la revisión de cada cinco
+   * minutos. Se repasan todos los suyos: el que siga vigente no se toca.
+   */
+  async revisarOficina(userId?: string): Promise<void> {
+    await this.revisarSockets(
+      (s) => s.credencial?.tipo === 'oficina' && (!userId || (s.principal as { id?: string } | undefined)?.id === userId),
+    );
+  }
+
+  private async revisarSockets(cuales: (datos: DatosDelSocket) => boolean = () => true): Promise<void> {
     if (!this.server) return;
     try {
-      const sockets = await this.server.fetchSockets();
+      const sockets = (await this.server.fetchSockets()).filter((s) => cuales(s.data as DatosDelSocket));
       for (const socket of sockets) {
-        const credencial = socket.data.credencial as { tipo: 'conductor' | 'oficina'; token: string } | undefined;
+        const { credencial } = socket.data as DatosDelSocket;
         if (!credencial) continue;
         const vale =
           credencial.tipo === 'conductor'
@@ -243,7 +270,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   /** Oferta de carrera a un conductor concreto. */
   offerToDriver(driverId: string, offer: OfferPush): void {
-    this.server?.to(`driver:${driverId}`).emit('ride:offer', offer);
+    this.server?.to(`driver:${driverId}`).emit('ride:offer', { ...offer, restanMs: restan(offer.expiresAt) });
   }
 
   /**
@@ -389,6 +416,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   alertOffice(alert: OfficeAlert): void {
     this.server?.to('office').emit('alert', alert);
   }
+}
+
+/**
+ * Cuánto le queda a la oferta, en milisegundos (24/12/2026). La hora de
+ * vencimiento sola no basta: la aplicación la comparaba con el reloj del
+ * teléfono, y uno adelantado daba por vencida una oferta recién llegada.
+ */
+export function restan(venceEn: string | Date): number {
+  return Math.max(0, new Date(venceEn).getTime() - Date.now());
 }
 
 /**
