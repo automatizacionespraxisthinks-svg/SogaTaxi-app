@@ -47,6 +47,7 @@ import type { Redis } from 'ioredis';
 import { ZonesService } from '../pricing/zones.service';
 import { CatalogoService } from '../pricing/catalogo.service';
 import { DispatchService, type RevisionDeCambio } from '../dispatch/dispatch.service';
+import { vueltaNueva } from '../dispatch/estado-de-busqueda';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { contiene, patronDeBusqueda } from '../../common/buscar';
 import { RealtimeGateway, restan } from '../../realtime/realtime.gateway';
@@ -312,7 +313,7 @@ export class RidesService {
     return codigo;
   }
 
-  async create(input: CreateRideInput, actor: Actor, opciones: { reserva?: Reserva; clienteAppId?: string } = {}) {
+  async create(input: CreateRideInput, actor: Actor, opciones: { reserva?: Reserva; clienteAppId?: string; movil?: string } = {}) {
     // Una reserva (02/12/2026) se guarda igual que cualquier carrera, pero
     // queda en «Reservada»: no busca taxi ni le avisa a nadie hasta su hora.
     const reserva = opciones.reserva;
@@ -502,6 +503,8 @@ export class RidesService {
         const filas: (typeof rides.$inferSelect)[] = [];
         for (const numero of numeros) {
           const rideId = uuidv7();
+          // El móvil que escogió la oficina es para el primer taxi del pedido (27/12/2026).
+          const movil = !reserva && numero === input.numeroEnPedido ? opciones.movil : undefined;
 
           const code = await this.siguienteCodigo(tx);
 
@@ -556,6 +559,7 @@ export class RidesService {
               clienteAppId: opciones.clienteAppId ?? null,
               etaMinutes: trayecto.etaMinutes,
               notes: notasDe(numero),
+              despachoTurnos: movil ? vueltaNueva({ movil }) : undefined,
             })
             .returning();
 
@@ -567,7 +571,7 @@ export class RidesService {
             actor: actor.kind,
             actorName: actor.name,
             actorId: actor.id,
-            note: reserva ? `Reservada para ${horaDeSogamoso(reserva.para)}` : undefined,
+            note: reserva ? `Reservada para ${horaDeSogamoso(reserva.para)}` : movil ? 'La oficina escogió el móvil' : undefined,
           });
 
           // De una reserva no sale nada hacia n8n hasta que se lance.

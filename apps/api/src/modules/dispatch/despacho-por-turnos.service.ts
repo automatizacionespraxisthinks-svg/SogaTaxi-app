@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
-import { and, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import {
   ETAPA_DE_BUSQUEDA_LABEL,
@@ -10,6 +10,7 @@ import {
   distanciasDeCercania,
   estimateEtaMinutes,
   haversineKm,
+  porQueNoPuede,
   type AjustesTurnos,
   type EtapaDeBusqueda,
   type NivelDeRecogida,
@@ -19,7 +20,7 @@ import {
   type WaveLogEntry,
 } from '@tax/shared';
 import { DB, type Database } from '../../db/db.module';
-import { drivers, rideDriverCancellations, rideOffers, rides, type EstadoDeBusqueda } from '../../db/schema';
+import { driverShifts, drivers, rideDriverCancellations, rideOffers, rides, vehicles, type EstadoDeBusqueda } from '../../db/schema';
 import { AppError } from '../../common/problem';
 import { loadEnv } from '../../config/env';
 import { REDIS, redisKeys } from '../../redis/redis.module';
@@ -29,6 +30,7 @@ import { MOTIVO_DE_SANCION_POR_TURNO, TurnosService, type Enturnado } from '../f
 import { ZonesService } from '../pricing/zones.service';
 import { PushService } from '../push/push.service';
 import { RidesService, type Actor } from '../rides/rides.service';
+import { vueltaNueva } from './estado-de-busqueda';
 import { AVISO_REENVIO_JOB, CIERRE_SIN_CONDUCTOR, DISPATCH_QUEUE, GRACIA_DE_ACEPTACION_MS } from './dispatch.constants';
 
 /** El temporizador de cada paso de la búsqueda. */
@@ -97,8 +99,12 @@ export interface VistaDelDespacho {
   turnoSeg: number;
 }
 
-/** El número de «ronda» con que se guarda cada parte de la búsqueda. */
-export const RONDA: Record<EtapaDeBusqueda, Oleada> = { al_lado: 1, turno: 2, cercania: 3, mas_cercanos: 4 };
+/**
+ * El número de «ronda» con que se guarda cada parte de la búsqueda. El móvil
+ * que escogió la oficina va con los más cercanos: tampoco tiene tope de
+ * distancia si después cambia la recogida.
+ */
+export const RONDA: Record<EtapaDeBusqueda, Oleada> = { movil: 4, al_lado: 1, turno: 2, cercania: 3, mas_cercanos: 4 };
 
 /**
  * Lo que la oferta vale de más sobre su plazo: quien acepta en el último
@@ -154,6 +160,9 @@ interface Contexto {
  * El despacho por turnos (etapa 2 del plan de arranque; reglas aprobadas el
  * 10 y el 11/12/2026). Busca taxi en este orden:
  *
+ *  0. Si la oficina escogió un móvil al crear la carrera (27/12/2026), primero
+ *     solo a él, con el mismo plazo de un turno. Si no la toma no pierde su
+ *     puesto ni se le sanciona: se le avisa a la oficina y sigue lo de abajo.
  *  1. Al lado: los libres pegados al cliente, y de esos primero el enturnado
  *     del barrio. Con el punto aproximado, o en un paradero, se salta.
  *  2. Turnos: los enturnados de la cola del cliente, en orden, uno a la vez.
@@ -212,9 +221,12 @@ export class DespachoPorTurnosService {
       throw new AppError('MISSING_LOCATION', 'La carrera no tiene punto de recogida');
     }
     await this.conCerrojo(rideId, async () => {
+      // Se lee otra vez con el cerrojo puesto: otra búsqueda de esta carrera pudo avanzar mientras tanto.
+      const actual = await this.ridesService.byId(rideId);
+      const movil = await this.movilQueFalta(actual);
       // Lo que quedara de una búsqueda anterior ya no vale.
-      await this.vencerOfertas(rideId, ride.intentoDespacho, null);
-      await this.abrirVuelta(rideId, null);
+      await this.vencerOfertas(rideId, actual.intentoDespacho, null);
+      await this.abrirVuelta(rideId, null, movil);
       await this.seguir(rideId);
     });
   }
@@ -232,6 +244,9 @@ export class DespachoPorTurnosService {
 
   /** Una búsqueda que se quedó quieta (se perdió su temporizador): sigue desde donde iba. */
   async reanudar(rideId: string): Promise<void> {
+    // Nació con el móvil escogido y no alcanzó a arrancar: empieza por el principio.
+    const { intentoDespacho } = await this.ridesService.byId(rideId);
+    if (intentoDespacho === 0) return this.iniciar(rideId);
     await this.conCerrojo(rideId, () => this.seguir(rideId));
   }
 
@@ -484,23 +499,34 @@ export class DespachoPorTurnosService {
     return this.turnos.colaDe({ lat: ride.pickupLat, lng: ride.pickupLng })?.id ?? null;
   }
 
-  private async abrirVuelta(rideId: string, primeraVueltaEn: string | null): Promise<void> {
+  /**
+   * El móvil que escogió la oficina, si todavía no ha contestado. Al empezar de
+   * nuevo por un cambio de la dirección o del pago se le ofrece otra vez; si ya
+   * la aceptó, la rechazó o se le venció, no.
+   */
+  private async movilQueFalta(ride: Carrera): Promise<string | null> {
+    const movil = ride.despachoTurnos?.movil;
+    if (!movil || movil.estado === 'cerrada') return null;
+    if (movil.estado === 'pendiente') return movil.driverId;
+    const oferta = await this.ofertaDelMovil(ride.id, movil.driverId);
+    return oferta === undefined || oferta === 'pending' || oferta === 'revoked' ? movil.driverId : null;
+  }
+
+  /** Qué pasó con lo último que se le ofreció al móvil escogido. */
+  private async ofertaDelMovil(rideId: string, driverId: string) {
+    const [oferta] = await this.db
+      .select({ response: rideOffers.response })
+      .from(rideOffers)
+      .where(and(eq(rideOffers.rideId, rideId), eq(rideOffers.driverId, driverId)))
+      .orderBy(desc(rideOffers.sentAt))
+      .limit(1);
+    return oferta?.response;
+  }
+
+  private async abrirVuelta(rideId: string, primeraVueltaEn: string | null, movil: string | null = null): Promise<void> {
     const ride = await this.ridesService.byId(rideId);
     const colaId = this.colaDeLaCarrera(ride);
-    const estado: EstadoDeBusqueda = {
-      etapa: 'al_lado',
-      paso: 0,
-      colaId,
-      alLadoHecho: false,
-      llamado: null,
-      turnosLlamados: 0,
-      turnosSinSenal: 0,
-      radioM: null,
-      avisados: 0,
-      lejanosHecho: false,
-      vueltaDesde: new Date().toISOString(),
-      primeraVueltaEn,
-    };
+    const estado = vueltaNueva({ colaId, primeraVueltaEn, movil });
     await this.db
       .update(rides)
       .set({ intentoDespacho: sql`${rides.intentoDespacho} + 1`, despachoTurnos: estado, colaId, updatedAt: new Date() })
@@ -549,6 +575,16 @@ export class DespachoPorTurnosService {
    */
   private async cerrarPaso(ride: Carrera, e: EstadoDeBusqueda, a: AjustesTurnos): Promise<void> {
     await this.vencerOfertas(ride.id, ride.intentoDespacho, [RONDA.al_lado, RONDA.turno]);
+    if (e.movil?.estado === 'ofrecida') {
+      await this.vencerOfertas(ride.id, ride.intentoDespacho, [RONDA.movil]);
+      const respuesta = await this.ofertaDelMovil(ride.id, e.movil.driverId);
+      if (respuesta === 'rejected') await this.movilNoLaTomo(ride, e, 'no aceptó la carrera');
+      else if (respuesta === 'expired') await this.movilNoLaTomo(ride, e, 'no contestó');
+      // La aceptó en el último instante, o la carrera ya no busca taxi: no hay nada que avisar.
+      else if (respuesta !== 'accepted' && (await this.ridesService.byId(ride.id)).status === 'NOTIFIED') {
+        await this.movilNoLaTomo(ride, e, 'dejó de estar libre');
+      }
+    }
     if (!e.llamado) return;
 
     const llamado = e.llamado;
@@ -594,6 +630,53 @@ export class DespachoPorTurnosService {
     } catch (error) {
       this.logger.error({ err: error, driverId }, 'No se pudo aplicar la salida por no aceptar el turno');
     }
+  }
+
+  /** El móvil escogido no se quedó con la carrera: se le dice a la oficina y sigue la búsqueda de siempre. */
+  private async movilNoLaTomo(ride: Carrera, e: EstadoDeBusqueda, motivo: string): Promise<void> {
+    const driverId = e.movil!.driverId;
+    e.movil = { driverId, estado: 'cerrada' };
+    await this.guardar(ride.id, e);
+    const [carro] = await this.db
+      .select({ numero: vehicles.internalNumber, placa: vehicles.plate })
+      .from(driverShifts)
+      .innerJoin(vehicles, eq(vehicles.id, driverShifts.vehicleId))
+      .where(eq(driverShifts.driverId, driverId))
+      .orderBy(desc(driverShifts.startedAt))
+      .limit(1)
+      .catch(() => []);
+    const movil = carro?.numero?.trim() || carro?.placa || 'escogido';
+    this.realtime.alertOffice({
+      kind: 'movil_no_tomo',
+      rideId: ride.id,
+      code: ride.code,
+      message: `${ride.code}: el móvil ${movil} ${motivo}. Se busca otro taxi`,
+    });
+    this.logger.log({ rideId: ride.id, driverId, motivo }, 'El móvil escogido no tomó la carrera');
+  }
+
+  /** Por qué no se le puede ofrecer al móvil escogido, para decírselo a la oficina. */
+  private async porQueNoSeLeOfrece(ride: Carrera, driverId: string, ctx: Contexto): Promise<string> {
+    if (ctx.fuera.has(driverId)) return 'no aceptó la carrera';
+    const [c] = await this.db
+      .select({
+        status: drivers.status,
+        enEmergencia: drivers.enEmergencia,
+        aceptaPagoElectronico: drivers.aceptaPagoElectronico,
+        capacidades: drivers.capacidades,
+      })
+      .from(drivers)
+      .where(eq(drivers.id, driverId))
+      .limit(1);
+    if (!c || c.status === 'OFF_SHIFT') return 'no está en turno';
+    if (c.enEmergencia) return 'tiene una emergencia abierta';
+    if (c.status === 'ON_RIDE') return 'ya va en otra carrera';
+    if (c.status === 'BUSY') return 'está ocupado con un pasajero por su cuenta';
+    if (c.status === 'PAUSED') return 'está en pausa';
+    const impedimento = porQueNoPuede(c, ride);
+    if (impedimento) return impedimento;
+    if (ctx.porId.has(driverId)) return 'está contestando la oferta de otro cliente';
+    return 'no puede recibirla ahora: revise su ubicación, sus documentos y el tipo de vehículo';
   }
 
   private async contexto(ride: Carrera): Promise<Contexto> {
@@ -657,6 +740,24 @@ export class DespachoPorTurnosService {
   private async darPaso(ride: Carrera, e: EstadoDeBusqueda, a: AjustesTurnos, ctx: Contexto): Promise<'espera' | 'sigue' | 'fin'> {
     const cola = e.colaId ? this.turnos.colas().porId(e.colaId) : null;
     const deLaCola = e.colaId && a.turnos ? ctx.enturnados.filter((t) => t.colaId === e.colaId && !t.fuera) : [];
+
+    /* ------------------------------------------ 0. el móvil que escogió la oficina */
+    if (e.movil?.estado === 'pendiente') {
+      const { driverId } = e.movil;
+      const libre = ctx.fuera.has(driverId) ? undefined : ctx.porId.get(driverId);
+      const n = libre ? await this.ofrecer(ride, e, a, ctx, [libre], { etapa: 'movil', segundos: a.turnoSeg, cierra: true }) : 0;
+      if (n < 0) return 'fin';
+      if (n > 0) {
+        // No cuenta como avisado: si después no hay nadie cerca, se sigue llamando a los más cercanos que existan.
+        e.avisados -= n;
+        e.movil = { driverId, estado: 'ofrecida' };
+        await this.esperar(ride, e, a.turnoSeg + MARGEN_OFERTA_SEG);
+        return 'espera';
+      }
+      await this.movilNoLaTomo(ride, e, await this.porQueNoSeLeOfrece(ride, driverId, ctx));
+      // El letrero se quita solo: que quede también en el detalle de la carrera.
+      await this.registrar(ride, e, a, { etapa: 'movil', segundos: null, candidatos: 0 });
+    }
 
     /* ------------------------------------------------------------ 1. al lado */
     if (!e.alLadoHecho) {
@@ -1073,7 +1174,7 @@ export class DespachoPorTurnosService {
     }
 
     // A quien no confirme que le llegó, se le vuelve a mandar una vez.
-    const reenvioSeg = que.deTurno ? REENVIO_DEL_TURNO_SEG : this.env.AVISO_REENVIO_SEG;
+    const reenvioSeg = que.deTurno || que.etapa === 'movil' ? REENVIO_DEL_TURNO_SEG : this.env.AVISO_REENVIO_SEG;
     if (creadas.length > 0 && reenvioSeg > 0 && reenvioSeg < que.segundos) {
       await this.queue
         .add(

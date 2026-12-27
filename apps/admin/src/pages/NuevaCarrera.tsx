@@ -52,7 +52,7 @@ import { MapaDeCarrera } from '../components/MapaDeCarrera';
 import { BotonRelanzar } from '../components/BotonRelanzar';
 import { NotaDelCliente, type NotaGuardada } from '../components/NotaDelCliente';
 import { leerCoordenadas } from '../components/SelectorDePunto';
-import { actions, leerLive, useLive } from '../live/store';
+import { leerLive, useLive } from '../live/store';
 import { sinSeparar } from '../api/texto';
 import { movilDe, rotulo } from '../map/taxis';
 
@@ -770,6 +770,8 @@ export function NuevaCarrera() {
     medioPago: pago,
     servicio: servicio === 'normal' ? undefined : servicio,
     notes: notas.trim() || undefined,
+    // «Un móvil en particular»: se le ofrece primero solo a él, y la tiene que aceptar (27/12/2026).
+    movil: conductorDelMovil?.id,
     ...(otroTaxi && activas.length > 0 ? { otroTaxi: activas.length } : {}),
   };
 
@@ -894,8 +896,6 @@ export function NuevaCarrera() {
     const donde = document.activeElement;
     setGuardando(true);
     setError(null);
-    // La asignación al «móvil en particular» va después y sin trabar la pantalla.
-    let asignar: (() => Promise<void>) | null = null;
     // Se marca al llegar la respuesta: un fallo después no es «no se pudo crear».
     let creadaYa = false;
     try {
@@ -917,7 +917,7 @@ export function NuevaCarrera() {
       claveDeAlta.current = null;
       creadaYa = true;
       const lista = creada.rides?.length ? creada.rides : creada.id ? [{ id: creada.id, code: creada.code ?? '' }] : [];
-      const destinoDirecto = conductorDelMovil;
+      const movilEscogido = conductorDelMovil;
       const quien = nombre.trim();
       const reservadaPara = reservando ? paraCuando : null;
       const saldra = saleALas;
@@ -941,23 +941,8 @@ export function NuevaCarrera() {
       toast.push({
         tone: 'positive',
         title: lista.length > 1 ? `${lista.length} carreras creadas` : 'Carrera creada',
-        description: destinoDirecto ? `${quien} · se le envía al móvil ${rotulo(destinoDirecto)}` : `${quien} · ya está buscando taxi`,
+        description: movilEscogido ? `${quien} · se le está ofreciendo al móvil ${rotulo(movilEscogido)}` : `${quien} · ya está buscando taxi`,
       });
-      // «Un móvil en particular»: se le asigna a ese taxi apenas nace.
-      if (destinoDirecto && lista[0]) {
-        const rideId = lista[0].id;
-        asignar = async () => {
-          try {
-            await actions.assign(rideId, destinoDirecto.id);
-          } catch (causa) {
-            toast.push({
-              tone: 'warning',
-              title: `No se pudo enviar al móvil ${rotulo(destinoDirecto)}`,
-              description: causa instanceof ApiError ? causa.message : 'La carrera sigue buscando el taxi más cercano.',
-            });
-          }
-        };
-      }
     } catch (causa) {
       if (creadaYa) {
         console.error('La carrera se creó, pero falló lo de después', causa);
@@ -966,13 +951,11 @@ export function NuevaCarrera() {
       setError(causa instanceof ApiError ? causa.message : 'No se pudo crear. Revise la conexión y vuelva a intentarlo.');
       window.setTimeout(() => (donde instanceof HTMLElement ? donde.focus() : undefined), 30);
     } finally {
-      // La pantalla queda libre ya: la siguiente llamada no espera la asignación.
       // `creando` se suelta al dibujar (efecto de abajo), no aquí: un Enter que
       // cayera antes de que se vea el formulario limpio crearía otra carrera.
       setGuardando(false);
       setVueltasDeCrear((n) => n + 1);
     }
-    if (asignar) void asignar();
   };
 
   /* ----------------------------------------------- en qué paso va --- */
@@ -989,7 +972,7 @@ export function NuevaCarrera() {
     pago === 'efectivo' ? 'paga en efectivo' : `paga con ${MEDIO_DE_PAGO_LABEL[pago]}`,
     servicio === 'normal' ? '' : SERVICIO_CORTO[servicio].toLowerCase(),
     Number(cantidad) > 1 ? `${cantidad} taxis` : '',
-    conductorDelMovil ? `va el móvil ${rotulo(conductorDelMovil)}` : '',
+    conductorDelMovil ? `primero al móvil ${rotulo(conductorDelMovil)}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -1392,7 +1375,7 @@ export function NuevaCarrera() {
                           </Pregunta>
                           <Input autoFocus value={destino} onChange={(e) => setDestino(e.target.value)} aria-label="Destino" className={MEDIANO} />
                         </div>
-                        {/* Mandarla a un móvil es asignarla: pide «Relanzar y asignar». */}
+                        {/* Escoger el móvil es despachar: pide «Relanzar y asignar». */}
                         {puedeDespachar && !reservando ? (
                           <div className="min-w-0">
                             <Pregunta
@@ -1504,7 +1487,7 @@ export function NuevaCarrera() {
             servicio={servicio}
             tipo={tipo}
             reservando={reservando}
-            // «Un móvil en particular»: la carrera va directo a ese taxi.
+            // «Un móvil en particular»: la carrera se le ofrece primero a ese taxi.
             directoA={idDelMovil}
             // Con una carrera en curso, el que se resalta es el taxi que ya va.
             taxiQueYaVa={mostrandoActiva ? (activas.find((a) => a.driverId)?.driverId ?? null) : undefined}
@@ -2114,12 +2097,14 @@ const MapaConElMasCercano = memo(function MapaConElMasCercano({
                   <p className="text-base text-on-ink-muted">Pidió un móvil en particular</p>
                   <p className="mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[1.5rem] font-bold leading-tight">
                     <span className="tnum rounded-md bg-brand px-2 text-on-brand">Móvil {movil(directoA, '')}</span>
-                    <span>se le asigna al crear</span>
+                    <span>se le ofrece primero</span>
                   </p>
-                  {movilPedidoLibre ? null : (
+                  {movilPedidoLibre ? (
+                    <p className="mt-1 text-base text-on-ink-muted">Tiene {datos ? `${datos.turnoSeg} s` : 'unos segundos'} para aceptar. Si no la toma, se busca otro taxi.</p>
+                  ) : (
                     <p className="mt-1 flex items-center gap-1.5 text-base font-medium text-brand">
                       <AlertTriangle className="size-4 shrink-0" />
-                      No está libre{queExige ? ` o no tiene ${queExige}` : ''}: si no se le puede asignar, la carrera sigue buscando taxi.
+                      No está libre{queExige ? ` o no tiene ${queExige}` : ''}: si no se le puede ofrecer, se busca otro taxi.
                     </p>
                   )}
                   {movilPedidoLibre || !datos ? null : (

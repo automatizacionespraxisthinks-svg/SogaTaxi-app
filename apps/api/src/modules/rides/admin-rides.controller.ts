@@ -147,12 +147,16 @@ export class AdminRidesController {
     // `otroTaxi`: el cliente ya tiene una carrera y pide uno más. La carrera
     // nueva se numera después de las que tiene, que es lo que le permite
     // convivir con ellas; sin eso, la base rechaza la segunda.
-    const { otroTaxi, reserva, ...pedido } = body;
+    const { otroTaxi, reserva, movil, ...pedido } = body;
+    // Escoger el móvil es despachar: pide el mismo permiso que asignarla.
+    if (movil && !request.user?.permissions.includes('carreras.despachar')) {
+      throw new AppError('FORBIDDEN', 'Su rol no puede escoger el móvil de una carrera');
+    }
     return this.rides.create(
       { ...pedido, numeroEnPedido: otroTaxi ? Math.min(otroTaxi + 1, MAX_CARRERAS_ACTIVAS) : 1, line: LINEA_OFICINA },
       operator(request),
       // Reserva (02/12/2026): queda guardada y se lanza sola a su hora.
-      reserva ? { reserva: { para: new Date(reserva.para), anticipacionMin: reserva.anticipacionMin } } : {},
+      reserva ? { reserva: { para: new Date(reserva.para), anticipacionMin: reserva.anticipacionMin } } : { movil },
     );
   }
 

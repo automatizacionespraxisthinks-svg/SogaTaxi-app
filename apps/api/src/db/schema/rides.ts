@@ -48,6 +48,12 @@ export interface EstadoDeBusqueda {
   vueltaDesde: string;
   /** Cuándo terminó la primera vuelta: desde ahí cuentan los minutos antes de cancelar. */
   primeraVueltaEn: string | null;
+  /**
+   * El móvil que escogió la oficina al crear la carrera (27/12/2026): se le
+   * ofrece primero solo a él. `pendiente`: falta ofrecérsela; `ofrecida`: la
+   * tiene en pantalla; `cerrada`: no la tomó, y sigue la búsqueda de siempre.
+   */
+  movil?: { driverId: string; estado: 'pendiente' | 'ofrecida' | 'cerrada' };
 }
 
 /**

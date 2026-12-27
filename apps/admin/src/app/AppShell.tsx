@@ -367,6 +367,8 @@ const TONO_AVISO: Record<AlertaRecibida['kind'], StatusTone> = {
   reserva_sin_taxi: 'critical',
   reserva_tarde: 'critical',
   app_cliente_llena: 'critical',
+  // Ya se está buscando otro: es para saberlo, no una urgencia.
+  movil_no_tomo: 'warning',
 };
 
 /**
@@ -401,7 +403,8 @@ function AvisosSueltos() {
               }
               action={
                 <span className="flex items-center gap-1">
-                  {(alerta.kind === 'reserva_sin_taxi' || alerta.kind === 'reserva_tarde') && alerta.rideId ? (
+                  {(alerta.kind === 'reserva_sin_taxi' || alerta.kind === 'reserva_tarde' || alerta.kind === 'movil_no_tomo') &&
+                  alerta.rideId ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -410,7 +413,7 @@ function AvisosSueltos() {
                       }}
                       className="text-caption font-medium underline underline-offset-2"
                     >
-                      Ver la reserva
+                      {alerta.kind === 'movil_no_tomo' ? 'Ver la carrera' : 'Ver la reserva'}
                     </button>
                   ) : null}
                   <button

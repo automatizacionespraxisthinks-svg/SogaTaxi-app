@@ -49,7 +49,9 @@ export interface OfficeAlert {
     /** Una reserva salió tarde: la API estuvo sin servicio a su hora. */
     | 'reserva_tarde'
     /** Demasiados taxis pedidos a la vez por la aplicación del cliente (24/12/2026). */
-    | 'app_cliente_llena';
+    | 'app_cliente_llena'
+    /** El móvil que escogió la oficina no tomó la carrera: se busca otro (27/12/2026). */
+    | 'movil_no_tomo';
   rideId?: string;
   code?: string;
   /** La línea de WhatsApp, en `line_down` y `line_up`. */

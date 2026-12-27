@@ -421,6 +421,13 @@ export const crearCarreraOficinaSchema = z.object({
    */
   otroTaxi: z.coerce.number().int().min(1).max(MAX_CARRERAS_ACTIVAS - 1).optional(),
   /**
+   * El conductor del móvil que pidió la oficina (27/12/2026): la carrera se le
+   * ofrece primero solo a él, y la tiene que aceptar. Si no la toma, sigue la
+   * búsqueda de siempre. Con varios taxis es para el primero; en una reserva
+   * no cuenta.
+   */
+  movil: z.string().uuid().optional(),
+  /**
    * Reserva (02/12/2026): el servicio es para esa fecha y hora, y el taxi se
    * empieza a buscar `anticipacionMin` minutos antes. Sin esto, es para ya.
    */
@@ -509,7 +516,8 @@ export interface WaveLogEntry {
   /**
    * Solo con el despacho por turnos (etapa 2, 11/12/2026): en qué parte de
    * la búsqueda fue. Ahí `wave` es el número de la parte: 1 al lado, 2 el
-   * turno, 3 la cercanía y 4 los más cercanos que haya.
+   * turno, 3 la cercanía y 4 los más cercanos que haya, o el móvil que
+   * escogió la oficina (27/12/2026).
    */
   etapa?: EtapaDeBusqueda;
   /** En la cercanía, hasta qué distancia se avisó, en metros. */

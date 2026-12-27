@@ -851,6 +851,7 @@ function Oleadas({ ride }: { ride: Ride }) {
   return (
     <div className="space-y-4">
       <p className="text-caption text-ink-muted">
+        {registro.some((x) => x.etapa === 'movil') ? 'La oficina escogió un móvil: se le ofrece primero solo a él. Si no la toma, sigue la búsqueda. ' : ''}
         Primero el taxi que está al lado, luego los turnos del barrio y después por cercanía. Quien no
         contestó sigue con la oferta en las siguientes. Si no hay nadie a quien esperar, pasa a la
         siguiente sin esperar el reloj.

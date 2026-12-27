@@ -72,10 +72,11 @@ export function distanciasDeCercania(a: Pick<AjustesTurnos, 'alLadoM' | 'cercani
 export const RECORDATORIOS_MAXIMOS = 3;
 
 /** En qué parte de la búsqueda va una carrera. */
-export const ETAPAS_DE_BUSQUEDA = ['al_lado', 'turno', 'cercania', 'mas_cercanos'] as const;
+export const ETAPAS_DE_BUSQUEDA = ['movil', 'al_lado', 'turno', 'cercania', 'mas_cercanos'] as const;
 export type EtapaDeBusqueda = (typeof ETAPAS_DE_BUSQUEDA)[number];
 
 export const ETAPA_DE_BUSQUEDA_LABEL: Record<EtapaDeBusqueda, string> = {
+  movil: 'Móvil escogido',
   al_lado: 'Al lado',
   turno: 'Turno',
   cercania: 'Cercanía',
