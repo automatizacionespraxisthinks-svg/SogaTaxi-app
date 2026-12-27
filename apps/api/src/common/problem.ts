@@ -90,6 +90,8 @@ export const ERROR_CODES = {
 
   /* La oficina bloqueó ese celular en la aplicación del cliente (15/12/2026). */
   CUSTOMER_BLOCKED: 'Este celular no puede pedir por la aplicación',
+  /* Canceló muchos taxis seguidos: no puede pedir por unas horas (27/12/2026). */
+  CUSTOMER_SUSPENDED: 'Suspendido por unas horas en la aplicación',
 
   INTERNAL: 'Error interno',
 } as const;
@@ -142,6 +144,7 @@ const STATUS_BY_CODE: Record<ErrorCode, HttpStatus> = {
   DRIVER_NO_ELECTRONIC_PAYMENT: HttpStatus.CONFLICT,
   VEHICLE_NOT_ALLOWED: HttpStatus.FORBIDDEN,
   CUSTOMER_BLOCKED: HttpStatus.FORBIDDEN,
+  CUSTOMER_SUSPENDED: HttpStatus.FORBIDDEN,
   RIDE_TOO_SHORT: HttpStatus.CONFLICT,
 
   INTERNAL: HttpStatus.INTERNAL_SERVER_ERROR,

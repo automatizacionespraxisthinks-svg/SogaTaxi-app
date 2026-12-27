@@ -160,6 +160,16 @@
     font-weight: 700;
   }
 
+  /* Todavía no pasó nada malo: en dorado, como los avisos del panel. */
+  .advertencia {
+    border: 1.5px solid var(--t-warning-line);
+    background: var(--t-warning-bg);
+    color: var(--t-warning-ink);
+    border-radius: 12px;
+    padding: 10px 14px;
+    font-weight: 700;
+  }
+
   .boton {
     min-height: 54px;
     border-radius: 12px;

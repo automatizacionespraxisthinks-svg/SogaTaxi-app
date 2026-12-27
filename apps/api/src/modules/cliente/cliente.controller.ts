@@ -89,6 +89,11 @@ export class ClienteController {
     return { viajes: await this.clientes.cancelar(request.cliente!, rideId, body.motivo, request.ip) };
   }
 
+  @Get('viajes/:rideId/cancelacion')
+  antesDeCancelar(@Req() request: FastifyRequest, @Param('rideId', ParseUUIDPipe) rideId: string) {
+    return this.clientes.antesDeCancelar(request.cliente!, rideId);
+  }
+
   @Put('avisos')
   @HttpCode(204)
   avisos(@Req() request: FastifyRequest, @Body(zodBody(subscriptionSchema)) body: z.infer<typeof subscriptionSchema>) {
@@ -117,5 +122,13 @@ export class ClientesAppController {
   ) {
     const user = request.user!;
     return this.clientes.bloquear(id, body.bloqueado, { kind: 'operator', id: user.id, name: user.name, role: user.role, ip: request.ip });
+  }
+
+  @Delete(':id/suspension')
+  @HttpCode(204)
+  @RequierePermiso('clientes.marcar')
+  quitarSuspension(@Req() request: FastifyRequest, @Param('id', ParseUUIDPipe) id: string) {
+    const user = request.user!;
+    return this.clientes.quitarSuspension(id, { kind: 'operator', id: user.id, name: user.name, role: user.role, ip: request.ip });
   }
 }

@@ -8,9 +8,11 @@ import {
   LINEA_APLICACION,
   MAX_CARRERAS_ACTIVAS,
   OPEN_RIDE_STATUSES,
+  cuandoPuedePedir,
   etapaDelViaje,
   etapaViva,
   normalizarParaBuscar,
+  type AntesDeCancelar,
   type CuentaDelCliente,
   type LugarEncontrado,
   type Point,
@@ -37,12 +39,11 @@ import { RidesService, type Actor } from '../rides/rides.service';
 import { enmascarar } from '../rides/titulares.service';
 import type { ClientePrincipal } from './cliente.guard';
 import { enlaceDelViaje, viajeDelEnlace } from './enlace-del-viaje';
+import { SuspensionDelClienteService, type QuienPide } from './suspension-del-cliente.service';
 import { etapaDeMuestra, viajeDeMuestra, type Muestra } from './viaje-de-muestra';
 
 /** Pedidos por hora de un mismo celular. Nadie pide diez taxis en una hora. */
 const PEDIDOS_POR_HORA = 10;
-/** Cancelaciones en dos horas tras las que se le pide hablar con la oficina. */
-const CANCELACIONES_EN_DOS_HORAS = 8;
 /** Consultas de direcciones al día de un celular: cada una puede costar una consulta a Google. */
 const CONSULTAS_POR_DIA = 100;
 /*
@@ -110,6 +111,7 @@ export class ClienteService {
     private readonly barrios: BarriosService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeGateway,
+    private readonly suspension: SuspensionDelClienteService,
   ) {}
 
   /* ------------------------------------------------------------- cuenta */
@@ -136,7 +138,7 @@ export class ClienteService {
     return { token, cuenta: await this.cuenta(datos) };
   }
 
-  async cuenta(cliente: { nombre: string; celular: string }): Promise<CuentaDelCliente> {
+  async cuenta(cliente: QuienPide & { nombre: string }): Promise<CuentaDelCliente> {
     let whatsapp = this.env.OFICINA_WHATSAPP ?? null;
     if (!whatsapp) {
       const [linea] = await this.db
@@ -151,7 +153,13 @@ export class ClienteService {
     // Un celular sin indicativo no abre en WhatsApp.
     if (whatsapp?.length === 10) whatsapp = `57${whatsapp}`;
     const telefono = this.env.OFICINA_TELEFONO ?? (whatsapp ? `+${whatsapp}` : null);
-    return { nombre: cliente.nombre, celular: cliente.celular, oficina: { whatsapp, telefono } };
+    const suspendidoHasta = await this.suspension.hasta(cliente);
+    return {
+      nombre: cliente.nombre,
+      celular: cliente.celular,
+      oficina: { whatsapp, telefono },
+      suspendidoHasta: suspendidoHasta?.toISOString() ?? null,
+    };
   }
 
   async cerrarSesion(id: string): Promise<void> {
@@ -265,19 +273,13 @@ export class ClienteService {
       throw new AppError('CUSTOMER_BLOCKED', 'Desde este celular no se puede pedir por la aplicación. Comuníquese con la oficina.');
     }
     if (cliente.celular === CELULAR_DE_MUESTRA) return this.pedirDeMuestra(cliente, pedido);
-    const [canceladas] = await this.db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(rides)
-      .where(
-        and(
-          eq(rides.clienteAppId, cliente.id),
-          eq(rides.cancelledBy, 'customer'),
-          sql`${rides.finishedAt} > now() - interval '2 hours'`,
-        ),
+    const hasta = await this.suspension.hasta(cliente);
+    if (hasta) {
+      throw new AppError(
+        'CUSTOMER_SUSPENDED',
+        `Canceló varios taxis seguidos. Podrá pedir de nuevo por la aplicación ${cuandoPuedePedir(hasta)} Si necesita un taxi, llame o escriba a la oficina.`,
       );
-    const muchos = () =>
-      new AppError('RATE_LIMITED', 'Ha pedido o cancelado muchos taxis seguidos. Para pedir otro, comuníquese con la oficina.');
-    if ((canceladas?.n ?? 0) >= CANCELACIONES_EN_DOS_HORAS) throw muchos();
+    }
 
     // Antes de contarle el pedido: volver a tocar mientras pasa no gasta su cupo.
     await this.frenarAvalancha(pedido.cantidad);
@@ -291,7 +293,7 @@ export class ClienteService {
     // El suyo, de último (24/12/2026): que su red estuviera llena no le gasta el cupo.
     if (!(await this.cabe('pedidos', cliente.id, PEDIDOS_POR_HORA, 3600))) {
       await contarEnLaRed(-pedido.cantidad);
-      throw muchos();
+      throw new AppError('RATE_LIMITED', 'Ha pedido muchos taxis seguidos. Para pedir otro, comuníquese con la oficina.');
     }
 
     /*
@@ -407,7 +409,22 @@ export class ClienteService {
       throw new AppError('INVALID_TRANSITION', 'El viaje ya empezó y no se puede cancelar.');
     }
     await this.rides.cancel(rideId, motivo, this.actor(cliente, ip));
+    // También la cuenta quien escucha las carreras; aquí se espera, para que la
+    // aplicación ya sepa si con esta quedó suspendido.
+    await this.suspension.anotar(rideId);
     return this.viajes(cliente, true);
+  }
+
+  /** Qué pasaría si cancela ese viaje ahora (27/12/2026): se le advierte antes, no después. */
+  async antesDeCancelar(cliente: ClientePrincipal, rideId: string): Promise<AntesDeCancelar> {
+    if (cliente.celular === CELULAR_DE_MUESTRA) return { lleva: 0, cuenta: false };
+    const [suya] = await this.db
+      .select({ pedidoEn: rides.createdAt, llegoEn: rides.arrivedAt })
+      .from(rides)
+      .where(and(eq(rides.id, rideId), eq(rides.clienteAppId, cliente.id)))
+      .limit(1);
+    if (!suya) throw new AppError('NOT_FOUND', 'No encontramos ese viaje');
+    return this.suspension.antesDeCancelar(cliente, suya);
   }
 
   async compartido(enlace: string): Promise<ViajeCompartido> {
@@ -511,14 +528,33 @@ export class ClienteService {
     return { bloqueado };
   }
 
-  async estaBloqueado(clienteAppId: string): Promise<{ bloqueado: boolean }> {
-    const [fila] = await this.db
-      .select({ en: clientesApp.bloqueadoEn })
-      .from(clientesApp)
-      .where(eq(clientesApp.id, clienteAppId))
-      .limit(1);
+  async estaBloqueado(clienteAppId: string): Promise<{ bloqueado: boolean; suspendidoHasta: string | null }> {
+    const [fila] = await this.db.select().from(clientesApp).where(eq(clientesApp.id, clienteAppId)).limit(1);
     if (!fila) throw new AppError('NOT_FOUND', 'Ese cliente ya borró su cuenta de la aplicación');
-    return { bloqueado: fila.en !== null };
+    const hasta = await this.suspension.hasta(fila);
+    return { bloqueado: fila.bloqueadoEn !== null, suspendidoHasta: hasta?.toISOString() ?? null };
+  }
+
+  /** La oficina le quita la suspensión por cancelar seguido (27/12/2026). */
+  async quitarSuspension(clienteAppId: string, actor: Actor): Promise<void> {
+    const [fila] = await this.db.select().from(clientesApp).where(eq(clientesApp.id, clienteAppId)).limit(1);
+    if (!fila) throw new AppError('NOT_FOUND', 'Ese cliente ya borró su cuenta de la aplicación');
+    await this.db.transaction(async (tx) => {
+      await this.suspension.quitar(fila, tx as unknown as Database);
+      await this.audit.record(
+        {
+          actorId: actor.id,
+          actorName: actor.name,
+          role: actor.role ?? actor.kind,
+          action: 'Quitó la suspensión de un cliente en la aplicación',
+          entity: 'customers',
+          entityId: clienteAppId,
+          after: { telefono: enmascarar(fila.celular) },
+          ip: actor.ip,
+        },
+        tx as unknown as Database,
+      );
+    });
   }
 
   /* --------------------------------------------------------- por dentro */

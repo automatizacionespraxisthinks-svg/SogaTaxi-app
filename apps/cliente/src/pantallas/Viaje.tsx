@@ -1,7 +1,16 @@
 import { useRef, useState } from 'react';
 import { ChevronRight, MapPin, Phone, Share, TriangleAlert } from 'lucide-react';
-import { MOTIVOS_DEL_CLIENTE, type CuentaDelCliente, type EtapaDelViaje, type ViajeDelCliente } from '@tax/shared';
+import {
+  HORAS_DE_SUSPENSION_DEL_CLIENTE,
+  MAX_CANCELACIONES_DEL_CLIENTE,
+  MOTIVOS_DEL_CLIENTE,
+  type AntesDeCancelar,
+  type CuentaDelCliente,
+  type EtapaDelViaje,
+  type ViajeDelCliente,
+} from '@tax/shared';
 import { useAvisos } from '../api/avisos';
+import { pedir } from '../api/red';
 import { MapaDelViaje } from '../mapa/Mapa';
 import { Cabecera, Carro, Falla, Hoja, Renglon, delTaxi } from '../piezas/piezas';
 
@@ -30,6 +39,17 @@ export async function compartir(v: ViajeDelCliente): Promise<'copiado' | null> {
   return 'copiado';
 }
 
+/** Desde la tercera se le avisa cuántas lleva; en la última, qué le pasa si sigue (27/12/2026). */
+function advertencia(a: AntesDeCancelar | null): string | null {
+  if (!a?.cuenta) return null;
+  const conEsta = a.lleva + 1;
+  if (conEsta >= MAX_CANCELACIONES_DEL_CLIENTE) {
+    return `Ya canceló ${a.lleva} taxis seguidos. Si cancela este, no podrá pedir por la aplicación durante ${HORAS_DE_SUSPENSION_DEL_CLIENTE} horas.`;
+  }
+  if (conEsta < 3) return null;
+  return `Ya canceló ${a.lleva} taxis seguidos. Al llegar a ${MAX_CANCELACIONES_DEL_CLIENTE}, no podrá pedir por la aplicación durante ${HORAS_DE_SUSPENSION_DEL_CLIENTE} horas.`;
+}
+
 /** El taxi pedido, desde que se busca hasta que termina. */
 export function Viaje({
   viaje: v,
@@ -51,6 +71,7 @@ export function Viaje({
   const [enviando, setEnviando] = useState(false);
   const [falla, setFalla] = useState('');
   const [copiado, setCopiado] = useState(false);
+  const [antes, setAntes] = useState<AntesDeCancelar | null>(null);
   // Si ya tenía taxi y volvió a buscar, el conductor no pudo llegar.
   const tuvoTaxi = useRef(false);
   if (v.etapa === 'en_camino' || v.etapa === 'llego') tuvoTaxi.current = true;
@@ -67,6 +88,12 @@ export function Viaje({
     cancelado: { titulo: 'Viaje cancelado', detalle: '' },
   }[v.etapa];
 
+  const preguntar = () => {
+    setAntes(null);
+    setCancelando(true);
+    // Si no se alcanza a saber, se cancela sin advertencia: nunca frena la cancelación.
+    void pedir<AntesDeCancelar>(`/v1/cliente/viajes/${v.id}/cancelacion`).then(setAntes, () => undefined);
+  };
   const cancelar = async (motivo: string) => {
     setEnviando(true);
     setFalla('');
@@ -140,7 +167,7 @@ export function Viaje({
           </>
         )}
         {cancelable && (
-          <button type="button" className="boton rojo bajo" onClick={() => setCancelando(true)}>
+          <button type="button" className="boton rojo bajo" onClick={preguntar}>
             Cancelar
           </button>
         )}
@@ -154,6 +181,11 @@ export function Viaje({
                 ? `El conductor ${delTaxi(v.taxi)} ya está en el lugar.`
                 : `El conductor ${delTaxi(v.taxi)} ya va hacia usted.`}
           </p>
+          {advertencia(antes) && (
+            <p className="advertencia" role="alert">
+              {advertencia(antes)}
+            </p>
+          )}
           <Falla>{falla}</Falla>
           <p>
             <b>Toque el motivo para cancelar:</b>

@@ -9,6 +9,7 @@ import { Confirmar } from './pantallas/Confirmar';
 import { Entrar } from './pantallas/Entrar';
 import { Escoger } from './pantallas/Escoger';
 import { Escribir, iconoDelLugar } from './pantallas/Escribir';
+import { Suspendido } from './pantallas/Suspendido';
 import { Menu, MisLugares, MisViajes, UnViaje, useHistorial } from './pantallas/Menu';
 import { Varios, Viaje } from './pantallas/Viaje';
 import { Cabecera } from './piezas/piezas';
@@ -45,6 +46,11 @@ export function App() {
   return <Adentro key={sesion.token} sesion={sesion} onSesion={cambiarSesion} armando={armando} />;
 }
 
+const suspendidoHasta = (c: CuentaDelCliente | null): Date | null => {
+  const hasta = c?.suspendidoHasta ? new Date(c.suspendidoHasta) : null;
+  return hasta && hasta.getTime() > Date.now() ? hasta : null;
+};
+
 function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: Sesion | null) => void; armando: RefObject<boolean> }) {
   const { cuenta } = sesion;
   const { pantalla, ir, volver, alInicio } = usePantallas();
@@ -59,15 +65,48 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
   // La misma clave si repite tras un corte de red: así no salen dos taxis.
   const intento = useRef<{ cuerpo: string; clave: string } | null>(null);
 
+  /** Los números de la oficina pueden haber cambiado, y también si puede pedir. */
+  const laCuenta = useRef(sesion);
+  laCuenta.current = sesion;
+  const ponerCuenta = useCallback(async () => {
+    const c = await pedir<CuentaDelCliente>('/v1/cliente/cuenta').catch(() => null);
+    const ahora = laCuenta.current;
+    // Si mientras tanto cerró sesión, no se la vuelve a abrir.
+    if (c && sesionGuardada()?.token === ahora.token && JSON.stringify(c) !== JSON.stringify(ahora.cuenta)) onSesion({ ...ahora, cuenta: c });
+    return c;
+  }, [onSesion]);
   useEffect(() => {
     void activarAvisos(false);
-    // Los números de la oficina pueden haber cambiado.
-    pedir<CuentaDelCliente>('/v1/cliente/cuenta').then(
-      (c) => JSON.stringify(c) !== JSON.stringify(cuenta) && onSesion({ ...sesion, cuenta: c }),
-      () => undefined,
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void ponerCuenta();
+  }, [ponerCuenta]);
+
+  /*
+   * Suspendido por cancelar seguido (27/12/2026). Mientras dura se vuelve a
+   * mirar cada minuto y al volver a la aplicación: se acaba sola, o la oficina
+   * la quita antes.
+   */
+  const hasta = suspendidoHasta(cuenta);
+  const suspendido = hasta !== null;
+  const [, repintar] = useState(0);
+  useEffect(() => {
+    if (!suspendido) return;
+    const mirar = () => {
+      if (document.visibilityState !== 'visible') return;
+      repintar((n) => n + 1);
+      void ponerCuenta();
+    };
+    const reloj = window.setInterval(mirar, 60_000);
+    document.addEventListener('visibilitychange', mirar);
+    return () => {
+      window.clearInterval(reloj);
+      document.removeEventListener('visibilitychange', mirar);
+    };
+  }, [suspendido, ponerCuenta]);
+  // El conductor marcó que no salió: también se le cuenta, y la aplicación no lo sabía.
+  const cerroElConductor = viajes?.find((v) => v.etapa === 'cancelado' && v.canceladoPor === 'driver')?.id;
+  useEffect(() => {
+    if (cerroElConductor) void ponerCuenta();
+  }, [cerroElConductor, ponerCuenta]);
   // El mensaje de un pedido que falló no se queda al cambiar de pantalla.
   useEffect(() => setFalla(''), [pantalla]);
 
@@ -98,6 +137,11 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
       // Rechazado de verdad: el siguiente intento es otro pedido.
       if (e instanceof ErrorDeRed && e.status !== 0 && e.status < 500) intento.current = null;
       setFalla(textoDelError(e));
+      if (e instanceof ErrorDeRed && e.codigo === 'CUSTOMER_SUSPENDED') {
+        // Con el reloj del celular adelantado, aquí parece que ya se acabó: queda el mensaje del servidor.
+        if (suspendidoHasta(await ponerCuenta())) alInicio();
+        return;
+      }
       // Si se perdió la respuesta pero el taxi sí quedó pedido, se le muestra
       // (24/12/2026) en vez de dejarlo en «No hay conexión».
       const ya = new Set((viajes ?? []).map((v) => v.id));
@@ -117,6 +161,8 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
     try {
       const r = await pedir<{ viajes: ViajeDelCliente[] }>(`/v1/cliente/viajes/${v.id}/cancelar`, { body: { motivo } });
       verYa([v.id]);
+      // Antes de mostrarle el inicio, si con esta quedó suspendido. Con señal mala no se espera más de tres segundos.
+      await Promise.race([ponerCuenta(), new Promise((listo) => setTimeout(listo, 3000))]);
       poner(r.viajes);
       if (pantalla.p === 'taxi') volver();
       return null;
@@ -301,6 +347,8 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
     const v = vivos[0];
     return <Viaje key={v.id} viaje={v} cuenta={cuenta} sinRed={sinRed} onMenu={abrirMenu} onCancelar={(m) => cancelar(v, m)} />;
   }
+  // Antes que «Pedir de nuevo», que no serviría; después de «Gracias por viajar».
+  if (hasta && !pendientes.some((x) => x.etapa === 'terminado')) return <Suspendido hasta={hasta} cuenta={cuenta} onMenu={abrirMenu} />;
   if (pendientes.length > 0) {
     const v = pendientes.find((x) => x.etapa === 'terminado') ?? pendientes.find((x) => x.etapa === 'sin_taxi') ?? pendientes[0]!;
     const todos = pendientes.map((x) => x.id);

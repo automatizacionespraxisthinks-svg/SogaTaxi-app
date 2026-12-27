@@ -214,6 +214,9 @@ export const DIAS_DE_SESIONES_VENCIDAS = 30;
  */
 export const DIAS_DE_CUENTA_SIN_USO = 180;
 
+/** Una cancelación cuenta un día y suspende doce horas: pasados dos, ya no dice nada (27/12/2026). */
+export const DIAS_DE_CANCELACIONES = 2;
+
 /** Cuántas filas se fueron de cada tabla. */
 export interface TablasDeServicio {
   claves: number;
@@ -221,6 +224,7 @@ export interface TablasDeServicio {
   sesiones: number;
   reportes: number;
   cuentas: number;
+  cancelaciones: number;
 }
 
 /**
@@ -255,12 +259,16 @@ export async function purgarTablasDeServicio(db: Database): Promise<TablasDeServ
      where c.bloqueado_en is null
        and greatest(c.creado_en, c.visto_en) < now() - make_interval(days => ${DIAS_DE_CUENTA_SIN_USO})
        and not exists (select 1 from rides r where r.cliente_app_id = c.id and r.created_at > now() - interval '2 days')`);
+  const cancelaciones = await db.execute(
+    sql`delete from cancelaciones_app where creada_en < now() - make_interval(days => ${DIAS_DE_CANCELACIONES})`,
+  );
   return {
     claves: claves.rowCount ?? 0,
     avisos: avisos.rowCount ?? 0,
     sesiones: sesiones.rowCount ?? 0,
     reportes: reportes.rowCount ?? 0,
     cuentas: cuentas.rowCount ?? 0,
+    cancelaciones: cancelaciones.rowCount ?? 0,
   };
 }
 

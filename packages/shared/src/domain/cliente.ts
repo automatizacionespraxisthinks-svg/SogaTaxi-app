@@ -48,6 +48,48 @@ export type PedidoDelCliente = z.input<typeof pedidoDelClienteSchema>;
 
 export const MOTIVOS_DEL_CLIENTE = ['Ya no lo necesito', 'Se demora mucho', 'La dirección está mal', 'Otro motivo'] as const;
 
+/**
+ * Quien pide y cancela seguido (27/12/2026, decisión del dueño): a la quinta
+ * vez en un día, la aplicación no le deja pedir durante doce horas. Llamar o
+ * escribir a la oficina sigue funcionando.
+ */
+export const MAX_CANCELACIONES_DEL_CLIENTE = 5;
+export const VENTANA_DE_CANCELACIONES_H = 24;
+export const HORAS_DE_SUSPENSION_DEL_CLIENTE = 12;
+/** Pedido hace más de esto y el taxi no ha llegado: cancelarlo es razonable y no se le cuenta. */
+export const ESPERA_RAZONABLE_MIN = 10;
+
+/** Si cancelar (o no salir) se le cuenta al cliente. */
+export function cancelacionCuenta(v: {
+  por: string | null;
+  code: string | null;
+  pedidoEn: Date;
+  llegoEn: Date | null;
+  cerradoEn: Date;
+}): boolean {
+  // El taxi fue hasta allá y nadie salió.
+  if (v.por === 'driver') return v.code === 'cliente_no_aparece';
+  if (v.por !== 'customer') return false;
+  return v.llegoEn !== null || v.cerradoEn.getTime() - v.pedidoEn.getTime() < ESPERA_RAZONABLE_MIN * 60_000;
+}
+
+/** «hoy a las 3:40 p. m.», «mañana a la 1:05 a. m.»: hasta cuándo va la suspensión, en hora de Colombia. Ya termina en punto. */
+export function cuandoPuedePedir(hasta: Date, ahora = new Date()): string {
+  const zona = { timeZone: 'America/Bogota' } as const;
+  const dia = (d: Date) => d.toLocaleDateString('en-CA', zona);
+  const hora = hasta.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', hour12: true, ...zona }).replace(/\s/g, '\u00a0');
+  // La hora no se parte entre dos renglones.
+  return `${dia(hasta) === dia(ahora) ? 'hoy' : 'mañana'} a ${/^1:/.test(hora) ? 'la' : 'las'} ${hora}`;
+}
+
+/** Lo que pasaría si cancela ahora, para advertirle antes. */
+export interface AntesDeCancelar {
+  /** Las que ya se le cuentan en el último día. */
+  lleva: number;
+  /** Si esta también se le contaría. */
+  cuenta: boolean;
+}
+
 /** En qué va el viaje, con las palabras de la aplicación. */
 export type EtapaDelViaje = 'buscando' | 'en_camino' | 'llego' | 'en_carrera' | 'terminado' | 'sin_taxi' | 'cancelado';
 
@@ -91,6 +133,8 @@ export interface CuentaDelCliente {
   celular: string;
   /** Números de la oficina; nulos si no están configurados. */
   oficina: { whatsapp: string | null; telefono: string | null };
+  /** Canceló muchos taxis seguidos: hasta cuándo no puede pedir (27/12/2026). Una API de antes no lo manda. */
+  suspendidoHasta?: string | null;
 }
 
 /** Un resultado del buscador de direcciones. */

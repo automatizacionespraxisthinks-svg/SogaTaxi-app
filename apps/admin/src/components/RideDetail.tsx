@@ -17,6 +17,7 @@ import {
   OLEADA_A_TODOS,
   QUIEN_CANCELA,
   enlaceDeMapaValido,
+  cuandoPuedePedir,
   transitionsFrom,
 } from '@tax/shared';
 import {
@@ -1276,6 +1277,7 @@ function BloqueoEnLaAplicacion({ id }: { id: string }) {
   const toast = useToast();
   const editable = usePuede()('clientes.marcar');
   const [bloqueado, setBloqueado] = useState<boolean | null>(null);
+  const [suspendidoHasta, setSuspendidoHasta] = useState<string | null>(null);
   const [preguntar, setPreguntar] = useState(false);
   const [guardando, setGuardando] = useState(false);
 
@@ -1283,8 +1285,12 @@ function BloqueoEnLaAplicacion({ id }: { id: string }) {
     if (!editable) return;
     let vivo = true;
     // Si ya borró su cuenta no hay nada que bloquear: no se muestra.
-    api.get<{ bloqueado: boolean }>(`/v1/admin/clientes-app/${id}`).then(
-      (r) => vivo && setBloqueado(r.bloqueado),
+    api.get<{ bloqueado: boolean; suspendidoHasta?: string | null }>(`/v1/admin/clientes-app/${id}`).then(
+      (r) => {
+        if (!vivo) return;
+        setBloqueado(r.bloqueado);
+        setSuspendidoHasta(r.suspendidoHasta ?? null);
+      },
       () => undefined,
     );
     return () => {
@@ -1307,23 +1313,43 @@ function BloqueoEnLaAplicacion({ id }: { id: string }) {
       setGuardando(false);
     }
   };
+  const quitarSuspension = async () => {
+    setGuardando(true);
+    try {
+      await api.del(`/v1/admin/clientes-app/${id}/suspension`);
+      setSuspendidoHasta(null);
+      toast.push({ tone: 'info', title: 'Ya puede volver a pedir por la aplicación' });
+    } catch {
+      toast.push({ tone: 'critical', title: 'No se pudo quitar la suspensión' });
+    } finally {
+      setGuardando(false);
+    }
+  };
+  /** Canceló muchos taxis seguidos (27/12/2026): se le pasa solo, o se le quita aquí. */
+  const suspendido = !bloqueado && suspendidoHasta !== null && new Date(suspendidoHasta) > new Date();
 
   return (
     <div className="flex items-center justify-between gap-3 rounded-md border border-line px-3 py-2.5">
       <div className="min-w-0">
-        <p className="text-caption font-medium text-ink">{bloqueado ? 'Bloqueado en la aplicación' : 'Pidió por la aplicación'}</p>
+        <p className="text-caption font-medium text-ink">{bloqueado ? 'Bloqueado en la aplicación' : suspendido ? 'Suspendido en la aplicación' : 'Pidió por la aplicación'}</p>
         <p className="text-micro text-ink-muted">
           {bloqueado
             ? 'Desde ese celular no se puede pedir por la aplicación.'
             : preguntar
               ? '¿Bloquearlo? No podrá pedir por la aplicación, aunque se registre con otro número.'
-              : 'Si hace pedidos falsos, bloquee ese celular.'}
+              : suspendido
+                ? `Canceló muchos taxis seguidos. Podrá pedir ${cuandoPuedePedir(new Date(suspendidoHasta!))}`
+                : 'Si hace pedidos falsos, bloquee ese celular.'}
         </p>
       </div>
       <span className="flex shrink-0 gap-2">
         {preguntar ? (
           <Button size="sm" variant="secondary" onClick={() => setPreguntar(false)}>
             No
+          </Button>
+        ) : suspendido ? (
+          <Button size="sm" variant="secondary" loading={guardando} onClick={() => void quitarSuspension()}>
+            Quitar suspensión
           </Button>
         ) : null}
         <Button

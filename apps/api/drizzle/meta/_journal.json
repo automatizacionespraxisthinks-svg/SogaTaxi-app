@@ -470,6 +470,13 @@
       "when": 1798116861738,
       "tag": "0066_ofertas_pendientes",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798392939167,
+      "tag": "0067_cancelaciones_app",
+      "breakpoints": true
     }
   ]
 }

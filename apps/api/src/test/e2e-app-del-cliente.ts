@@ -5,7 +5,8 @@ import { createServer } from 'node:https';
 import { join } from 'node:path';
 import { Redis } from 'ioredis';
 import { Pool } from 'pg';
-import { CELULAR_DE_MUESTRA, type LugarEncontrado, type Point, type ViajeCompartido, type ViajeDelCliente } from '@tax/shared';
+import { io } from 'socket.io-client';
+import { CELULAR_DE_MUESTRA, type AntesDeCancelar, type CuentaDelCliente, type LugarEncontrado, type Point, type ViajeCompartido, type ViajeDelCliente } from '@tax/shared';
 
 /**
  * La aplicación del cliente (15/12/2026), contra la API en marcha:
@@ -20,6 +21,7 @@ import { CELULAR_DE_MUESTRA, type LugarEncontrado, type Point, type ViajeCompart
  *  8. Topes por red y de toda la aplicación, y lo que no se le dice a otro.
  *  9. Borrar la cuenta quita también sus registros anteriores.
  * 10. El celular de muestra ve un viaje completo sin crear ninguna carrera.
+ * 11. Quien pide y cancela seguido queda suspendido, y no se lo salta registrándose otra vez.
  *
  *   pnpm --filter @tax/api exec tsx src/test/e2e-app-del-cliente.ts <clave-de-api>
  *
@@ -411,6 +413,119 @@ async function main(): Promise<void> {
     assert((await vivos(otroRevisor)).length === 0 && (await cancelar(otroRevisor, suyos[0]!.id)).status === 404, 'y cada teléfono ve solo lo suyo');
     const fuera = await llamar('/v1/cliente/cuenta', muestra, { method: 'DELETE' });
     assert(fuera.status === 204, 'y puede borrar la cuenta', fuera.body);
+
+    console.log('\n11. Quien pide y cancela seguido');
+    await quitarTopesPorRed(redis);
+    // Esta parte registra a muchos seguidos: que no la frene el límite general de peticiones.
+    for (const k of await redis.keys('*rl:*')) await redis.del(k);
+    const avisosOficina: { kind: string; rideId?: string; message: string }[] = [];
+    const oficina = io(`${BASE}/rt`, { extraHeaders: { cookie: `tax_session=${SESION}` }, transports: ['websocket'] });
+    oficina.on('alert', (x) => avisosOficina.push(x));
+    for (let i = 0; i < 40 && !oficina.connected; i++) await espera(250);
+    assert(oficina.connected, 'la oficina está conectada');
+    const deSuspension = () => avisosOficina.filter((x) => x.kind === 'cliente_suspendido');
+    const canson = await registrar('Prueba Cansón');
+    clientes.push(canson);
+    const antesDe = async (c: Cliente, id: string) => (await llamar(`/v1/cliente/viajes/${id}/cancelacion`, c)).body as unknown as AntesDeCancelar;
+    const hastaDe = async (c: Cliente) => ((await llamar('/v1/cliente/cuenta', c)).body as unknown as CuentaDelCliente).suspendidoHasta;
+    /** Lo pide y lo deja abierto. */
+    const abrir = async (c: Cliente, extra: object = {}) => {
+      const r = await pedir(c, extra);
+      if (r.status !== 201) throw new Error(`No se pudo pedir (${r.status}) ${JSON.stringify(r.body)}`);
+      return (await vivos(c)).filter((x) => x.etapa === 'buscando');
+    };
+    const lleva = async (c: Cliente) => Number((await db.query<{ n: string }>(`select count(*) as n from cancelaciones_app where instalacion = $1`, [c.instalacion])).rows[0]!.n);
+
+    const grupo = await abrir(canson, { cantidad: 3 });
+    for (const x of grupo) await cancelar(canson, x.id);
+    assert(grupo.length === 3 && (await lleva(canson)) === 1, `tres taxis de un mismo pedido cuentan como uno (${await lleva(canson)})`);
+    // Lleva más de diez minutos esperando: cancelar es razonable.
+    const [lento] = await abrir(canson);
+    await db.query(`update rides set created_at = created_at - interval '11 minutes' where id = $1`, [lento!.id]);
+    assert((await antesDe(canson, lento!.id)).cuenta === false, 'si el taxi se demora, no se le advierte nada');
+    await cancelar(canson, lento!.id);
+    assert((await lleva(canson)) === 1, 'ni se le cuenta');
+    // La cancela la oficina: no es cosa suya.
+    const [deOficina] = await abrir(canson);
+    const laCancelo = await llamar(`/v1/admin/rides/${deOficina!.id}/cancel`, { panel: true }, { body: { reason: 'La oficina la canceló' } });
+    assert(laCancelo.status < 400, `la oficina cancela una (${laCancelo.status})`, laCancelo.body);
+    await espera(400);
+    assert((await lleva(canson)) === 1, 'la que cancela la oficina tampoco');
+    // El taxi llega y nadie sale: el conductor lo marca, y se cuenta sin que él toque nada.
+    await llamar('/v1/driver/shift/resume', { token: conductor }, { body: {} });
+    await ubicar(SOL);
+    const [plantado] = await abrir(canson);
+    assert(await aceptar(plantado!.id), 'un conductor va por él');
+    await delConductor(`/v1/driver/rides/${plantado!.id}/arrived`);
+    const noSale = await delConductor(`/v1/driver/rides/${plantado!.id}/cancel`, { motivo: 'cliente_no_aparece' });
+    await espera(600);
+    assert(noSale.status < 400 && (await lleva(canson)) === 2, `no salir cuando el taxi llegó también cuenta (${await lleva(canson)})`, noSale.body);
+    await llamar('/v1/driver/shift/pause', { token: conductor }, { body: {} });
+
+    // Cierra sesión y vuelve con otro número: la cuenta sigue.
+    await llamar('/v1/cliente/salir', canson, { method: 'POST' });
+    const otraVez = await registrar('Otro Nombre', celularNuevo(), canson.instalacion);
+    clientes.push(otraVez);
+    const [tercera] = await abrir(otraVez);
+    const aviso3 = await antesDe(otraVez, tercera!.id);
+    assert(aviso3.lleva === 2 && aviso3.cuenta, 'registrarse con otro número no la empieza de cero', aviso3);
+    await Promise.all([cancelar(otraVez, tercera!.id), cancelar(otraVez, tercera!.id)]);
+    assert((await lleva(canson)) === 3, `tocar dos veces cuenta una (${await lleva(canson)})`);
+    // Borra la cuenta y entra desde otro navegador con ese mismo número.
+    await llamar('/v1/cliente/cuenta', otraVez, { method: 'DELETE' });
+    const otroNavegador = await registrar('Otro Nombre', otraVez.celular);
+    clientes.push(otroNavegador);
+    const [cuarta] = await abrir(otroNavegador);
+    assert((await antesDe(otroNavegador, cuarta!.id)).lleva === 1, 'ni borrar la cuenta y entrar en otro navegador: lo de ese número sigue');
+    await cancelar(otroNavegador, cuarta!.id);
+    const devuelta = await registrar('Otro Nombre', otraVez.celular, canson.instalacion);
+    clientes.push(devuelta);
+    const [quinta] = await abrir(devuelta);
+    const aviso5 = await antesDe(devuelta, quinta!.id);
+    assert(aviso5.lleva === 4 && aviso5.cuenta && (await hastaDe(devuelta)) === null && deSuspension().length === 0, 'con cuatro todavía puede pedir, y se le advierte', aviso5);
+    await cancelar(devuelta, quinta!.id);
+    const horas = (Date.parse((await hastaDe(devuelta)) ?? '') - Date.now()) / 3600_000;
+    assert(horas > 11.9 && horas <= 12.01, `a la quinta queda suspendido doce horas (${horas.toFixed(2)})`);
+    const frenado = await pedir(devuelta);
+    assert(frenado.status === 403 && frenado.body.code === 'CUSTOMER_SUSPENDED' && /Podrá pedir de nuevo.*(hoy|mañana) a las? \d/.test(String(frenado.body.detail)), `y no puede pedir (${frenado.status})`, frenado.body);
+    await espera(400);
+    assert(deSuspension().length === 1 && deSuspension()[0]!.rideId === quinta!.id, 'la oficina recibe un solo aviso, con la carrera', deSuspension());
+    assert(!/Otro Nombre|Cansón|\+57/.test(deSuspension()[0]?.message ?? 'Cansón'), 'sin su nombre ni su número');
+    const guardado = JSON.stringify((await db.query(`select * from cancelaciones_app where instalacion = $1`, [canson.instalacion])).rows);
+    assert(!guardado.includes(canson.celular) && !guardado.includes(otraVez.celular), 'y lo que se guarda no deja leer su número');
+    const nuevoRegistro = await registrar('Tercer Nombre', celularNuevo(), canson.instalacion);
+    clientes.push(nuevoRegistro);
+    assert((await pedir(nuevoRegistro)).status === 403, 'registrarse otra vez no la quita');
+    const vecina = await registrar('Una Vecina');
+    clientes.push(vecina);
+    assert((await hastaDe(vecina)) === null, 'a los demás no los toca');
+
+    const cuentaApp = (await db.query<{ id: string }>(`select cliente_app_id as id from rides where id = $1`, [quinta!.id])).rows[0]!.id;
+    const ficha = await llamar(`/v1/admin/clientes-app/${cuentaApp}`, { panel: true });
+    assert(ficha.body.bloqueado === false && typeof ficha.body.suspendidoHasta === 'string', 'la oficina lo ve en la carrera', ficha.body);
+    assert((await llamar(`/v1/admin/clientes-app/${cuentaApp}/suspension`, {}, { method: 'DELETE' })).status === 401, 'sin sesión de la oficina no se quita');
+    assert((await llamar(`/v1/admin/clientes-app/${cuentaApp}/suspension`, devuelta, { method: 'DELETE' })).status === 401, 'ni con la sesión del cliente');
+    assert((await llamar(`/v1/admin/clientes-app/${cuentaApp}/suspension`, { panel: true }, { method: 'DELETE' })).status === 204, 'la oficina la quita');
+    const [libre] = await abrir(devuelta);
+    assert((await antesDe(devuelta, libre!.id)).lleva === 0, 'vuelve a pedir, con la cuenta en cero');
+    assert((await llamar(`/v1/cliente/viajes/${libre!.id}/cancelacion`, vecina)).status === 404, 'nadie consulta el viaje de otro');
+    await cancelar(devuelta, libre!.id);
+    // Se le acaba sola.
+    await db.query(`update cancelaciones_app set suspendido_hasta = now() + interval '2 seconds' where instalacion = $1`, [canson.instalacion]);
+    assert((await hastaDe(devuelta)) !== null, 'mientras dura, sigue');
+    await espera(2200);
+    assert((await hastaDe(devuelta)) === null, 'y al pasar el tiempo se acaba sola');
+    // Las de ayer ya no cuentan.
+    await db.query(`delete from cancelaciones_app where instalacion = $1`, [canson.instalacion]);
+    await db.query(
+      `insert into cancelaciones_app (id, instalacion, huella, pedido_en, creada_en)
+       select gen_random_uuid(), $1, 'prueba', now() - interval '25 hours' - n * interval '1 minute', now() - interval '25 hours' from generate_series(1, 4) n`,
+      [canson.instalacion],
+    );
+    const [deHoy] = await abrir(devuelta);
+    assert((await antesDe(devuelta, deHoy!.id)).lleva === 0, 'las de hace más de un día no cuentan');
+    await cancelar(devuelta, deHoy!.id);
+    oficina.disconnect();
   } finally {
     await db.query(`delete from rides where code like 'AVA-%'`);
     for (const k of await redis.keys('*cliente:muestra*')) await redis.del(k);
@@ -422,6 +537,7 @@ async function main(): Promise<void> {
         [`+57${c.celular}`],
       );
       for (const r of abiertas.rows) await llamar(`/v1/rides/${r.id}/cancel`, { clave: true }, { body: { reason: 'Limpieza de la prueba' } });
+      await db.query(`delete from cancelaciones_app where instalacion = $1`, [c.instalacion]);
       await db.query(`delete from clientes_app where instalacion = $1`, [c.instalacion]);
     }
     await db.query(`delete from sessions where user_id = $1`, [USUARIO]);

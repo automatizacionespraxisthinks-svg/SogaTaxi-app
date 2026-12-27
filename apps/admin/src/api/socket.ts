@@ -50,6 +50,8 @@ export interface OfficeAlert {
     | 'reserva_tarde'
     /** Demasiados taxis pedidos a la vez por la aplicación del cliente (24/12/2026). */
     | 'app_cliente_llena'
+    /** Un cliente canceló muchos taxis seguidos y quedó suspendido en la aplicación (27/12/2026). */
+    | 'cliente_suspendido'
     /** El móvil que escogió la oficina no tomó la carrera: se busca otro (27/12/2026). */
     | 'movil_no_tomo';
   rideId?: string;
