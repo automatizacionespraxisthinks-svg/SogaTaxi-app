@@ -283,9 +283,21 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.server?.to(`driver:${driverId}`).emit('ride:offer_revoked', { rideId });
   }
 
-  /** `motivo: 'tomada'` solo si otro conductor la aceptó (04/12/2026). */
-  revokeOffer(rideId: string, motivo?: 'tomada'): void {
-    this.server?.emit('ride:offer_revoked', motivo ? { rideId, motivo } : { rideId });
+  /** La oferta ya no vale para nadie: la oficina la canceló, la cambió o venció. */
+  revokeOffer(rideId: string): void {
+    this.server?.emit('ride:offer_revoked', { rideId });
+  }
+
+  /**
+   * Un conductor se quedó con la carrera: la oferta se retira a los demás,
+   * con `motivo: 'tomada'` para que lean que otro la aceptó (04/12/2026).
+   *
+   * A él no (27/12/2026): cuando la oficina se la asigna no hubo «Aceptar» en
+   * su teléfono, y leía «Otro conductor tomó la carrera» de una que era suya.
+   * El `ride:changed` que le llega enseguida quita la oferta y abre la carrera.
+   */
+  ofertaTomada(rideId: string, driverId: string): void {
+    this.server?.except(`driver:${driverId}`).emit('ride:offer_revoked', { rideId, motivo: 'tomada' });
   }
 
   observarCarreras(hacer: (ride: { id: string; status: string }) => void): void {

@@ -778,7 +778,7 @@ export class DispatchService {
     // Tras el commit, el socket retira la oferta de las otras pantallas en
     // menos de un segundo (§5.1), y el push la retira de los teléfonos que
     // la tengan en la pantalla bloqueada.
-    this.realtime.revokeOffer(rideId, 'tomada');
+    this.realtime.ofertaTomada(rideId, driverId);
     for (const loser of revokedDrivers) {
       void this.push.revokeOffer(loser, rideId, 'tomada').catch(() => undefined);
     }
