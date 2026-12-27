@@ -10,6 +10,8 @@ const enlace = /^\/v\/([\w-]+)\/?$/.exec(window.location.pathname)?.[1];
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
-    <ErrorBoundary>{enlace ? <Compartido enlace={enlace} /> : <App />}</ErrorBoundary>
+    <ErrorBoundary description="Toque «Recargar» para seguir. Si pidió un taxi, sigue pedido.">
+      {enlace ? <Compartido enlace={enlace} /> : <App />}
+    </ErrorBoundary>
   </StrictMode>,
 );

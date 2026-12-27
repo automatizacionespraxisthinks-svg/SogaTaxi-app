@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ChevronLeft, Menu } from 'lucide-react';
 import type { CuentaDelCliente, TaxiDelViaje } from '@tax/shared';
 
@@ -45,12 +45,36 @@ export function Renglon({ icono, titulo, detalle, fin, onClick }: { icono?: Reac
   );
 }
 
+/** Chrome desde la 126; los tipos del navegador todavía no lo traen. */
+interface VigiaDeCierre {
+  onclose: (() => void) | null;
+  destroy(): void;
+}
+
 export function Hoja({ titulo, onCerrar, children }: { titulo: string; onCerrar: () => void; children: ReactNode }) {
+  const cerrar = useRef(onCerrar);
+  cerrar.current = onCerrar;
   useEffect(() => {
-    const tecla = (e: KeyboardEvent) => e.key === 'Escape' && onCerrar();
+    // El «atrás» de Android cierra la ventana (27/12/2026): antes se salía de
+    // la aplicación con la pregunta abierta. También responde a Escape.
+    const Vigia = (window as unknown as { CloseWatcher?: new () => VigiaDeCierre }).CloseWatcher;
+    if (Vigia) {
+      let vigia: VigiaDeCierre;
+      const vigilar = () => {
+        vigia = new Vigia();
+        // Cada uno sirve una vez, y mientras cancela la ventana no se cierra: queda otro puesto.
+        vigia.onclose = () => {
+          vigilar();
+          cerrar.current();
+        };
+      };
+      vigilar();
+      return () => vigia.destroy();
+    }
+    const tecla = (e: KeyboardEvent) => e.key === 'Escape' && cerrar.current();
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  }, [onCerrar]);
+  }, []);
   return (
     <div className="velo" onClick={(e) => e.target === e.currentTarget && onCerrar()}>
       <div className="hoja" role="dialog" aria-modal="true" aria-label={titulo}>

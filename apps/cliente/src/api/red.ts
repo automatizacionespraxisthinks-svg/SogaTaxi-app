@@ -27,6 +27,14 @@ export function idDeInstalacion(): string {
   return instalacion;
 }
 
+/** `AbortSignal.timeout` no existe en iPhone antes de iOS 16: sin esto, ahí todo decía «No hay conexión» (27/12/2026). */
+function conTope(): AbortSignal {
+  if ('timeout' in AbortSignal) return AbortSignal.timeout(TIEMPO_MAXIMO_MS);
+  const tope = new AbortController();
+  window.setTimeout(() => tope.abort(), TIEMPO_MAXIMO_MS);
+  return tope.signal;
+}
+
 export class ErrorDeRed extends Error {
   constructor(
     mensaje: string,
@@ -50,7 +58,7 @@ export async function pedir<T>(ruta: string, o: { method?: string; body?: unknow
       method: o.method ?? (o.body !== undefined ? 'POST' : 'GET'),
       headers,
       body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
-      signal: AbortSignal.timeout(TIEMPO_MAXIMO_MS),
+      signal: conTope(),
     });
     texto = await respuesta.text();
   } catch {

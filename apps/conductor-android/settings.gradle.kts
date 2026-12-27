@@ -20,3 +20,5 @@ rootProject.name = "SogaTaxiConductor"
 // La app de iPhone está en `iosApp/` y se compila con Xcode en un Mac.
 include(":shared")
 include(":app")
+// `cliente`: la aplicación con la que se pide el taxi (página de `apps/cliente`).
+include(":cliente")

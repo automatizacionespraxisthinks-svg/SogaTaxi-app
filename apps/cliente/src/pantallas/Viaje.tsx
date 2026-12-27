@@ -104,6 +104,7 @@ export function Viaje({
         />
       </div>
       <div className="hoja">
+        {v.muestra && DE_MUESTRA}
         {v.etapa === 'buscando' && (
           <>
             <div className="campo quieto">
@@ -114,7 +115,7 @@ export function Viaje({
               </span>
             </div>
             <p className="suave">
-              {avisos === 'activos'
+              {avisos === 'activos' && !v.muestra
                 ? 'Puede cerrar la aplicación: le avisamos cuando un conductor acepte.'
                 : 'Deje abierta la aplicación para ver cuándo acepta un conductor.'}
             </p>
@@ -171,6 +172,12 @@ export function Viaje({
   );
 }
 
+const DE_MUESTRA = (
+  <p>
+    <b>Viaje de muestra: no se envía ningún taxi.</b>
+  </p>
+);
+
 /** Pidió varios: cada taxi por su lado. */
 export function Varios({ viajes, sinRed, onAbrir, onMenu }: { viajes: ViajeDelCliente[]; sinRed: boolean; onAbrir: (id: string) => void; onMenu: () => void }) {
   const nombre: Record<EtapaDelViaje, string> = {
@@ -187,6 +194,7 @@ export function Varios({ viajes, sinRed, onAbrir, onMenu }: { viajes: ViajeDelCl
       <Cabecera titulo="Sus taxis" onMenu={onMenu} />
       <div className="cuerpo">
         <p className="suave">{viajes[0]!.recogida}</p>
+        {viajes[0]!.muestra && DE_MUESTRA}
         {sinRed && <Falla>Sin conexión. Seguimos intentando…</Falla>}
         {viajes.map((v, i) => {
           const abierto = v.etapa !== 'terminado' && v.etapa !== 'sin_taxi' && v.etapa !== 'cancelado';

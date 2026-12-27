@@ -15,6 +15,13 @@ import { MAX_CARRERAS_ACTIVAS, telefonoColombiano, type RideStatus, type Transit
 /** La línea con la que quedan sus carreras en el panel y en Reportes. */
 export const LINEA_APLICACION = 'Aplicación';
 
+/**
+ * El celular de muestra (27/12/2026), con el que entra el revisor de Google
+ * Play. Lo que se pide con él es de mentira: no le llega a ningún conductor.
+ * Va fijo y no en la configuración: si faltara, saldría un taxi de verdad.
+ */
+export const CELULAR_DE_MUESTRA = '+573000000000';
+
 export const registroDelClienteSchema = z.object({
   nombre: z
     .string()
@@ -69,6 +76,8 @@ export interface ViajeDelCliente {
   canceladoPor: TransitionActor | null;
   /** Lo que va en el enlace de «Compartir mi viaje». */
   enlace: string;
+  /** Pedido con el celular de muestra: no se envía ningún taxi. */
+  muestra?: true;
 }
 
 /** Lo que ve quien recibe el enlace: el taxi, sin el nombre ni el celular del cliente. */

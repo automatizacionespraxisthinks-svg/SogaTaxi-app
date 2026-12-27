@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { etapaViva, type CuentaDelCliente, type PedidoDelCliente, type ViajeDelCliente } from '@tax/shared';
 import { vigilarActualizaciones } from '@conductor/api/actualizacion';
 import { guardar, leer } from './api/almacen';
@@ -16,12 +16,14 @@ import { deLugar, useLugares, usePantallas, useRecogida, useViajes } from './pie
 
 export function App() {
   const [sesion, setSesion] = useState<Sesion | null>(sesionGuardada);
+  /** Está armando un pedido: si sale a copiar la dirección, al volver sigue ahí (27/12/2026). */
+  const armando = useRef(false);
 
   // Una versión nueva entra cuando la persona deja la aplicación, nunca en la mitad de un pedido.
   useEffect(() => {
     let hayNueva = false;
     const recargar = () => {
-      if (hayNueva && document.visibilityState === 'hidden') window.location.reload();
+      if (hayNueva && !armando.current && document.visibilityState === 'hidden') window.location.reload();
     };
     document.addEventListener('visibilitychange', recargar);
     const parar = vigilarActualizaciones(() => {
@@ -40,10 +42,10 @@ export function App() {
   }, []);
 
   if (!sesion) return <Entrar onEntrar={setSesion} />;
-  return <Adentro key={sesion.token} sesion={sesion} onSesion={cambiarSesion} />;
+  return <Adentro key={sesion.token} sesion={sesion} onSesion={cambiarSesion} armando={armando} />;
 }
 
-function Adentro({ sesion, onSesion }: { sesion: Sesion; onSesion: (s: Sesion | null) => void }) {
+function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: Sesion | null) => void; armando: RefObject<boolean> }) {
   const { cuenta } = sesion;
   const { pantalla, ir, volver, alInicio } = usePantallas();
   const recogida = useRecogida();
@@ -143,6 +145,26 @@ function Adentro({ sesion, onSesion }: { sesion: Sesion; onSesion: (s: Sesion | 
   const vivos = pendientes.filter((v) => etapaViva(v.etapa));
   const abrirMenu = () => ir({ p: 'menu' });
 
+  // Se perdió la respuesta y el taxi sí quedó pedido (27/12/2026): al volver la
+  // señal se le muestra, en vez de dejarlo en «No hay conexión, intente otra vez».
+  const yaPidio = pantalla.p === 'confirmar' && !enviando && vivos.length > 0;
+  useEffect(() => {
+    if (!yaPidio) return;
+    intento.current = null;
+    recogida.poner(null);
+    alInicio();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [yaPidio]);
+
+  const { p } = pantalla;
+  const enPedido = enviando || p === 'escribir' || p === 'confirmar' || p === 'lugar' || Boolean(recogida.valor?.conNombre ?? recogida.valor?.escrita);
+  useEffect(() => {
+    armando.current = enPedido;
+    return () => {
+      armando.current = false;
+    };
+  }, [enPedido, armando]);
+
   switch (pantalla.p) {
     case 'menu':
       return (
@@ -166,6 +188,8 @@ function Adentro({ sesion, onSesion }: { sesion: Sesion; onSesion: (s: Sesion | 
           cuenta={cuenta}
           onVolver={volver}
           onRepetir={() => {
+            // Si no, seguía saliendo «Gracias por viajar» y el botón parecía no hacer nada (27/12/2026).
+            verYa(pendientes.filter((x) => !etapaViva(x.etapa)).map((x) => x.id));
             recogida.poner({
               direccion: v.recogida,
               barrio: null,

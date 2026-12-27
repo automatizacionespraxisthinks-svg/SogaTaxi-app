@@ -55,7 +55,7 @@ export function Entrar({ onEntrar }: { onEntrar: (s: Sesion) => void }) {
             type="tel"
             inputMode="tel"
             autoComplete="tel-national"
-            placeholder="300 000 0000"
+            placeholder="310 000 0000"
             maxLength={20}
           />
         </label>

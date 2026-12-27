@@ -132,12 +132,16 @@ export interface Recogida {
   cargando?: boolean;
   /** Lo escogió por su nombre: correr el pin unos metros no se lo cambia. */
   conNombre?: Point;
+  /** Escribió la dirección y solo se sabe por dónde queda: al correr el mapa se conserva lo que escribió. */
+  escrita?: Point;
   /** Solo se sabe el barrio: falta mover el mapa. */
   aproximado?: boolean;
   indicacion?: string;
 }
 
 const CORRER_SIN_PERDER_EL_NOMBRE_KM = 0.08;
+/** Más lejos que esto de donde se calculó, ya está marcando otro sitio. */
+const CORRER_SIN_PERDER_LO_ESCRITO_KM = 2;
 /** Peor que esto (la «ubicación aproximada» de Android), el punto no sirve hasta que lo corrija. */
 const GPS_INUTIL_M = 200;
 
@@ -163,9 +167,12 @@ export function useRecogida() {
       setValor({ ...antes, punto });
       return;
     }
+    // El conductor necesita la dirección que escribió la persona, no la que se
+    // calcula para el punto (27/12/2026).
+    const escrita = antes?.escrita && haversineKm(antes.escrita, punto) < CORRER_SIN_PERDER_LO_ESCRITO_KM ? { direccion: antes.direccion, escrita: antes.escrita } : null;
     const mio = ++turno.current;
     window.clearTimeout(reloj.current);
-    setValor({ direccion: '', barrio: null, punto, fuera: null, cargando: true, indicacion: antes?.indicacion });
+    setValor({ direccion: '', ...escrita, barrio: null, punto, fuera: null, cargando: true, indicacion: antes?.indicacion });
     // Se espera a que deje quieto el mapa: cada consulta cuesta.
     reloj.current = window.setTimeout(() => {
       void pedir<{ direccion: string | null; barrio: string | null; fuera: string | null }>('/v1/cliente/direccion', { body: { punto } })
@@ -179,6 +186,7 @@ export function useRecogida() {
             punto,
             aproximado,
             indicacion: v?.indicacion,
+            ...escrita,
           }));
         });
     }, esperar);
@@ -193,7 +201,7 @@ export function useRecogida() {
         // Mientras llegaba, la persona escogió otra cosa: manda ella.
         if (mio !== turno.current) return setGps('nada');
         setGps(coords.accuracy > 100 ? 'impreciso' : 'nada');
-        if (actual.current?.conNombre) actual.current = { ...actual.current, conNombre: undefined };
+        if (actual.current) actual.current = { ...actual.current, conNombre: undefined, escrita: undefined };
         mover({ lat: coords.latitude, lng: coords.longitude }, 0, coords.accuracy > GPS_INUTIL_M);
       },
       () => setGps('negado'),

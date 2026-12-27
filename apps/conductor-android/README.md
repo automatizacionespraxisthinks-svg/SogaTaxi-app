@@ -13,6 +13,15 @@ como app de Android.
 | `shared/src/iosMain` | GPS en segundo plano, notificaciones, red y alarma del iPhone | iPhone |
 | `app/` | Servicio en primer plano, notificación de pantalla completa, Keystore | Android |
 | `iosApp/` | Arranque en Swift, Llavero y socket | iPhone |
+| `cliente/` | La otra aplicación, **SOGATAXI**, con la que se pide el taxi | Android |
+
+`cliente` no comparte código con las demás: abre a pantalla completa, con el
+Chrome del teléfono, la página de `apps/cliente`. Chrome solo quita su barra
+si la página reconoce a la aplicación en
+`apps/cliente/public/.well-known/assetlinks.json`, que debe tener la huella
+de la clave con que **Google** firma la aplicación, además de la de subida.
+Los cambios de la página llegan solos; solo se sube otra versión a Play Store
+si cambia algo de esta carpeta.
 
 La frontera entre lo común y lo de cada sistema es `Plataforma.kt`: ahí está
 la lista de lo que el código común le pide al teléfono. `MotorDeTurno.kt` es

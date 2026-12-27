@@ -152,12 +152,18 @@ export function MapaDelViaje({
   const encuadrar = (m: MapaBase, primera = false) => {
     if (posicion && recogida) {
       const cuadro = new LngLatBounds([posicion.lng, posicion.lat], [posicion.lng, posicion.lat]).extend([recogida.lng, recogida.lat]);
-      m.fitBounds(cuadro, { padding: { top: 70, bottom: 60, left: 50, right: 50 }, maxZoom: 16.5, duration: primera ? 0 : 900 });
+      // En un mapa bajito, márgenes fijos no dejan dónde poner los dos.
+      const alto = m.getContainer().clientHeight;
+      const padding = { top: Math.min(70, alto * 0.34), bottom: Math.min(60, alto * 0.24), left: 50, right: 50 };
+      m.fitBounds(cuadro, { padding, maxZoom: 16.5, duration: primera ? 0 : 900 });
     } else {
       const c = posicion ?? recogida;
       if (c) m.easeTo({ center: [c.lng, c.lat], duration: primera ? 0 : 900 });
     }
   };
+
+  const encuadre = useRef(encuadrar);
+  encuadre.current = encuadrar;
 
   useEffect(() => {
     let m: MapaBase;
@@ -175,6 +181,11 @@ export function MapaDelViaje({
     m.on('dragstart', alTocar);
     m.on('zoomstart', (e) => {
       if ((e as { originalEvent?: unknown }).originalEvent) alTocar();
+    });
+    // Al cambiar de etapa el panel de abajo cambia de alto (27/12/2026): con el
+    // taxi quieto, el punto se quedaba medio tapado.
+    m.on('resize', () => {
+      if (!tocado.current) encuadre.current(m, true);
     });
     encuadrar(m, true);
     return () => {

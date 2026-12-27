@@ -59,6 +59,7 @@ export function Escribir({
       fuera: null,
       conNombre: l.aproximado ? undefined : l.punto,
       aproximado: l.aproximado,
+      escrita: l.aproximado && !l.nombre.startsWith('Barrio ') ? l.punto : undefined,
       indicacion,
     });
 

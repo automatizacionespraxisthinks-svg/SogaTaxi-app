@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "co.sogataxi.cliente",
+      "sha256_cert_fingerprints": ["3B:1D:59:A5:94:E2:55:7F:30:1D:1B:41:59:0B:F5:74:12:4B:95:9E:A9:43:A0:AE:7E:88:86:03:1D:2C:E0:B5"]
+    }
+  }
+]

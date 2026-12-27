@@ -114,6 +114,9 @@ export const redisKeys = {
   geocode: (consulta: string) => `geo:q3:${consulta}`,
   /** Cuentas de la aplicación del cliente: topes por hora o por día de cada celular. */
   clienteTope: (que: string, id: string) => `cliente:${que}:${id}`,
+  /** Los viajes de mentira del celular de muestra, y cada uno por su id para el enlace compartido (27/12/2026). */
+  clienteMuestra: (clienteAppId: string) => `cliente:muestra:${clienteAppId}`,
+  clienteMuestraViaje: (rideId: string) => `cliente:muestra-viaje:${rideId}`,
   /** Ya se le avisó al cliente de esta etapa de su viaje (15/12/2026). */
   clienteAvisado: (rideId: string, que: string) => `cliente:aviso:${rideId}:${que}`,
   /** Cuántas veces se le ha preguntado a un cliente por una recogida que no se pudo ubicar. */

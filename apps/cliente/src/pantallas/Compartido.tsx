@@ -49,6 +49,13 @@ export function Compartido({ enlace }: { enlace: string }) {
     };
   }, [enlace, seguir]);
 
+  // Sin salida, quien lo abría en la aplicación se quedaba aquí y no podía pedir (27/12/2026).
+  const salida = !seguir && (
+    <a className="boton principal" href="/">
+      Pedir un taxi
+    </a>
+  );
+
   if (vencido || !viaje) {
     return (
       <div className="pantalla">
@@ -58,6 +65,7 @@ export function Compartido({ enlace }: { enlace: string }) {
           {vencido && <p className="suave">El viaje terminó hace un rato.</p>}
           {sinRed && !vencido && <p className="suave">Seguimos intentando…</p>}
         </div>
+        {salida && <div className="pie">{salida}</div>}
       </div>
     );
   }
@@ -72,10 +80,11 @@ export function Compartido({ enlace }: { enlace: string }) {
       <div className="sobre-etapa">
         <MapaDelViaje recogida={null} posicion={viaje.taxi?.posicion ?? null} />
       </div>
-      {viaje.taxi && (
+      {(viaje.taxi || salida) && (
         <div className="hoja">
-          <Carro taxi={viaje.taxi} de="Conductor" />
-          {etapaViva(viaje.etapa) && !viaje.taxi.posicion && <p className="suave">Esperando la ubicación del taxi.</p>}
+          {viaje.taxi && <Carro taxi={viaje.taxi} de="Conductor" />}
+          {viaje.taxi && etapaViva(viaje.etapa) && !viaje.taxi.posicion && <p className="suave">Esperando la ubicación del taxi.</p>}
+          {salida}
         </div>
       )}
     </div>

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
-import type { Plugin } from 'vite';
+import { transformWithEsbuild, type Plugin } from 'vite';
 
 /*
  * El mismo complemento del panel (`apps/admin/vite.config.ts`), para el mapa
@@ -34,11 +34,12 @@ const resolvePath = (relative: string) => fileURLToPath(new URL(relative, import
  */
 const NOMBRE_WORKER = 'assets/maplibre-gl-worker.mjs';
 
-export function copiarWorkerDeMapLibre(): Plugin {
+/** Con `navegadores`, además lo traduce para los que no entienden el original. */
+export function copiarWorkerDeMapLibre(navegadores?: string[]): Plugin {
   return {
     name: 'maplibre-worker',
     apply: 'build',
-    generateBundle() {
+    async generateBundle() {
       /*
        * Se busca por ruta y no con `require.resolve('maplibre-gl')`: el
        * paquete declara `exports` sin entrada CommonJS, así que resolverlo
@@ -72,7 +73,9 @@ export function copiarWorkerDeMapLibre(): Plugin {
         type: 'asset',
         // Nombre exacto y sin hash: es el que MapLibre pide por su cuenta.
         fileName: NOMBRE_WORKER,
-        source: contenido,
+        source: navegadores
+          ? (await transformWithEsbuild(contenido.toString('utf8'), 'worker.mjs', { target: navegadores, minify: true, sourcemap: false })).code
+          : contenido,
       });
     },
 

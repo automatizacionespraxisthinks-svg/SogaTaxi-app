@@ -4,7 +4,9 @@ import type { Redis } from 'ioredis';
 import { uuidv7 } from 'uuidv7';
 import type { z } from 'zod';
 import {
+  CELULAR_DE_MUESTRA,
   LINEA_APLICACION,
+  MAX_CARRERAS_ACTIVAS,
   OPEN_RIDE_STATUSES,
   etapaDelViaje,
   etapaViva,
@@ -35,6 +37,7 @@ import { RidesService, type Actor } from '../rides/rides.service';
 import { enmascarar } from '../rides/titulares.service';
 import type { ClientePrincipal } from './cliente.guard';
 import { enlaceDelViaje, viajeDelEnlace } from './enlace-del-viaje';
+import { etapaDeMuestra, viajeDeMuestra, type Muestra } from './viaje-de-muestra';
 
 /** Pedidos por hora de un mismo celular. Nadie pide diez taxis en una hora. */
 const PEDIDOS_POR_HORA = 10;
@@ -48,7 +51,7 @@ const CONSULTAS_POR_DIA = 100;
  * holgados, porque los operadores móviles sacan a muchos por la misma dirección.
  */
 const REGISTROS_POR_HORA_Y_RED = 200;
-const CONSULTAS_POR_DIA_Y_RED = 500;
+const CONSULTAS_POR_DIA_Y_RED = 1000;
 /**
  * Taxis de la aplicación buscando a la vez, pedidos en la última media hora.
  * Pasado esto, se avisa a la oficina y no entran más. Los más viejos no
@@ -62,6 +65,8 @@ const llena = () =>
   new AppError('RATE_LIMITED', 'En este momento hay muchos pedidos. Espere unos minutos, o pida su taxi por WhatsApp.');
 /** Cuánto tiempo después de terminado sigue abriendo el enlace compartido. */
 const ENLACE_VIGENTE_MS = 2 * 3600_000;
+/** Cuánto se recuerdan los viajes del celular de muestra. */
+const MUESTRA_VIGENTE_S = 86_400;
 
 const CAMPOS = {
   id: rides.id,
@@ -160,19 +165,30 @@ export class ClienteService {
    * esta aplicación. Las carreras quedan en los registros de la empresa; como
    * el celular no está comprobado, borrar todo lo de ese número lo hace la
    * oficina (`TitularesService.suprimir`), que sí confirma quién lo pide.
+   *
+   * También los registros anteriores de ese mismo celular en este teléfono
+   * (27/12/2026): cada vez que cerraba sesión y volvía a entrar quedaba otra
+   * fila con su nombre y su número, y borrar la cuenta solo quitaba la última.
    */
   async borrarCuenta(cliente: ClientePrincipal): Promise<void> {
-    if (await this.tieneTaxi(cliente.id)) throw new AppError('VALIDATION_FAILED', 'Tiene un taxi en curso. Cuando termine, puede borrar su cuenta.');
+    const suyas = (
+      await this.db
+        .select({ id: clientesApp.id })
+        .from(clientesApp)
+        .where(and(eq(clientesApp.instalacion, cliente.instalacion), eq(clientesApp.celular, cliente.celular)))
+    ).map((c) => c.id);
+    if (await this.tieneTaxi(...suyas)) throw new AppError('VALIDATION_FAILED', 'Tiene un taxi en curso. Cuando termine, puede borrar su cuenta.');
     if (cliente.bloqueado) {
       // Sin sus datos, pero la fila sigue sosteniendo el bloqueo de ese celular.
-      await this.db.update(rides).set({ clienteAppId: null }).where(eq(rides.clienteAppId, cliente.id));
+      await this.db.update(rides).set({ clienteAppId: null }).where(inArray(rides.clienteAppId, suyas));
       await this.db
         .update(clientesApp)
         .set({ nombre: '[borrado]', celular: '[borrado]', cerradoEn: new Date(), pushSubscription: null })
-        .where(eq(clientesApp.id, cliente.id));
+        .where(inArray(clientesApp.id, suyas));
       return;
     }
-    await this.db.delete(clientesApp).where(eq(clientesApp.id, cliente.id));
+    await this.db.delete(clientesApp).where(inArray(clientesApp.id, suyas));
+    if (cliente.celular === CELULAR_DE_MUESTRA) await this.redis.del(redisKeys.clienteMuestra(cliente.id));
   }
 
   async guardarAvisos(id: string, suscripcion: object): Promise<void> {
@@ -248,6 +264,7 @@ export class ClienteService {
     if (cliente.bloqueado) {
       throw new AppError('CUSTOMER_BLOCKED', 'Desde este celular no se puede pedir por la aplicación. Comuníquese con la oficina.');
     }
+    if (cliente.celular === CELULAR_DE_MUESTRA) return this.pedirDeMuestra(cliente, pedido);
     const [canceladas] = await this.db
       .select({ n: sql<number>`count(*)::int` })
       .from(rides)
@@ -326,6 +343,8 @@ export class ClienteService {
   private async explicarCupo(error: unknown, cliente: ClientePrincipal): Promise<never> {
     if (error instanceof AppError && (error.code === 'RIDE_ALREADY_ACTIVE' || error.code === 'MAX_ACTIVE_RIDES')) {
       if (!(await this.tieneTaxi(cliente.id))) throw new AppError('VALIDATION_FAILED', 'No se pudo pedir el taxi por la aplicación. Escriba o llame a la oficina y con gusto le ayudan.');
+      // El texto de siempre le habla a la operadora (27/12/2026).
+      throw new AppError(error.code, 'Ya tiene un taxi pedido. Si necesita otro, escriba o llame a la oficina.');
     }
     throw error;
   }
@@ -355,6 +374,7 @@ export class ClienteService {
 
   /** Los viajes pedidos desde este celular. `vivos`: solo los abiertos y los que acaban de cerrarse. */
   async viajes(cliente: ClientePrincipal, vivos: boolean): Promise<ViajeDelCliente[]> {
+    if (cliente.celular === CELULAR_DE_MUESTRA) return this.viajesDeMuestra(await this.muestras(cliente.id), vivos);
     const filas = await this.consulta()
       .where(
         and(
@@ -374,6 +394,7 @@ export class ClienteService {
   }
 
   async cancelar(cliente: ClientePrincipal, rideId: string, motivo: string, ip: string): Promise<ViajeDelCliente[]> {
+    if (cliente.celular === CELULAR_DE_MUESTRA) return this.cancelarDeMuestra(cliente, rideId);
     const [suya] = await this.db
       .select({ status: rides.status })
       .from(rides)
@@ -392,12 +413,73 @@ export class ClienteService {
   async compartido(enlace: string): Promise<ViajeCompartido> {
     const rideId = viajeDelEnlace(enlace, this.env.SESSION_SECRET);
     const [fila] = rideId ? await this.consulta().where(eq(rides.id, rideId)).limit(1) : [];
+    if (rideId && !fila) {
+      const muestra = await this.redis.get(redisKeys.clienteMuestraViaje(rideId));
+      if (muestra) {
+        const { etapa, taxi } = this.viajesDeMuestra([JSON.parse(muestra) as Muestra], false)[0]!;
+        return { etapa, taxi };
+      }
+    }
     const cerrado = fila?.finishedAt?.getTime();
     if (!fila || (cerrado && Date.now() - cerrado > ENLACE_VIGENTE_MS)) {
       throw new AppError('NOT_FOUND', 'Este enlace ya no está disponible');
     }
     const { etapa, taxi } = await this.comoViaje(fila);
     return { etapa, taxi };
+  }
+
+  /* ------------------------------------------------- celular de muestra */
+
+  private async muestras(clienteAppId: string): Promise<Muestra[]> {
+    const guardadas = await this.redis.get(redisKeys.clienteMuestra(clienteAppId));
+    return guardadas ? (JSON.parse(guardadas) as Muestra[]) : [];
+  }
+
+  private async guardarMuestras(clienteAppId: string, muestras: Muestra[]): Promise<void> {
+    const varias = this.redis.multi().set(redisKeys.clienteMuestra(clienteAppId), JSON.stringify(muestras), 'EX', MUESTRA_VIGENTE_S);
+    for (const m of muestras) varias.set(redisKeys.clienteMuestraViaje(m.id), JSON.stringify(m), 'EX', MUESTRA_VIGENTE_S);
+    await varias.exec();
+  }
+
+  private viajesDeMuestra(muestras: Muestra[], vivos: boolean): ViajeDelCliente[] {
+    const ahora = Date.now();
+    return muestras
+      .map((m) => viajeDeMuestra(m, ahora, enlaceDelViaje(m.id, this.env.SESSION_SECRET)))
+      .filter((v) => !vivos || !v.cerradoEn || ahora - Date.parse(v.cerradoEn) < 30 * 60_000);
+  }
+
+  /** Se ve igual que un pedido de verdad, pero no crea ninguna carrera (27/12/2026). */
+  private async pedirDeMuestra(cliente: ClientePrincipal, pedido: z.output<typeof pedidoDelClienteSchema>): Promise<ViajeDelCliente[]> {
+    const antes = await this.muestras(cliente.id);
+    const ahora = Date.now();
+    if (antes.filter((m) => etapaViva(etapaDeMuestra(m, ahora))).length + pedido.cantidad > MAX_CARRERAS_ACTIVAS) {
+      throw new AppError('MAX_ACTIVE_RIDES', `Puede tener hasta ${MAX_CARRERAS_ACTIVAS} taxis pedidos a la vez.`);
+    }
+    const nuevas = Array.from({ length: pedido.cantidad }, (): Muestra => ({
+      id: uuidv7(),
+      pedidoEn: ahora,
+      direccion: pedido.direccion,
+      indicacion: pedido.indicacion || null,
+      punto: pedido.punto,
+      medioPago: pedido.medioPago,
+      servicio: pedido.servicio ?? null,
+    }));
+    const todas = [...nuevas, ...antes].slice(0, 20);
+    await this.guardarMuestras(cliente.id, todas);
+    return this.viajesDeMuestra(todas, true);
+  }
+
+  private async cancelarDeMuestra(cliente: ClientePrincipal, rideId: string): Promise<ViajeDelCliente[]> {
+    const todas = await this.muestras(cliente.id);
+    const suya = todas.find((m) => m.id === rideId);
+    if (!suya) throw new AppError('NOT_FOUND', 'No encontramos ese viaje');
+    const etapa = etapaDeMuestra(suya, Date.now());
+    if (etapa === 'en_carrera' || etapa === 'terminado') {
+      throw new AppError('INVALID_TRANSITION', 'El viaje ya empezó y no se puede cancelar.');
+    }
+    suya.canceladoEn ??= Date.now();
+    await this.guardarMuestras(cliente.id, todas);
+    return this.viajesDeMuestra(todas, true);
   }
 
   /* ------------------------------------------------------------ oficina */
@@ -441,11 +523,11 @@ export class ClienteService {
 
   /* --------------------------------------------------------- por dentro */
 
-  private async tieneTaxi(clienteAppId: string): Promise<boolean> {
+  private async tieneTaxi(...cuentas: string[]): Promise<boolean> {
     const [viva] = await this.db
       .select({ id: rides.id })
       .from(rides)
-      .where(and(eq(rides.clienteAppId, clienteAppId), inArray(rides.status, OPEN_RIDE_STATUSES)))
+      .where(and(inArray(rides.clienteAppId, cuentas), inArray(rides.status, OPEN_RIDE_STATUSES)))
       .limit(1);
     return Boolean(viva);
   }
@@ -497,10 +579,20 @@ export class ClienteService {
 
   /** Lo que se pregunta antes de cada llamada a Google: por celular, por red y de toda la aplicación al día. */
   private cupo(id: string, ip: string): () => Promise<boolean> {
-    return async () =>
-      (await this.cabe('consultas', id, CONSULTAS_POR_DIA, 86_400)) &&
-      (await this.cabe('consultas-red', ip, CONSULTAS_POR_DIA_Y_RED, 86_400)) &&
-      (await this.cabe('consultas', 'todas', this.env.APP_CLIENTE_CONSULTAS_DIA, 86_400));
+    return async () => {
+      if (!(await this.cabe('consultas', id, CONSULTAS_POR_DIA, 86_400))) return false;
+      const lleno = !(await this.cabe('consultas-red', ip, CONSULTAS_POR_DIA_Y_RED, 86_400))
+        ? 'una red'
+        : !(await this.cabe('consultas', 'todas', this.env.APP_CLIENTE_CONSULTAS_DIA, 86_400))
+          ? 'toda la aplicación'
+          : null;
+      if (!lleno) return true;
+      // Que quede dicho (27/12/2026): desde aquí la gente ve «Punto en el mapa» en vez de su dirección.
+      if (await this.cabe('consultas-aviso', lleno, 1, 3600)) {
+        this.logger.warn({ lleno }, 'Se acabó por hoy el cupo de consultas de direcciones de la aplicación del cliente');
+      }
+      return false;
+    };
   }
 
   /** Cuenta un uso y dice si todavía cabe. Sin Redis no se frena a nadie. */

@@ -5,7 +5,7 @@ import { createServer } from 'node:https';
 import { join } from 'node:path';
 import { Redis } from 'ioredis';
 import { Pool } from 'pg';
-import type { LugarEncontrado, Point, ViajeCompartido, ViajeDelCliente } from '@tax/shared';
+import { CELULAR_DE_MUESTRA, type LugarEncontrado, type Point, type ViajeCompartido, type ViajeDelCliente } from '@tax/shared';
 
 /**
  * La aplicación del cliente (15/12/2026), contra la API en marcha:
@@ -18,6 +18,8 @@ import type { LugarEncontrado, Point, ViajeCompartido, ViajeDelCliente } from '@
  *  6. Varios taxis en un pedido, y el tope de siempre.
  *  7. La oficina bloquea ese celular, aunque se registre de nuevo.
  *  8. Topes por red y de toda la aplicación, y lo que no se le dice a otro.
+ *  9. Borrar la cuenta quita también sus registros anteriores.
+ * 10. El celular de muestra ve un viaje completo sin crear ninguna carrera.
  *
  *   pnpm --filter @tax/api exec tsx src/test/e2e-app-del-cliente.ts <clave-de-api>
  *
@@ -214,6 +216,7 @@ async function main(): Promise<void> {
     assert(enBase.pickup_reference === 'Portón verde' && enBase.consent_channel === 'aplicacion', 'con su indicación y la autorización de datos', enBase);
     const otra = await pedir(maria);
     assert(otra.status === 409 && otra.body.code === 'RIDE_ALREADY_ACTIVE', `con un taxi en curso no pide otro por error (${otra.status})`, otra.body);
+    assert(!/operador|autorizar/.test(String(otra.body.detail)), 'y se le dice a él, no a la operadora', otra.body.detail);
 
     let antes = avisos;
     assert(await aceptar(viaje.id), 'el conductor la acepta');
@@ -277,6 +280,7 @@ async function main(): Promise<void> {
     assert(varios.status === 201 && tres.length === 3 && tres.every((x) => x.medioPago === 'nequi' && x.servicio === 'mascotas'), 'tres taxis en un pedido', varios.body);
     const lleno = await pedir(maria, { cantidad: 5 });
     assert(lleno.status === 409, `y no se pasa del tope (${lleno.status})`, lleno.body);
+    assert(lleno.body.errors === undefined || !/cupo:/.test(JSON.stringify(lleno.body.errors)), 'sin textos internos', lleno.body);
     for (const x of tres) await cancelar(maria, x.id);
     const lejos = await pedir(maria, { punto: { lat: 4.65, lng: -74.08 } });
     assert(lejos.status === 422 && lejos.body.code === 'OUT_OF_COVERAGE', `en Bogotá no se puede (${lejos.status})`, lejos.body);
@@ -348,6 +352,13 @@ async function main(): Promise<void> {
     const salirConTaxi = await llamar('/v1/cliente/salir', vecino, { method: 'POST' });
     assert(salirConTaxi.status === 400 && (await vivos(vecino)).length > 0, `con un taxi en curso no se cierra la sesión (${salirConTaxi.status})`, salirConTaxi.body);
     for (const x of await vivos(vecino)) if (x.etapa === 'buscando') await cancelar(vecino, x.id);
+    // Con la señal mala el pedido puede llegar cortado: no es una falla del servidor.
+    const cortado = await fetch(`${BASE}/v1/cliente/viajes`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${vecino.token}`, 'content-type': 'application/json' },
+      body: '{"direccion":"Calle 8 # 3',
+    });
+    assert(cortado.status === 400, `un pedido que llega cortado se rechaza sin dañar nada (${cortado.status})`);
 
     console.log('\n9. Salir y borrar la cuenta');
     await llamar('/v1/cliente/salir', trasBorrar, { method: 'POST' });
@@ -356,8 +367,53 @@ async function main(): Promise<void> {
     const queda = (await db.query(`select 1 from clientes_app where celular = $1 and nombre = 'María Prueba'`, [`+57${maria.celular}`])).rowCount;
     assert(borrar.status === 204 && queda === 0, 'borrar la cuenta quita su nombre y su celular', borrar.body);
     assert((await db.query(`select 1 from rides where id = $1`, [viaje.id])).rowCount === 1, 'y la carrera sigue en los registros de la empresa');
+    // Cerró sesión y volvió a entrar: los registros anteriores también son suyos (27/12/2026).
+    const primero = await registrar('Rosa Prueba');
+    clientes.push(primero);
+    await llamar('/v1/cliente/salir', primero, { method: 'POST' });
+    await registrar('Rosa Prueba', primero.celular, primero.instalacion);
+    const ajeno = await registrar('Pedro Prueba', celularNuevo(), primero.instalacion);
+    const otroTelefono = await registrar('Rosa Prueba', primero.celular);
+    clientes.push(ajeno, otroTelefono);
+    const ultimo = await registrar('Rosa Prueba', primero.celular, primero.instalacion);
+    await llamar('/v1/cliente/cuenta', ultimo, { method: 'DELETE' });
+    const deRosa = (await db.query(`select 1 from clientes_app where instalacion = $1 and celular = $2`, [primero.instalacion, `+57${primero.celular}`])).rowCount;
+    assert(deRosa === 0, `borrar la cuenta quita también los registros anteriores (${deRosa} quedan)`);
+    assert(
+      (await llamar('/v1/cliente/cuenta', ajeno)).status === 200 && (await llamar('/v1/cliente/cuenta', otroTelefono)).status === 200,
+      'sin tocar a otra persona en ese teléfono, ni ese número en otro',
+    );
+
+    console.log('\n10. El celular de muestra');
+    const cuantas = async () => Number((await db.query<{ n: string }>(`select count(*) as n from rides`)).rows[0]!.n);
+    const carrerasAntes = await cuantas();
+    const muestra = await registrar('Google Review', CELULAR_DE_MUESTRA.slice(3));
+    clientes.push(muestra);
+    const claveMuestra = randomUUID();
+    const deMuestra = await pedir(muestra, { cantidad: 2 }, claveMuestra);
+    await pedir(muestra, { cantidad: 2 }, claveMuestra);
+    let suyos = await vivos(muestra);
+    assert(deMuestra.status === 201 && suyos.length === 2 && suyos.every((x) => x.muestra && x.etapa === 'buscando'), 'pide dos, y la repetida no pide más', suyos);
+    assert((await pedir(muestra, { cantidad: 4 })).status === 409, 'con el mismo tope de taxis');
+    assert((await cuantas()) === carrerasAntes, 'y no se crea ninguna carrera: a nadie le llega');
+    await cancelar(muestra, suyos[1]!.id);
+    for (const k of [`cliente:muestra:*`, `cliente:muestra-viaje:${suyos[0]!.id}`])
+      for (const clave of await redis.keys(`*${k}`)) {
+        const texto = (await redis.get(clave))!;
+        await redis.set(clave, texto.replace(/"pedidoEn":(\d+)/g, (_t, n: string) => `"pedidoEn":${Number(n) - 30_000}`), 'KEEPTTL');
+      }
+    suyos = await vivos(muestra);
+    assert(suyos[0]!.etapa === 'en_camino' && suyos[0]!.taxi?.posicion != null && suyos[1]!.etapa === 'cancelado', 'uno viene en camino en el mapa y el otro quedó cancelado', suyos);
+    const muestraCompartida = await llamar(`/v1/cliente/compartido/${suyos[0]!.enlace}`);
+    assert(muestraCompartida.body.etapa === 'en_camino', 'el enlace compartido abre', muestraCompartida.body);
+    const otroRevisor = await registrar('Otro Revisor', CELULAR_DE_MUESTRA.slice(3));
+    clientes.push(otroRevisor);
+    assert((await vivos(otroRevisor)).length === 0 && (await cancelar(otroRevisor, suyos[0]!.id)).status === 404, 'y cada teléfono ve solo lo suyo');
+    const fuera = await llamar('/v1/cliente/cuenta', muestra, { method: 'DELETE' });
+    assert(fuera.status === 204, 'y puede borrar la cuenta', fuera.body);
   } finally {
     await db.query(`delete from rides where code like 'AVA-%'`);
+    for (const k of await redis.keys('*cliente:muestra*')) await redis.del(k);
     if (conductor) await delConductor('/v1/driver/shift/close');
     await db.query(`update drivers set active = false where code = $1 and es_prueba`, [CODIGO]);
     for (const c of clientes) {

@@ -12,6 +12,8 @@ export interface ClientePrincipal {
   id: string;
   nombre: string;
   celular: string;
+  /** Este teléfono, el mismo aunque cierre sesión. */
+  instalacion: string;
   bloqueado: boolean;
 }
 
@@ -39,7 +41,7 @@ export class ClienteGuard implements CanActivate {
     if (!fila.vistoEn || Date.now() - fila.vistoEn.getTime() > UN_DIA_MS) {
       await this.db.update(clientesApp).set({ vistoEn: new Date() }).where(eq(clientesApp.id, fila.id)).catch(() => undefined);
     }
-    request.cliente = { id: fila.id, nombre: fila.nombre, celular: fila.celular, bloqueado: fila.bloqueadoEn !== null };
+    request.cliente = { id: fila.id, nombre: fila.nombre, celular: fila.celular, instalacion: fila.instalacion, bloqueado: fila.bloqueadoEn !== null };
     return true;
   }
 }

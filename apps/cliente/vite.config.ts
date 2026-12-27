@@ -8,6 +8,9 @@ import { copiarWorkerDeMapLibre } from '../driver/maplibre.vite';
 
 const ruta = (relativa: string) => fileURLToPath(new URL(relativa, import.meta.url));
 
+/** iPhone 6s, 7 y SE no pasan de iOS 15, y ahí la página salía en blanco (27/12/2026). */
+const NAVEGADORES = ['es2020', 'safari15'];
+
 /*
  * La aplicación del cliente (15/12/2026). Una sola, web e instalable, para
  * Android y iPhone. El mapa, la instalación y la vigilancia de versiones son
@@ -17,7 +20,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    copiarWorkerDeMapLibre(),
+    copiarWorkerDeMapLibre(NAVEGADORES),
     colorDeTema('--ink'),
     VitePWA({
       // Escrito a mano para poder recibir los avisos con la aplicación cerrada.
@@ -41,7 +44,12 @@ export default defineConfig({
           { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      injectManifest: { globPatterns: ['**/*.{js,mjs,css,html,png,woff2}'] },
+      injectManifest: {
+        globPatterns: ['**/*.{js,mjs,css,html,png,woff2}'],
+        // El worker del mapa no lleva hash en el nombre (27/12/2026): sin su
+        // revisión, al actualizar MapLibre el celular se quedaba con el viejo.
+        dontCacheBustURLsMatching: /^assets\/(?!maplibre-gl-worker)/,
+      },
       devOptions: { enabled: true, type: 'module', navigateFallback: 'index.html' },
     }),
   ],
@@ -57,5 +65,5 @@ export default defineConfig({
   // Pre-empaquetado, MapLibre no encuentra su worker en desarrollo.
   optimizeDeps: { exclude: ['maplibre-gl'] },
   server: { port: 5175 },
-  build: { target: 'es2022', sourcemap: false },
+  build: { target: NAVEGADORES, sourcemap: false },
 });

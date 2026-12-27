@@ -11,7 +11,7 @@ import { EmptyState } from './Feedback';
  * teléfono). Lo único que se pierde es un formulario a medio llenar.
  */
 export class ErrorBoundary extends Component<
-  { children: ReactNode; className?: string },
+  { children: ReactNode; className?: string; description?: string },
   { error: Error | null }
 > {
   state = { error: null as Error | null };
@@ -33,7 +33,10 @@ export class ErrorBoundary extends Component<
           tone="critical"
           icon={<span aria-hidden="true">!</span>}
           title="Algo salió mal en esta pantalla"
-          description="Recarga para seguir: las carreras y los turnos están guardados en el servidor. Si vuelve a pasar, avisa a soporte."
+          description={
+            this.props.description ??
+            'Recarga para seguir: las carreras y los turnos están guardados en el servidor. Si vuelve a pasar, avisa a soporte.'
+          }
           action={
             <Button size="touch" autoFocus onClick={() => window.location.reload()}>
               Recargar

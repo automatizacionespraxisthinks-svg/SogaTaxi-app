@@ -172,8 +172,9 @@ async function bootstrap(): Promise<void> {
       if (text.trim() === '') return done(null, {});
       try {
         done(null, JSON.parse(text));
-      } catch (error) {
-        done(error as Error);
+      } catch {
+        // Un cuerpo dañado es un 400 de quien lo mandó, no un fallo de la API (27/12/2026).
+        done(new AppError('VALIDATION_FAILED', 'Los datos llegaron dañados. Vuelva a intentarlo.'));
       }
     },
   );

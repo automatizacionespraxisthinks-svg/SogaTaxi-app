@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 y más nuevos (03/12/2026). Nada de la app sale del teléfono:
+     ni a la nube ni al pasar los datos a un celular nuevo. Las preferencias
+     guardan el installId, que identifica ESTE teléfono ante la oficina;
+     copiado a otro, dos celulares quedaban como el mismo dispositivo. El
+     token tampoco serviría allá (su llave es del Keystore de este). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

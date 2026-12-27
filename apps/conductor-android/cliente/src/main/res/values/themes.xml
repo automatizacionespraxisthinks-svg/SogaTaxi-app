@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- La tinta de packages/ui/src/styles/tokens.css. -->
+    <color name="tinta">#141414</color>
+    <!-- Lo que se ve mientras Chrome abre la página: la tinta con el logo. -->
+    <style name="Theme.Cliente" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/tinta</item>
+        <item name="android:navigationBarColor">@color/tinta</item>
+        <item name="android:windowBackground">@color/tinta</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
+    </style>
+</resources>
