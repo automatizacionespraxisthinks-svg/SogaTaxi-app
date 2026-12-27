@@ -167,27 +167,27 @@ export function useRecogida() {
       setValor({ ...antes, punto });
       return;
     }
+    // Es otro sitio: la indicación del anterior («portón verde») no se le pega (27/12/2026).
     // El conductor necesita la dirección que escribió la persona, no la que se
     // calcula para el punto (27/12/2026).
     const escrita = antes?.escrita && haversineKm(antes.escrita, punto) < CORRER_SIN_PERDER_LO_ESCRITO_KM ? { direccion: antes.direccion, escrita: antes.escrita } : null;
     const mio = ++turno.current;
     window.clearTimeout(reloj.current);
-    setValor({ direccion: '', ...escrita, barrio: null, punto, fuera: null, cargando: true, indicacion: antes?.indicacion });
+    setValor({ direccion: '', ...escrita, barrio: null, punto, fuera: null, cargando: true });
     // Se espera a que deje quieto el mapa: cada consulta cuesta.
     reloj.current = window.setTimeout(() => {
       void pedir<{ direccion: string | null; barrio: string | null; fuera: string | null }>('/v1/cliente/direccion', { body: { punto } })
         .catch(() => ({ direccion: null, barrio: null, fuera: null }))
         .then((r) => {
           if (mio !== turno.current) return;
-          setValor((v) => ({
+          setValor({
             direccion: r.direccion ?? (r.barrio ? `Punto en el mapa, barrio ${r.barrio}` : 'Punto marcado en el mapa'),
             barrio: r.barrio,
             fuera: r.fuera,
             punto,
             aproximado,
-            indicacion: v?.indicacion,
             ...escrita,
-          }));
+          });
         });
     }, esperar);
   }, []);

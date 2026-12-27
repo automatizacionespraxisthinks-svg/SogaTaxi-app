@@ -5,7 +5,7 @@ import { guardar, leer } from './api/almacen';
 import { activarAvisos, apagarAvisos } from './api/avisos';
 import { ErrorDeRed, guardarSesion, pedir, sesionGuardada, textoDelError, type Sesion } from './api/red';
 import { Cierre } from './pantallas/Cierre';
-import { Confirmar } from './pantallas/Confirmar';
+import { Confirmar, type Borrador } from './pantallas/Confirmar';
 import { Entrar } from './pantallas/Entrar';
 import { Escoger } from './pantallas/Escoger';
 import { Escribir, iconoDelLugar } from './pantallas/Escribir';
@@ -62,6 +62,11 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
   const [vistos, setVistos] = useState<string[]>(() => leer('vistos', []));
   const [enviando, setEnviando] = useState(false);
   const [falla, setFalla] = useState('');
+  /** Lo que lleva puesto en «Su taxi», por si vuelve al mapa a corregir el lugar. */
+  const borrador = useRef<Borrador | null>(null);
+  const guardarBorrador = useCallback((b: Borrador) => {
+    borrador.current = b;
+  }, []);
   // La misma clave si repite tras un corte de red: así no salen dos taxis.
   const intento = useRef<{ cuerpo: string; clave: string } | null>(null);
 
@@ -131,6 +136,7 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
       verYa(ademas);
       poner(r.viajes);
       recogida.poner(null);
+      borrador.current = null;
       alInicio();
     } catch (e) {
       if (e instanceof ErrorDeRed && e.status === 401) return onSesion(null);
@@ -150,6 +156,7 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
         intento.current = null;
         verYa(ademas);
         recogida.poner(null);
+        borrador.current = null;
         alInicio();
       }
     } finally {
@@ -198,6 +205,7 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
     if (!yaPidio) return;
     intento.current = null;
     recogida.poner(null);
+    borrador.current = null;
     alInicio();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yaPidio]);
@@ -285,7 +293,6 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
         <Escribir
           lugares={lugares.lugares}
           recientes={lugares.recientes}
-          indicacion={de.valor?.indicacion}
           onVolver={volver}
           onEnElMapa={volver}
           onUbicarme={() => {
@@ -304,6 +311,8 @@ function Adentro({ sesion, onSesion, armando }: { sesion: Sesion; onSesion: (s: 
       return (
         <Confirmar
           recogida={recogida.valor}
+          borrador={borrador.current}
+          onBorrador={guardarBorrador}
           enviando={enviando}
           falla={falla}
           onVolver={volver}

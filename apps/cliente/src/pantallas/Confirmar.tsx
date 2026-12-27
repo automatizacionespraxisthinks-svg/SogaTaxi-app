@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronRight, MapPin, Minus, Pencil, Plus } from 'lucide-react';
 import {
   MAX_CARRERAS_ACTIVAS,
   MEDIOS_DE_PAGO,
   MEDIO_DE_PAGO_LABEL,
   SERVICIOS,
+  haversineKm,
   type PedidoDelCliente,
+  type Point,
   type Servicio,
 } from '@tax/shared';
 import { leer } from '../api/almacen';
@@ -13,6 +15,21 @@ import type { Recogida } from '../piezas/estado';
 import { Cabecera, Falla, Hoja } from '../piezas/piezas';
 
 type Medio = (typeof MEDIOS_DE_PAGO)[number];
+
+/** Lo que ya había puesto, si vuelve al mapa a corregir el lugar (27/12/2026): antes se perdía sin avisar. */
+export interface Borrador {
+  indicacion: string;
+  medio: Medio;
+  cantidad: number;
+  servicio?: Servicio;
+  /** Para qué lugar escribió la indicación, y cuándo. */
+  punto: Point;
+  en: number;
+}
+/** Una indicación («portón verde») es de ese lugar: más lejos ya no sirve. */
+const MISMO_LUGAR_KM = 0.15;
+/** Pasado un rato ya es otro pedido: que no salgan los tres taxis de antes. */
+const BORRADOR_VIGENTE_MS = 10 * 60_000;
 
 const DETALLE: Record<Servicio, string> = {
   mascotas: 'Viajo con una mascota',
@@ -22,27 +39,37 @@ const DETALLE: Record<Servicio, string> = {
 
 export function Confirmar({
   recogida,
+  borrador,
   enviando,
   falla,
+  onBorrador,
   onCambiar,
   onPedir,
   onVolver,
 }: {
   recogida: Recogida;
+  borrador: Borrador | null;
   enviando: boolean;
   falla: string;
+  onBorrador: (b: Borrador) => void;
   onCambiar: () => void;
   onPedir: (p: PedidoDelCliente) => void;
   onVolver: () => void;
 }) {
-  const [indicacion, setIndicacion] = useState(recogida.indicacion ?? '');
+  const [antes] = useState(() => (borrador && Date.now() - borrador.en < BORRADOR_VIGENTE_MS ? borrador : null));
+  const [indicacion, setIndicacion] = useState(() =>
+    antes && haversineKm(antes.punto, recogida.punto) < MISMO_LUGAR_KM ? antes.indicacion : (recogida.indicacion ?? ''),
+  );
   const [medio, setMedio] = useState<Medio>(() => {
+    if (antes) return antes.medio;
     const ultimo = leer<string>('medio', 'efectivo');
     return (MEDIOS_DE_PAGO as readonly string[]).includes(ultimo) ? (ultimo as Medio) : 'efectivo';
   });
-  const [cantidad, setCantidad] = useState(1);
-  const [servicio, setServicio] = useState<Servicio | undefined>();
+  const [cantidad, setCantidad] = useState(antes?.cantidad ?? 1);
+  const [servicio, setServicio] = useState<Servicio | undefined>(antes?.servicio);
   const [mas, setMas] = useState(false);
+  const { punto } = recogida;
+  useEffect(() => onBorrador({ indicacion, medio, cantidad, servicio, punto, en: Date.now() }), [onBorrador, indicacion, medio, cantidad, servicio, punto]);
 
   return (
     <div className="pantalla">

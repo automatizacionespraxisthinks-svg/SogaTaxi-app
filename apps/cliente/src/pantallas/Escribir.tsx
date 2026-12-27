@@ -12,7 +12,6 @@ export const iconoDelLugar = (nombre: string) =>
 export function Escribir({
   lugares,
   recientes,
-  indicacion,
   onEscoger,
   onUbicarme,
   onEnElMapa,
@@ -20,7 +19,6 @@ export function Escribir({
 }: {
   lugares: Lugar[];
   recientes: Lugar[];
-  indicacion?: string;
   onEscoger: (r: Recogida) => void;
   onUbicarme: () => void;
   onEnElMapa: () => void;
@@ -60,7 +58,6 @@ export function Escribir({
       conNombre: l.aproximado ? undefined : l.punto,
       aproximado: l.aproximado,
       escrita: l.aproximado && !l.nombre.startsWith('Barrio ') ? l.punto : undefined,
-      indicacion,
     });
 
   return (
