@@ -307,9 +307,9 @@ async function main(): Promise<void> {
     await pool.query(`update outbox_events set status = 'dead', attempts = 8, last_error = 'HTTP 502' where event_id = $1`, [
       evento!.event_id,
     ]);
-    // La lista trae los 100 más recientes: lo que dejaron muerto las demás
+    // La lista trae los 100 más recientes: lo que dejaron sin salir las demás
     // pruebas de hoy (no hay n8n en local) taparía al viejo de este caso.
-    await pool.query(`update outbox_events set created_at = created_at - interval '1 day' where status = 'dead' and created_at > now() - interval '24 hours' and event_id <> $1`, [
+    await pool.query(`update outbox_events set created_at = created_at - interval '1 day' where status <> 'delivered' and created_at > now() - interval '24 hours' and event_id <> $1`, [
       evento!.event_id,
     ]);
     // Uno viejo: de hace tres horas, ya no le sirve a nadie.

@@ -237,6 +237,12 @@ const envSchema = z.object({
    * aplicación sigue buscando con los sitios, los barrios y las calles propias.
    */
   APP_CLIENTE_CONSULTAS_DIA: z.preprocess(vaciaEsNada, z.coerce.number().int().min(0).default(1500)),
+  /**
+   * Cuántos taxis de la aplicación del cliente pueden estar buscando a la vez
+   * antes de dejar de recibir pedidos (31/12/2026). Eran 40, y en una hora
+   * pico de verdad la mayoría se quedaba sin poder pedir.
+   */
+  APP_CLIENTE_BUSCANDO_MAX: z.preprocess(vaciaEsNada, z.coerce.number().int().min(1).default(300)),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 }).superRefine((env, ctx) => {

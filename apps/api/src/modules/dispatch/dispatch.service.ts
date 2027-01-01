@@ -385,7 +385,7 @@ export class DispatchService {
       texto: string;
       cliente: string | null;
     }>(sql`
-      select r.id, r.code, r.scheduled_for as para, r.pickup_text as texto, c.name as cliente
+      select r.id, r.code, r.scheduled_for as para, r.pickup_text as texto, coalesce(r.nombre_cliente, c.name) as cliente
         from rides r
         left join customers c on c.id = r.customer_id
        where r.reservada_en is not null
@@ -1011,21 +1011,6 @@ export class DispatchService {
       note: actor.kind === 'operator' ? 'Asignación manual' : undefined,
     });
 
-    await this.audit.record(
-      {
-        actorId: actor.id,
-        actorName: actor.name,
-        role: actor.role ?? actor.kind,
-        action: 'Aceptó la carrera',
-        entity: 'rides',
-        entityId: row.code,
-        before: { status: 'NOTIFIED' },
-        after: { status: 'ASSIGNED', driverId, version: row.version },
-        ip: actor.ip,
-      },
-      tx as unknown as Database,
-    );
-
     /*
      * La oferta se vuelve a mirar AQUÍ, con una sentencia nueva (03/12/2026).
      * El EXISTS del UPDATE de arriba usa la foto tomada al empezar la
@@ -1130,6 +1115,23 @@ export class DispatchService {
           },
         },
       }),
+    );
+
+    // La bitácora, de último (31/12/2026): toma un cerrojo de toda la base, y
+    // cada consulta que se haga con él puesto la esperan las demás carreras.
+    await this.audit.record(
+      {
+        actorId: actor.id,
+        actorName: actor.name,
+        role: actor.role ?? actor.kind,
+        action: 'Aceptó la carrera',
+        entity: 'rides',
+        entityId: row.code,
+        before: { status: 'NOTIFIED' },
+        after: { status: 'ASSIGNED', driverId, version: row.version },
+        ip: actor.ip,
+      },
+      tx as unknown as Database,
     );
 
     return 'aceptada';

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { desc, gt, sql } from 'drizzle-orm';
+import { gt, sql } from 'drizzle-orm';
 import { DB, type Database } from '../../db/db.module';
 import { auditLog } from '../../db/schema';
 import { createHmac } from 'node:crypto';
@@ -241,22 +241,24 @@ export class AuditService {
 
   async record(entry: AuditEntryInput, tx?: Database): Promise<void> {
     const run = async (database: Database) => {
-      await database.execute(sql`select pg_advisory_xact_lock(${AuditService.LOCK_KEY})`);
-
-      const [last] = await database
-        .select({ hash: auditLog.hash })
-        .from(auditLog)
-        .orderBy(desc(auditLog.seq))
-        .limit(1);
-
-      const prevHash = last?.hash ?? GENESIS;
-      const at = new Date();
-
       // Una IPv6 se sella escrita como la base la devuelve: si no, la misma
-      // dirección escrita de otra forma parecería una fila alterada.
+      // dirección escrita de otra forma parecería una fila alterada. Antes del
+      // cerrojo: con él puesto espera toda la API.
       const ip = entry.ip?.includes(':')
         ? ((await database.execute<{ ip: string }>(sql`select host(${entry.ip}::inet) as ip`)).rows[0]?.ip ?? entry.ip)
         : (entry.ip ?? null);
+
+      /*
+       * El cerrojo y el último sello, en un solo viaje a la base (31/12/2026):
+       * cada viaje con el cerrojo puesto lo pagan todos los que esperan. Son
+       * dos instrucciones y no una: la segunda tiene que ver lo que guardó
+       * quien lo tenía antes. Sin parámetros, que es como se pueden mandar juntas.
+       */
+      const respuesta = (await database.execute(
+        sql.raw(`select pg_advisory_xact_lock(${AuditService.LOCK_KEY}); select hash from audit_log order by seq desc limit 1`),
+      )) as unknown as { rows: { hash: string }[] }[];
+      const prevHash = respuesta[1]?.rows[0]?.hash ?? GENESIS;
+      const at = new Date();
 
       const hash = selloConClave({
         actorId: entry.actorId ?? null,

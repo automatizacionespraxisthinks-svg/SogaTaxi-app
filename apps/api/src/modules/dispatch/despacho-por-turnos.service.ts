@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
-import { and, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import {
   ETAPA_DE_BUSQUEDA_LABEL,
@@ -1013,13 +1013,21 @@ export class DespachoPorTurnosService {
     const venceJusto = new Date(Date.now() + plazoMs);
     const venceDe = (driverId: string) => (soloSuPlazo(driverId) ? venceJusto : vence);
     // A los enturnados no se les alarga ni se les recuerda: su oferta vence sola.
-    const vivas = que.recordar ? ctx.vivas.filter((v) => !ctx.turnoDe.has(v.driverId)) : [];
-
-    const elegidos: Libre[] = [];
-    for (const c of candidatos) {
-      const apartado = soloSuPlazo(c.driverId) ? plazoMs + MARGEN_OFERTA_MS : plazoMs + MARGEN_OFERTA_MS + 2_000;
-      if (await this.reservar(c.driverId, ride.id, apartado)) elegidos.push(c);
-    }
+    const porRecordar = que.recordar ? ctx.vivas.filter((v) => !ctx.turnoDe.has(v.driverId)) : [];
+    const apartados = await this.apartar(
+      [...porRecordar, ...candidatos].map((c) => c.driverId),
+      ride.id,
+      (driverId) => (soloSuPlazo(driverId) ? plazoMs + MARGEN_OFERTA_MS : plazoMs + MARGEN_OFERTA_MS + 2_000),
+    );
+    const elegidos = candidatos.filter((c) => apartados.has(c.driverId));
+    /*
+     * Alargarle la oferta a quien ya la tenía también pide apartarlo
+     * (01/01/2027). Si este paso se atrasó, el apartado se venció y el taxi ya
+     * está contestando la de otro cliente: antes se le alargaba esta de todos
+     * modos y le sonaban dos a la vez. Ahora la pierde, sin sanción.
+     */
+    const vivas = porRecordar.filter((v) => apartados.has(v.driverId));
+    await this.cerrarPorOtraOferta(ride, ctx, porRecordar.filter((v) => !apartados.has(v.driverId)));
     if (elegidos.length === 0 && vivas.length === 0) return 0;
 
     const creadas =
@@ -1073,7 +1081,7 @@ export class DespachoPorTurnosService {
       if (creadas.length > 0) {
         await this.db.delete(rideOffers).where(and(inArray(rideOffers.id, creadas.map((o) => o.id)), eq(rideOffers.response, 'pending')));
       }
-      await Promise.all(elegidos.map((c) => this.soltarReserva(c.driverId, ride.id)));
+      await Promise.all([...elegidos, ...vivas].map((c) => this.soltarReserva(c.driverId, ride.id)));
     };
 
     // La primera oferta de la carrera la pasa a «Notificada»; las demás solo anotan por dónde va.
@@ -1116,7 +1124,6 @@ export class DespachoPorTurnosService {
           .set({ recordatorios: sql`${rideOffers.recordatorios} + 1` })
           .where(and(inArray(rideOffers.id, recordados.map((v) => v.id)), eq(rideOffers.response, 'pending')));
       }
-      await Promise.all(vivas.map((v) => this.reservar(v.driverId, ride.id, plazoMs + MARGEN_OFERTA_MS + 2_000)));
     }
 
     e.avisados += creadas.length;
@@ -1266,6 +1273,53 @@ export class DespachoPorTurnosService {
       // Sin dos puntos: BullMQ no los admite en un identificador propio.
       { jobId: `${rideId}_i${intento}_p${paso}`, delay: segundos * 1000, removeOnComplete: true, removeOnFail: true },
     );
+  }
+
+  /**
+   * Aparta a los que se pueda para esta carrera y dice cuáles quedaron. El
+   * apartado vive en Redis; si Redis se reinició y lo perdió, o no contesta,
+   * manda la base: quien tiene viva la oferta de otra carrera no recibe esta.
+   */
+  private async apartar(driverIds: string[], rideId: string, ms: (driverId: string) => number): Promise<Set<string>> {
+    const apartados = new Set<string>();
+    await Promise.all(
+      driverIds.map(async (id) => {
+        if (await this.reservar(id, rideId, ms(id))) apartados.add(id);
+      }),
+    );
+    if (apartados.size === 0) return apartados;
+    const conOtra = await this.db
+      .selectDistinct({ driverId: rideOffers.driverId })
+      .from(rideOffers)
+      .where(
+        and(
+          inArray(rideOffers.driverId, [...apartados]),
+          ne(rideOffers.rideId, rideId),
+          eq(rideOffers.response, 'pending'),
+          isNull(rideOffers.revokedAt),
+          gt(rideOffers.expiresAt, new Date()),
+        ),
+      );
+    for (const { driverId } of conOtra) {
+      apartados.delete(driverId);
+      await this.soltarReserva(driverId, rideId);
+    }
+    return apartados;
+  }
+
+  /** Ya están contestando la oferta de otro cliente: la de esta carrera se les cierra y se les quita de la pantalla. */
+  private async cerrarPorOtraOferta(ride: Carrera, ctx: Contexto, suyas: Contexto['vivas']): Promise<void> {
+    if (suyas.length === 0) return;
+    await this.db
+      .update(rideOffers)
+      .set({ response: 'expired' })
+      .where(and(inArray(rideOffers.id, suyas.map((v) => v.id)), eq(rideOffers.response, 'pending')));
+    for (const { driverId } of suyas) {
+      this.realtime.retirarOfertaDe(driverId, ride.id);
+      void this.push.revokeOffer(driverId, ride.id).catch(() => undefined);
+    }
+    const ids = new Set(suyas.map((v) => v.id));
+    ctx.vivas = ctx.vivas.filter((v) => !ids.has(v.id));
   }
 
   /** Una sola oferta por taxi: aparta al conductor para esta carrera mientras dure la oferta. */

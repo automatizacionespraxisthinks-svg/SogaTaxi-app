@@ -260,11 +260,16 @@ class ArchivoEntero implements Source {
 /** Una sola vez por página: registrar el protocolo dos veces lanza error. */
 let protocoloRegistrado = false;
 
-/** `entero`: el archivo de una vez, para el WebView de Android; si no, por trozos, como el panel. */
-export function registrarPmtiles(entero = false): void {
+/**
+ * `entero`: el archivo de una vez, para el WebView de Android; si no, por
+ * trozos, como el panel. `abierto`: el que la aplicación del cliente ya
+ * empezó a leer (31/12/2026).
+ */
+export function registrarPmtiles(entero = false, abierto?: PMTiles): void {
   if (protocoloRegistrado) return;
   const protocolo = new Protocol();
   if (entero) protocolo.add(new PMTiles(new ArchivoEntero(TILES_URL)));
+  else if (abierto) protocolo.add(abierto);
   addProtocol('pmtiles', protocolo.tile);
   protocoloRegistrado = true;
 }

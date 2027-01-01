@@ -73,6 +73,13 @@ const totpActivateSchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/, 'Son seis dígitos'),
 });
 
+/**
+ * Códigos malos de conductores desde una misma red en quince minutos
+ * (31/12/2026). Por minuto caben más entradas que antes, porque media flota
+ * sale por la misma dirección; probando claves caben menos: 240 por hora, no 1200.
+ */
+const FALLOS_POR_RED = 60;
+
 @Controller('v1/auth')
 export class AuthController {
   constructor(
@@ -111,6 +118,12 @@ export class AuthController {
       await this.devolverIntento(clave);
       throw new AppError('UNAUTHORIZED', MENSAJE_ACCESO_CONDUCTOR);
     }
+    // Se reserva antes, como el de arriba, y se devuelve si no fue un código malo.
+    const red = `acceso:conductor:red:${createHash('sha256').update(request.ip).digest('hex').slice(0, 32)}`;
+    if ((await contar(this.redis, red, MINUTOS_DE_BLOQUEO * 60)) > FALLOS_POR_RED) {
+      await Promise.all([this.devolverIntento(clave), this.devolverIntento(red)]);
+      throw new AppError('RATE_LIMITED', 'Demasiados intentos. Espera unos minutos y vuelve a probar.');
+    }
 
     let acceso: Awaited<ReturnType<IdentityService['loginDriver']>>;
     try {
@@ -118,10 +131,12 @@ export class AuthController {
     } catch (error) {
       // Un PIN malo ya quedó contado. Cualquier otra cosa (suspendido, una
       // falla de la base) no es un intento fallido: se devuelve.
-      if (!(error instanceof AppError && error.code === 'UNAUTHORIZED')) await this.devolverIntento(clave);
+      if (!(error instanceof AppError && error.code === 'UNAUTHORIZED')) {
+        await Promise.all([this.devolverIntento(clave), this.devolverIntento(red)]);
+      }
       throw error;
     }
-    await this.redis.del(clave);
+    await Promise.all([this.redis.del(clave), this.devolverIntento(red)]);
     const { driver, refreshToken, sesionesCerradas } = acceso;
 
     // Los celulares que este acceso dejó sin sesión se enteran ya.

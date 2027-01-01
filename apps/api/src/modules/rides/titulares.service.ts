@@ -187,6 +187,7 @@ export class TitularesService {
     const carreras = await this.db
       .select({
         codigo: rides.code,
+        aNombreDe: rides.nombreCliente,
         pedida: rides.createdAt,
         estado: rides.status,
         recogida: rides.pickupText,
@@ -273,6 +274,7 @@ export class TitularesService {
         await tx
           .update(rides)
           .set({
+            nombreCliente: null,
             pickupText: '[suprimido]',
             pickupReference: null,
             pickupLink: null,

@@ -13,7 +13,7 @@ import { Redis } from 'ioredis';
 import { AppModule } from './app.module';
 import { loadEnv } from './config/env';
 import { AppError, ProblemFilter } from './common/problem';
-import { POSICIONES_POR_MINUTO, claveDeLimite, esAcceso, esPosicion, rutaDeLimite } from './common/limite';
+import { claveDeLimite, esAcceso, rutaDeLimite, topePorMinuto } from './common/limite';
 import { exigeOrigen, origenPermitido } from './common/origen';
 import { SESSION_COOKIE } from './modules/identity/guards';
 import { IdentityService } from './modules/identity/identity.service';
@@ -69,10 +69,7 @@ async function bootstrap(): Promise<void> {
      * donde se prueban PIN y contraseñas (17/11/2026).
      */
     // Con la ruta resuelta, no con la `url` cruda: ver `rutaDeLimite`.
-    max: (request) => {
-      const ruta = rutaDeLimite(request);
-      return esAcceso(ruta) ? 20 : esPosicion(ruta) ? POSICIONES_POR_MINUTO : 240;
-    },
+    max: (request, clave) => topePorMinuto(rutaDeLimite(request), String(clave)),
     timeWindow: '1 minute',
     redis: new Redis(env.REDIS_URL, { keyPrefix: 'tax:rl:', maxRetriesPerRequest: 1, commandTimeout: 1_000 }),
     // Con Redis caído se atiende sin contar (24/12/2026): la base sigue

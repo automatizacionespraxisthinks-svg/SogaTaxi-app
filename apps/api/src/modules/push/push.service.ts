@@ -6,6 +6,13 @@ import { safeEqual } from '../../common/crypto';
 import { IdentityService } from '../identity/identity.service';
 import { esServicioDePush } from './servicios-de-push';
 
+/**
+ * Cuánto se espera al servicio de avisos (31/12/2026). La librería no pone
+ * plazo, y el reenvío se espera dentro de la cola del despacho: ocho colgados
+ * ocupaban los ocho puestos y ninguna carrera pasaba al siguiente taxi.
+ */
+const PLAZO_DEL_AVISO_MS = 5_000;
+
 /** La suscripción guardada, si se puede leer y apunta a un servicio de push permitido. */
 function leerSuscripcion(guardada: string): webpush.PushSubscription | null {
   try {
@@ -170,6 +177,7 @@ export class PushService implements OnModuleInit {
     try {
       await webpush.sendNotification(suscripcion, JSON.stringify(payload), {
         TTL: 300,
+        timeout: PLAZO_DEL_AVISO_MS,
         urgency: 'high',
         topic: payload.clave.replace(/-/g, '').slice(0, 32),
       });
@@ -209,6 +217,7 @@ export class PushService implements OnModuleInit {
         try {
           await webpush.sendNotification(subscription, body, {
             TTL: ttl,
+            timeout: PLAZO_DEL_AVISO_MS,
             urgency: 'high',
             // Un aviso nuevo de la misma carrera reemplaza al anterior en
             // la cola del servicio en vez de acumularse.

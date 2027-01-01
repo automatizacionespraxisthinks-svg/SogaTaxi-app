@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { Redis } from 'ioredis';
 import { Pool } from 'pg';
 import { uuidv7 } from 'uuidv7';
 import { AVISO_SESION_VENCIDA } from '@tax/shared';
@@ -178,6 +179,25 @@ async function main(): Promise<void> {
     ]);
     const conNuevo = await entrar(CON_CEDULA.cedula, 'NV3VAC', 'a');
     assert(conNuevo.status < 400, `con el código nuevo entra (HTTP ${conNuevo.status})`, conNuevo.body);
+
+    console.log('\n7. Media flota entra por la misma red; quien prueba códigos se frena');
+    const redis = new Redis(process.env.REDIS_URL!, { keyPrefix: process.env.REDIS_PREFIX ?? 'tax:' });
+    const prefijo = process.env.REDIS_PREFIX ?? 'tax:';
+    const [deLaRed] = (await redis.keys(`${prefijo}acceso:conductor:red:*`)).map((k) => k.slice(prefijo.length));
+    const antes = Number(await redis.get(deLaRed!));
+    // Una tras otra: a la vez, al mismo conductor lo frena su propio tope.
+    const seguidas: number[] = [];
+    for (let i = 0; i < 25; i++) seguidas.push((await entrar(CON_CEDULA.cedula, 'NV3VAC', 'a')).status);
+    assert(seguidas.every((x) => x < 400), '25 entradas seguidas desde una red entran todas', seguidas);
+    assert(Number(await redis.get(deLaRed!)) === antes, 'y entrar bien no gasta la cuenta de códigos malos');
+    await redis.set(deLaRed!, 60, 'KEEPTTL');
+    const frenada = await entrar(SIN_CEDULA.code, SIN_CEDULA.acceso, 'b');
+    assert(frenada.status === 429, `con sesenta códigos malos en esa red, se frena (${frenada.status})`, frenada.body);
+    assert((await redis.get(deLaRed!)) === '60', 'y la frenada no alarga la cuenta');
+    await redis.del(deLaRed!);
+    assert((await entrar(SIN_CEDULA.code, SIN_CEDULA.acceso, 'b')).status < 400, 'al bajar vuelve a entrar');
+    assert(antes >= 5, 'los códigos malos de antes sí quedaron contados', antes);
+    await redis.quit();
 
     console.log(fallos === 0 ? '\nTodo bien.' : `\n${fallos} comprobación(es) fallaron.`);
   } finally {

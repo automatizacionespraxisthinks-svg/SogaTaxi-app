@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  History,
   Loader2,
   MapPin,
   Plus,
@@ -29,9 +28,11 @@ import {
   VEHICLE_TYPES,
   VEHICLE_TYPE_LABEL,
   buscarLugar,
+  claveDeLugar,
   conductorPuede,
   crearCarreraOficinaSchema,
   diaLocal,
+  esPuntoSinNombre,
   estimateEtaMinutes,
   formatRelative,
   haversineKm,
@@ -48,6 +49,7 @@ import { ApiError, api } from '../api/client';
 import { toRideDetail, type ApiRideDetail } from '../api/mappers';
 import { usePlaces, usePuede } from '../api/queries';
 import { cuandoEs, elDiaALas, instanteDe } from '../api/reservas';
+import { ListaRapida, useListaRapida, type OpcionRapida } from '../components/ListaRapida';
 import { MapaDeCarrera } from '../components/MapaDeCarrera';
 import { BotonRelanzar } from '../components/BotonRelanzar';
 import { NotaDelCliente, type NotaGuardada } from '../components/NotaDelCliente';
@@ -76,7 +78,8 @@ import { movilDe, rotulo } from '../map/taxis';
  *  - Abajo, la frase para confirmarle al cliente, junto al botón.
  *
  * Todo con el teclado: Tab pasa de campo, Enter crea, Esc limpia, F2 vuelve
- * al celular, Alt+1…4 elige el medio de pago.
+ * al celular, Alt+1…4 elige el medio de pago. En el nombre y en la dirección,
+ * ↓ ↑ y Enter escogen entre los últimos de ese celular (01/01/2027).
  */
 
 /** En los botones no cabe «Cables de inicio». */
@@ -110,6 +113,8 @@ interface ClienteConocido {
   /** Las reservas que tiene esperando su hora. */
   reservas?: { id: string; code: string; recogida: string; para: string }[];
   nota?: NotaGuardada | null;
+  /** A nombre de quiénes ha pedido ese celular. Ausente si la API todavía no se ha actualizado. */
+  nombres?: { nombre: string; ultima: string | null }[];
   recogidas: Recogida[];
   carreras?: number;
   canceladas?: number;
@@ -131,6 +136,21 @@ interface Pendiente {
 /** «45» es el móvil «045» (15/12/2026): la operadora no escribe el cero. */
 const mismoMovil = (movil: string | null | undefined, escrito: string): boolean =>
   Boolean(movil) && (movil === escrito || (/^\d+$/.test(movil!) && /^\d+$/.test(escrito) && Number(movil) === Number(escrito)));
+
+/** Los últimos lugares que se ofrecen de una vez; los de más atrás salen al escribir. */
+const LUGARES_A_LA_VISTA = 4;
+
+/** «hoy», «ayer», «hace 3 días», «hace 2 semanas»: cuándo se pidió a ese nombre. */
+function haceCuanto(iso: string | null): string {
+  if (!iso) return '';
+  const dias = Math.round((Date.parse(diaLocal(new Date())) - Date.parse(diaLocal(new Date(iso)))) / 86_400_000);
+  if (dias <= 0) return 'hoy';
+  if (dias === 1) return 'ayer';
+  if (dias < 7) return `hace ${dias} días`;
+  if (dias < 30) return dias < 14 ? 'hace 1 semana' : `hace ${Math.floor(dias / 7)} semanas`;
+  if (dias < 365) return dias < 60 ? 'hace 1 mes' : `hace ${Math.floor(dias / 30)} meses`;
+  return 'hace más de un año';
+}
 
 const LLAVE_DE_PENDIENTES = 'nueva-carrera:pendientes';
 
@@ -323,6 +343,9 @@ export function NuevaCarrera() {
   const quitarPendiente = (id: string) => setPendientes((lista) => lista.filter((p) => p.id !== id));
 
   const campoTelefono = useRef<HTMLInputElement>(null);
+  const campoNombre = useRef<HTMLInputElement>(null);
+  const campoDireccion = useRef<HTMLInputElement>(null);
+  const campoReferencia = useRef<HTMLInputElement>(null);
 
   /*
    * Los avisos salen encima de la barra de abajo (24/12/2026): «Carrera
@@ -347,6 +370,10 @@ export function NuevaCarrera() {
   const nombreTocado = useRef(false);
   /** El nombre que se rellenó solo, para quitarlo si el teléfono cambia. */
   const nombrePuesto = useRef<string | null>(null);
+  /** Escribiendo un nombre, la lista se filtra; recién llegada al campo, salen los cinco. */
+  const [escribiendoNombre, setEscribiendoNombre] = useState(false);
+  /** La referencia que se llenó sola y de qué lugar es: se cambia con la dirección; la que escribió la operadora, no. */
+  const referenciaPuesta = useRef<{ lugar: string; texto: string } | null>(null);
 
   /*
    * La misma clave mientras el pedido no cambie ni salga bien (03/12/2026):
@@ -381,9 +408,11 @@ export function NuevaCarrera() {
     setError(null);
     nombreTocado.current = false;
     nombrePuesto.current = null;
-    // La lista de sugerencias del cliente anterior no queda abierta.
-    setListaAbierta(false);
-    setMarcada(-1);
+    referenciaPuesta.current = null;
+    setEscribiendoNombre(false);
+    // Las listas del cliente anterior no quedan abiertas.
+    listaDeNombres.cerrar();
+    listaDeLugares.cerrar();
     window.setTimeout(() => campoTelefono.current?.focus(), 30);
   };
 
@@ -448,6 +477,8 @@ export function NuevaCarrera() {
           if (r.cliente.nombre && !nombreTocado.current) {
             nombrePuesto.current = r.cliente.nombre;
             setNombre(r.cliente.nombre);
+            // Si el cursor ya estaba ahí, queda seleccionado: lo que escriba lo reemplaza.
+            if (document.activeElement === campoNombre.current) window.setTimeout(() => campoNombre.current?.select(), 0);
           }
         })
         .catch(() => {
@@ -594,9 +625,33 @@ export function NuevaCarrera() {
     [latMapa, lngMapa],
   );
 
+  /* ---------------------------- los últimos nombres de ese celular */
+
+  const nombres = useMemo(() => {
+    const todos = cliente?.nombres ?? [];
+    const buscado = escribiendoNombre ? normalizarParaBuscar(nombre) : '';
+    const filtrados = buscado ? todos.filter((n) => buscado.split(' ').every((p) => normalizarParaBuscar(n.nombre).includes(p))) : todos;
+    // Si el único es el que ya está puesto, no hay nada que escoger.
+    const puesto = normalizarParaBuscar(nombre);
+    return filtrados.some((n) => normalizarParaBuscar(n.nombre) !== puesto) ? filtrados : [];
+  }, [cliente, nombre, escribiendoNombre]);
+  const listaDeNombres = useListaRapida({
+    cuantas: nombres.length,
+    // Marcado el que ya está puesto: un Enter lo deja y pasa a la dirección.
+    inicial: escribiendoNombre ? -1 : nombre.trim() ? nombres.findIndex((n) => normalizarParaBuscar(n.nombre) === normalizarParaBuscar(nombre)) : 0,
+    alEscoger: (i, conTab) => {
+      const escogido = nombres[i]!.nombre;
+      setNombre(escogido);
+      // Es de este celular: si el celular cambia, se va con él.
+      nombrePuesto.current = escogido;
+      nombreTocado.current = false;
+      setEscribiendoNombre(false);
+      if (!conTab) campoDireccion.current?.focus();
+    },
+  });
+
   /* Una sola lista: primero lo que ese cliente ya pidió, luego el catálogo. */
-  const [listaAbierta, setListaAbierta] = useState(false);
-  const [marcada, setMarcada] = useState(-1);
+  const recogidas = useMemo(() => (cliente?.recogidas ?? []).map((r) => ({ ...r, lugar: claveDeLugar(r.texto) })), [cliente]);
   const sugerencias = useMemo<Sugerencia[]>(() => {
     const buscado = normalizarParaBuscar(direccion);
     const palabras = buscado.split(' ').filter(Boolean);
@@ -604,13 +659,16 @@ export function NuevaCarrera() {
       const t = normalizarParaBuscar(texto);
       return palabras.every((p) => t.includes(p));
     };
-    const recientes: Sugerencia[] = (cliente?.recogidas ?? [])
-      .filter((r) => palabras.length === 0 || coincide(r.texto))
-      .map((r, i) => ({
+    // «cl 11» también encuentra «Calle 11».
+    const comoLugar = claveDeLugar(direccion).split(' ').filter(Boolean);
+    const recientes: Sugerencia[] = recogidas
+      .filter((r) => palabras.length === 0 || coincide(r.texto) || comoLugar.every((p) => r.lugar.includes(p)))
+      .slice(0, LUGARES_A_LA_VISTA)
+      .map((r) => ({
         clase: 'reciente',
-        clave: `r${i}`,
+        clave: r.lugar,
         texto: r.texto,
-        detalle: [r.referencia, r.veces > 1 ? `la usó ${r.veces} veces` : 'ya la pidió'].filter(Boolean).join(' · '),
+        detalle: [r.referencia, r.veces === 1 ? '1 vez' : `${r.veces} veces`].filter(Boolean).join(' · '),
         recogida: r,
       }));
     const delCatalogo: Sugerencia[] =
@@ -622,7 +680,31 @@ export function NuevaCarrera() {
             .slice(0, 6)
             .map((l) => ({ clase: 'lugar', clave: l.id, texto: l.name, detalle: 'Lugar del catálogo', lugar: l }));
     return [...recientes, ...delCatalogo];
-  }, [direccion, cliente, lugares]);
+  }, [direccion, recogidas, lugares]);
+  const listaDeLugares = useListaRapida({
+    cuantas: sugerencias.length,
+    // Con el campo vacío el Enter pone el último lugar; con algo escrito, crea la carrera.
+    inicial: direccion.trim() ? -1 : 0,
+    alEscoger: (i) => elegir(sugerencias[i]!),
+  });
+
+  /*
+   * La referencia va con su dirección (01/01/2027): al escoger o escribir una
+   * que ese celular ya usó se llena la suya, y al cambiar de dirección se va.
+   * Lo que escribió la operadora no se toca.
+   */
+  useEffect(() => {
+    const puesta = referenciaPuesta.current;
+    if (referencia.trim() && referencia !== puesta?.texto) return;
+    const lugar = claveDeLugar(direccion);
+    // La de un punto sin nombre se puso al escogerlo de la lista: se queda mientras siga escogido.
+    if (puesta?.lugar === lugar && esPuntoSinNombre(lugar) && recogidas.some((r) => r.lugar === lugar)) return;
+    // «Punto marcado en el mapa» no dice cuál: la de otro punto no le sirve.
+    const suya = (lugar && !esPuntoSinNombre(lugar) && recogidas.find((r) => r.lugar === lugar)?.referencia) || '';
+    referenciaPuesta.current = suya ? { lugar, texto: suya } : null;
+    if (suya !== referencia) setReferencia(suya);
+    // Solo al cambiar la dirección o el cliente: borrarla a mano la deja borrada.
+  }, [direccion, recogidas]);
 
   /** Lo que se sabe del punto marcado en el mapa deja de valer. */
   function olvidarElMapa() {
@@ -681,13 +763,16 @@ export function NuevaCarrera() {
     olvidarElMapa();
     setDireccion(s.texto);
     if (s.clase === 'reciente') {
-      if (s.recogida.referencia && !referencia.trim()) setReferencia(s.recogida.referencia);
+      // Aquí y no en el efecto: la de un punto sin nombre es la de ESE punto.
+      if (!referencia.trim() || referencia === referenciaPuesta.current?.texto) {
+        const suya = s.recogida.referencia ?? '';
+        referenciaPuesta.current = suya ? { lugar: claveDeLugar(s.texto), texto: suya } : null;
+        setReferencia(suya);
+      }
       setPunto(s.recogida.punto ?? undefined);
     } else {
       setPunto(undefined);
     }
-    setListaAbierta(false);
-    setMarcada(-1);
   };
 
   const alEscribirDireccion = (valor: string) => {
@@ -715,8 +800,7 @@ export function NuevaCarrera() {
       setDireccionDelMapa(valor);
       setDireccionCorregida(true);
     }
-    setListaAbierta(true);
-    setMarcada(-1);
+    listaDeLugares.abrir();
   };
 
   /* ------------------------------------------------ el taxi más cercano */
@@ -1045,18 +1129,48 @@ export function NuevaCarrera() {
                 <Ejemplo visible={!telefono}>300 123 4567</Ejemplo>
                 </div>
                 <div>
-                <Input
-                  value={nombre}
-                  autoComplete="off"
-                  aria-label="Nombre del cliente"
-                  onChange={(e) => {
-                    // Borrarlo entero deja que el siguiente cliente conocido lo rellene.
-                    nombreTocado.current = e.target.value.trim() !== '';
-                    nombrePuesto.current = null;
-                    setNombre(e.target.value);
-                  }}
-                  className={GRANDE}
-                />
+                <div className="relative">
+                  <Input
+                    ref={campoNombre}
+                    value={nombre}
+                    autoComplete="off"
+                    role="combobox"
+                    aria-label="Nombre del cliente"
+                    aria-expanded={listaDeNombres.visible}
+                    aria-controls="ultimos-nombres"
+                    aria-autocomplete="list"
+                    aria-activedescendant={listaDeNombres.visible && listaDeNombres.marcada >= 0 ? `ultimos-nombres-${listaDeNombres.marcada}` : undefined}
+                    onChange={(e) => {
+                      // Borrarlo entero deja que el siguiente cliente conocido lo rellene.
+                      nombreTocado.current = e.target.value.trim() !== '';
+                      nombrePuesto.current = null;
+                      setNombre(e.target.value);
+                      setEscribiendoNombre(e.target.value.trim() !== '');
+                      listaDeNombres.abrir();
+                    }}
+                    onFocus={() => {
+                      setEscribiendoNombre(false);
+                      listaDeNombres.abrir();
+                    }}
+                    onBlur={listaDeNombres.cerrar}
+                    onKeyDown={(e) => {
+                      listaDeNombres.teclas(e);
+                      // Sin dirección todavía no hay qué crear: el Enter pasa a ella.
+                      if (e.key === 'Enter' && !e.defaultPrevented && !e.shiftKey && nombre.trim() && !direccion.trim() && campoDireccion.current) {
+                        e.preventDefault();
+                        campoDireccion.current.focus();
+                      }
+                    }}
+                    className={GRANDE}
+                  />
+                  <ListaRapida
+                    id="ultimos-nombres"
+                    etiqueta="Últimos nombres de este celular"
+                    opciones={nombres.map((n) => ({ clave: n.nombre, icono: 'persona', texto: n.nombre, detalle: haceCuanto(n.ultima) }) satisfies OpcionRapida)}
+                    lista={listaDeNombres}
+                    ayuda="↑ ↓ moverse · Enter elegir · o escriba otro nombre"
+                  />
+                </div>
                 <Ejemplo visible={!nombre}>Marta Gómez</Ejemplo>
                 </div>
               </div>
@@ -1104,78 +1218,36 @@ export function NuevaCarrera() {
                   <Pregunta>¿Dónde lo recogemos?</Pregunta>
                   <div className="relative">
                     <Input
+                      ref={campoDireccion}
                       value={direccion}
                       autoComplete="off"
                       role="combobox"
                       aria-label="Dirección de recogida"
-                      aria-expanded={listaAbierta && sugerencias.length > 0}
+                      aria-expanded={listaDeLugares.visible}
                       aria-controls="sugerencias-de-direccion"
                       aria-autocomplete="list"
+                      aria-activedescendant={listaDeLugares.visible && listaDeLugares.marcada >= 0 ? `sugerencias-de-direccion-${listaDeLugares.marcada}` : undefined}
                       onChange={(e) => alEscribirDireccion(e.target.value)}
-                      onFocus={() => setListaAbierta(true)}
-                      // Con retraso: el clic en una sugerencia ocurre después de perder el foco.
-                      onBlur={() => window.setTimeout(() => setListaAbierta(false), 150)}
+                      onFocus={listaDeLugares.abrir}
+                      // El clic en una sugerencia no quita el foco (`mousedown` lo evita).
+                      onBlur={listaDeLugares.cerrar}
                       onKeyDown={(e) => {
-                        const hay = listaAbierta && sugerencias.length > 0;
-                        if (e.key === 'ArrowDown' && sugerencias.length > 0) {
+                        listaDeLugares.teclas(e);
+                        // Directo a la referencia: en medio está «Quitar» el punto, al que se llega con Mayús+Tab.
+                        if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && campoReferencia.current) {
                           e.preventDefault();
-                          setListaAbierta(true);
-                          setMarcada((i) => (i + 1) % sugerencias.length);
-                        } else if (e.key === 'ArrowUp' && hay) {
-                          e.preventDefault();
-                          setMarcada((i) => (i <= 0 ? sugerencias.length - 1 : i - 1));
-                        } else if (e.key === 'Enter' && hay && marcada >= 0) {
-                          // Este Enter elige; el de crear la carrera es el siguiente.
-                          e.preventDefault();
-                          elegir(sugerencias[marcada]!);
-                        } else if (e.key === 'Escape' && hay) {
-                          // Cierra la lista, no limpia el formulario.
-                          e.preventDefault();
-                          setListaAbierta(false);
-                          setMarcada(-1);
+                          campoReferencia.current.focus();
                         }
                       }}
                       className={GRANDE}
                     />
-                    {listaAbierta && sugerencias.length > 0 ? (
-                      <ul
-                        id="sugerencias-de-direccion"
-                        role="listbox"
-                        className="absolute inset-x-0 top-full z-20 mt-1 max-h-80 overflow-auto rounded-md border border-line-strong bg-surface py-1 shadow-lg"
-                      >
-                        {sugerencias.map((s, i) => (
-                          <li
-                            key={s.clave}
-                            role="option"
-                            aria-selected={i === marcada}
-                            // `mousedown` y no `click`: se adelanta a la pérdida del foco.
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              elegir(s);
-                            }}
-                            // `mousemove` y no `mouseenter`: con el ratón quieto donde se abre
-                            // la lista, el Enter elegía la sugerencia de debajo en vez de lo escrito.
-                            onMouseMove={() => {
-                              if (marcada !== i) setMarcada(i);
-                            }}
-                            className={cn(
-                              'flex cursor-pointer items-center gap-3 px-4 py-2.5',
-                              i === marcada ? 'bg-ink text-on-ink' : 'text-ink hover:bg-surface-sunk',
-                            )}
-                          >
-                            {s.clase === 'reciente' ? (
-                              <History className="size-5 shrink-0 opacity-70" />
-                            ) : (
-                              <MapPin className="size-5 shrink-0 opacity-70" />
-                            )}
-                            <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
-                              <span className="block min-w-0 text-lg font-semibold sm:flex-1 sm:truncate">{s.texto}</span>
-                              <span className="block text-base opacity-70 sm:shrink-0">{s.detalle}</span>
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
+                    <ListaRapida
+                      id="sugerencias-de-direccion"
+                      etiqueta="Lugares de este celular y del catálogo"
+                      opciones={sugerencias.map((s) => ({ clave: s.clave, icono: s.clase, texto: s.texto, detalle: s.detalle }) satisfies OpcionRapida)}
+                      lista={listaDeLugares}
+                      ayuda="↑ ↓ moverse · Enter elegir · o escriba otra dirección"
+                    />
                   </div>
                   <Ejemplo visible={!direccion}>Calle 11 # 10-45, o «la terminal»</Ejemplo>
                   {/* Debajo y a todo el ancho (24/12/2026): al lado del rótulo salía cortado. */}
@@ -1213,6 +1285,7 @@ export function NuevaCarrera() {
                 <div className="min-w-0">
                   <Pregunta lado={<span className="font-normal text-ink-muted">opcional</span>}>Referencia</Pregunta>
                   <Input
+                    ref={campoReferencia}
                     value={referencia}
                     autoComplete="off"
                     aria-label="Referencia"

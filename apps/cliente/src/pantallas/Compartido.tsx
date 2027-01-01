@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { etapaViva, type EtapaDelViaje, type ViajeCompartido } from '@tax/shared';
 import { ErrorDeRed, pedir } from '../api/red';
-import { MapaDelViaje } from '../mapa/Mapa';
+import { MapaDelViaje } from '../mapa/MapaAlVuelo';
 import { Cabecera, Carro } from '../piezas/piezas';
 import { COLOR } from './Viaje';
 

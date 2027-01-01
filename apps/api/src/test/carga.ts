@@ -230,6 +230,8 @@ async function main(): Promise<void> {
   }
 
   const db = new Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
+  // Con la base reiniciada a mitad de la prueba, la flota sigue (31/12/2026).
+  db.on('error', () => undefined);
   const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:16379');
 
   // `/status` pide sesión de la oficina desde el 03/12/2026: una temporal

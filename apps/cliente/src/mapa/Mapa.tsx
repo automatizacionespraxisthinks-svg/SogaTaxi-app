@@ -1,28 +1,35 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AttributionControl, LngLatBounds, Map as MapaBase, Marker } from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
 import type { Point, TaxiDelViaje } from '@tax/shared';
 import { dibujarCarro } from '@conductor/mapa/MapaDeTaxis';
 import { CENTRO_DEL_MAPA, PALETA, TILES_URL, buildStyle, registrarPmtiles } from '@conductor/mapa/estilo';
 import { Locate } from 'lucide-react';
+import { leer } from '../api/almacen';
+import { alDibujarElMapa, archivoDelMapa } from './MapaAlVuelo';
 
 /** El mismo mapa de Sogamoso del panel y de los conductores: propio, sin costo por consulta. */
-function crearMapa(contenedor: HTMLElement, centro: Point | null): MapaBase {
-  registrarPmtiles();
+function crearMapa(contenedor: HTMLElement, punto: Point | null): MapaBase {
+  registrarPmtiles(false, archivoDelMapa());
+  // Mientras se sabe dónde está, donde pidió la última vez: casi siempre es ahí
+  // mismo, y no se baja el centro para después bajar su barrio (31/12/2026).
+  const centro = punto ?? leer<{ punto: Point }[]>('recientes', [])[0]?.punto ?? null;
   const mapa = new MapaBase({
     container: contenedor,
     style: buildStyle(TILES_URL, PALETA),
     center: centro ? [centro.lng, centro.lat] : CENTRO_DEL_MAPA,
-    zoom: centro ? 16.5 : 14,
+    zoom: centro ? 16.5 : 15,
     minZoom: 10,
     maxZoom: 18.5,
     attributionControl: false,
     dragRotate: false,
     pitchWithRotate: false,
     touchPitch: false,
+    // Más nitidez no se nota y a un celular modesto le cuesta el doble dibujar.
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   });
   mapa.touchZoomRotate.disableRotation();
   mapa.addControl(new AttributionControl({ compact: true }), 'top-left');
+  mapa.once('idle', alDibujarElMapa);
   // En un celular el crédito abierto tapa media pantalla: empieza recogido.
   mapa.once('load', () => contenedor.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
   mapa.on('error', (e) => console.warn('[mapa]', String((e.error as Error | undefined)?.message ?? e.error)));
@@ -62,6 +69,7 @@ export function MapaParaEscoger({
   const mover = useRef(onMover);
   mover.current = onMover;
   const inicial = useRef(punto);
+  const ubicado = useRef(punto !== null);
   const [falla, setFalla] = useState(false);
 
   useEffect(() => {
@@ -92,7 +100,9 @@ export function MapaParaEscoger({
     if (!m || lat === undefined || lng === undefined) return;
     const c = m.getCenter();
     if (Math.abs(c.lat - lat) < 1e-6 && Math.abs(c.lng - lng) < 1e-6) return;
-    m.easeTo({ center: [lng, lat], zoom: Math.max(m.getZoom(), 16.5), duration: 600 });
+    // La primera vez, de una: volar hasta allá baja todo lo que hay en el camino.
+    m.easeTo({ center: [lng, lat], zoom: Math.max(m.getZoom(), 16.5), duration: ubicado.current ? 600 : 0 });
+    ubicado.current = true;
   }, [lat, lng]);
 
   return (

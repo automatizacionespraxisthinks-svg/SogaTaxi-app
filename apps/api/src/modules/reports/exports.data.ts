@@ -152,7 +152,7 @@ export function condicionesDelPeriodo(
     const aguja = patronDeBusqueda(escrito);
     const digitos = escrito.replace(/\D/g, '');
     condiciones.push(
-      sql`(r.code ilike ${aguja} or ${contiene(sql`c.name`, aguja)} or ${contiene(sql`r.pickup_text`, aguja)}
+      sql`(r.code ilike ${aguja} or ${contiene(sql`coalesce(r.nombre_cliente, c.name)`, aguja)} or ${contiene(sql`r.pickup_text`, aguja)}
            or exists (select 1 from drivers db where db.id = r.driver_id and ${contiene(sql`db.name`, aguja)})
            or exists (select 1 from vehicles vb where vb.id = r.vehicle_id and (vb.plate ilike ${aguja} or vb.internal_number ilike ${aguja}))
            ${digitos.length >= 4 ? sql`or c.phone ilike ${`%${digitos}%`}` : sql``})`,
@@ -223,7 +223,7 @@ export async function leerPeriodo(db: Database, params: ExportParams): Promise<P
            r.medio_pago,
            r.servicio,
            r.vehicle_type::text as vehiculo,
-           c.name as cliente,
+           coalesce(r.nombre_cliente, c.name) as cliente,
            c.phone as telefono,
            d.id as conductor_id,
            d.code as conductor_codigo,

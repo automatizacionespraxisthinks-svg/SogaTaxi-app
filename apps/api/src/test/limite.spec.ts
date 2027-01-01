@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claveDeLimite, esAcceso, esPosicion, rutaDeLimite } from '../common/limite';
+import { claveDeLimite, esAcceso, esPosicion, rutaDeLimite, topePorMinuto } from '../common/limite';
 
 const IP = '181.52.10.7';
 const TOKEN_A = 'a'.repeat(43);
@@ -36,10 +36,10 @@ describe('a nombre de quién se cuenta el límite de tasa', () => {
   });
 
   it('los accesos van siempre por IP, traigan lo que traigan', () => {
-    const esperado = `acceso:${IP}`;
-    expect(claveDeLimite({ url: '/v1/auth/driver', ip: IP })).toBe(esperado);
-    expect(claveDeLimite({ url: '/v1/auth/driver?x=1', ip: IP, authorization: `Bearer ${TOKEN_A}` })).toBe(esperado);
-    expect(claveDeLimite({ url: '/v1/auth/session', ip: IP, apiKey: 'inventada' })).toBe(esperado);
+    const conductor = `acceso-conductor:${IP}`;
+    expect(claveDeLimite({ url: '/v1/auth/driver', ip: IP })).toBe(conductor);
+    expect(claveDeLimite({ url: '/v1/auth/driver?x=1', ip: IP, authorization: `Bearer ${TOKEN_A}` })).toBe(conductor);
+    expect(claveDeLimite({ url: '/v1/auth/session', ip: IP, apiKey: 'inventada' })).toBe(`acceso:${IP}`);
   });
 
   it('sin token ni clave, o con un token que no lo parece, se cuenta por IP', () => {
@@ -78,5 +78,29 @@ describe('a nombre de quién se cuenta el límite de tasa', () => {
     // Sin ruta resuelta (un 404), queda la url.
     expect(rutaDeLimite({ url: '/no/existe' })).toBe('/no/existe');
     expect(rutaDeLimite({ url: '/no/existe', routeOptions: {} })).toBe('/no/existe');
+  });
+
+  it('el día que se anuncie la aplicación, los de una misma red alcanzan a registrarse', () => {
+    const registro = '/v1/cliente/registro';
+    expect(topePorMinuto(registro, claveDeLimite({ url: registro, ip: IP }))).toBe(150);
+    // Donde se prueban claves ajenas, el tope sigue siendo bajo.
+    // Los conductores, más: media flota entra por la misma red. Sus fallos se cuentan aparte.
+    expect(topePorMinuto('/v1/auth/driver', `acceso-conductor:${IP}`)).toBe(60);
+    expect(topePorMinuto('/v1/auth/session', `acceso:${IP}`)).toBe(20);
+  });
+
+  it('mirar un viaje compartido no le gasta el cupo a lo demás de esa red', () => {
+    const ruta = '/v1/cliente/compartido/:enlace';
+    const clave = claveDeLimite({ url: ruta, ip: IP });
+    expect(clave).toBe(`compartido:${IP}`);
+    expect(topePorMinuto(ruta, clave)).toBe(1200);
+  });
+
+  it('la clave de n8n tiene más cupo, y una inventada no', () => {
+    expect(topePorMinuto('/v1/rides', claveDeLimite({ url: '/v1/rides', ip: IP, apiKey: 'tax_una' }))).toBe(600);
+    expect(topePorMinuto('/v1/rides', claveDeLimite({ url: '/v1/rides', ip: IP }))).toBe(240);
+    // Tres pestañas del panel en hora pico comparten la sesión (31/12/2026).
+    expect(topePorMinuto('/v1/admin/rides', claveDeLimite({ url: '/v1/admin/rides', ip: IP, cookie: `tax_session=${'x'.repeat(43)}` }))).toBe(600);
+    expect(topePorMinuto('/v1/driver/position', `pos:${IP}`)).toBe(120);
   });
 });

@@ -494,6 +494,29 @@ async function main(): Promise<void> {
     assert(asignadas.rowCount === 1, 'y solo ese queda en carrera');
     await llamar(`/v1/rides/${r5}/cancel`, { body: { reason: 'Fin del caso' } });
 
+    /* -------------------------------------------------------------- 7 b */
+    console.log('\n7 b. Una sola oferta por taxi, aunque un paso se atrase o Redis se reinicie (01/01/2027)');
+    // Nadie más libre: si no, la segunda carrera le suena a otro, que es lo correcto.
+    for (const x of flota) await alistar(x, null);
+    await alistar(a, mover(dos.centro, 400, 0));
+    await alistar(f, mover(dos.centro, 400, 12));
+    const primera = await pedir(dos.centro);
+    assert(Boolean((await ofertaViva(primera, a)) && (await ofertaViva(primera, f))), 'los dos libres reciben la primera carrera', await ofertasDe(primera));
+    // A uno se le venció el apartado y ya lo tomó otra carrera; el del otro se perdió con el reinicio.
+    await redis.set(`turnos:oferta:${a.id}`, 'otra-carrera', 'PX', 60_000);
+    await redis.del(`turnos:oferta:${f.id}`);
+    const segunda = await pedir(dos.centro);
+    const cerradaA = await hasta(12, async () => (await ofertasDe(primera)).find((o) => o.driver_id === a.id && o.response === 'expired'));
+    assert(Boolean(cerradaA) && cerradaA!.recordatorios === 0, 'a quien ya contesta la de otro cliente no se le alarga la primera: se le quita', await ofertasDe(primera));
+    assert((await redis.get(`turnos:oferta:${a.id}`)) === 'otra-carrera', 'y sigue apartado para la otra');
+    const sigueF = (await ofertasDe(primera)).find((o) => o.driver_id === f.id);
+    assert(sigueF?.response === 'pending' && sigueF.recordatorios >= 1, 'al que no tiene otra sí se le recuerda', sigueF);
+    assert((await ofertasDe(segunda)).every((o) => o.driver_id !== f.id && o.driver_id !== a.id), 'y la segunda carrera no le suena a ninguno de los dos mientras tanto', await ofertasDe(segunda));
+    await llamar(`/v1/rides/${primera}/cancel`, { body: { reason: 'Fin del caso' } });
+    assert(Boolean(await ofertaViva(segunda, f, 20)), 'cuando se libera, la segunda sí le llega', await ofertasDe(segunda));
+    await llamar(`/v1/rides/${segunda}/cancel`, { body: { reason: 'Fin del caso' } });
+    await redis.del(`turnos:oferta:${a.id}`);
+
     /* ---------------------------------------------------------------- 8 */
     console.log('\n8. De la cola de otro barrio, solo el de mejor turno; y recordatorios');
     for (const x of [a, b, c, d, f, g]) await alistar(x, null);

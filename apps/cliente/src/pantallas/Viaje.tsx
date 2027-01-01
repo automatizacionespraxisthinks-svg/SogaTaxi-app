@@ -11,7 +11,7 @@ import {
 } from '@tax/shared';
 import { useAvisos } from '../api/avisos';
 import { pedir } from '../api/red';
-import { MapaDelViaje } from '../mapa/Mapa';
+import { MapaDelViaje } from '../mapa/MapaAlVuelo';
 import { Cabecera, Carro, Falla, Hoja, Renglon, delTaxi } from '../piezas/piezas';
 
 export const COLOR: Record<EtapaDelViaje, string> = {

@@ -69,8 +69,14 @@ export class SuspensionDelClienteService implements OnModuleInit {
       if (!v || !cancelacionCuenta({ ...v, code: v.motivo, cerradoEn: v.cerradoEn ?? new Date() })) return;
 
       const hasta = await this.db.transaction(async (tx) => {
-        // De a una: dos cancelaciones a la vez contarían cada una sin ver la otra.
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cancelaciones_app'))`);
+        // De a una: dos cancelaciones a la vez contarían cada una sin ver la
+        // otra. Solo las de este celular (31/12/2026): con un cerrojo para
+        // todos, en hora pico hacían fila clientes que no tienen que ver, cada
+        // uno con una conexión ocupada. Siempre en el mismo orden, para que
+        // dos que comparten solo una de las dos claves no se traben.
+        for (const de of [v.instalacion, this.huella(v.celular)].map(String).sort()) {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`cancelaciones_app:${de}`}, 0))`);
+        }
         const nueva = await tx
           .insert(cancelacionesApp)
           .values({ id: uuidv7(), instalacion: v.instalacion, huella: this.huella(v.celular), pedidoEn: v.pedidoEn })

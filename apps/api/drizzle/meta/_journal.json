@@ -477,6 +477,13 @@
       "when": 1798392939167,
       "tag": "0067_cancelaciones_app",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1798800126214,
+      "tag": "0068_nombre_por_carrera",
+      "breakpoints": true
     }
   ]
 }

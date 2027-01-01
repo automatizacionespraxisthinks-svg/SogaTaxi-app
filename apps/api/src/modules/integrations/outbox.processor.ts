@@ -19,11 +19,13 @@ const PLAZO_DE_ENTREGA_MS = 2 * 60_000;
  * `X-Tax-Event-Id` y descarta eventos con `ride_version` menor a la procesada,
  * así que repetir una entrega es inofensivo y perderla no lo sería.
  *
- * Concurrencia 4: el presupuesto de CPU del contenedor es medio vCPU y estas
- * llamadas son de espera, no de cálculo.
+ * Doce a la vez (31/12/2026; eran cuatro). n8n contesta cuando el mensaje ya
+ * salió por WhatsApp, uno o varios segundos después: de a cuatro, en una hora
+ * pico «su taxi va en camino» llegaba con más de medio minuto de atraso. Son
+ * llamadas de espera, no de cálculo.
  */
 
-@Processor(OUTBOX_QUEUE, { concurrency: 4, connection: conexionDeTrabajador() })
+@Processor(OUTBOX_QUEUE, { concurrency: 12, connection: conexionDeTrabajador() })
 export class OutboxProcessor extends WorkerHost {
   private readonly logger = new Logger(OutboxProcessor.name);
   private readonly env = loadEnv();

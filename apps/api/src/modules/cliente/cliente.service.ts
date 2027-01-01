@@ -49,19 +49,23 @@ const CONSULTAS_POR_DIA = 100;
 /*
  * Topes por red y de toda la aplicación (24/12/2026). Los de arriba son por
  * cuenta, y registrarse no pide nada: con cuentas en serie se saltaban. Van
- * holgados, porque los operadores móviles sacan a muchos por la misma dirección.
+ * holgados, porque los operadores móviles sacan a muchos por la misma dirección:
+ * por ahí puede venir la mitad de la ciudad (31/12/2026).
  */
-const REGISTROS_POR_HORA_Y_RED = 200;
-const CONSULTAS_POR_DIA_Y_RED = 1000;
+const REGISTROS_POR_HORA_Y_RED = 2000;
+/** De las consultas del día, cuánto puede gastar una sola red (31/12/2026): sube con `APP_CLIENTE_CONSULTAS_DIA`. */
+const PARTE_DE_UNA_RED = 0.8;
 /**
  * Taxis de la aplicación buscando a la vez, pedidos en la última media hora.
- * Pasado esto, se avisa a la oficina y no entran más. Los más viejos no
- * cuentan: uno que nadie atendió sigue abierto hasta que la oficina lo cierre.
+ * Pasado esto se avisa a la oficina, que ve si son falsos, y siguen entrando:
+ * en una hora pico son clientes de verdad (31/12/2026, antes no entraban más).
+ * Se cierra en `APP_CLIENTE_BUSCANDO_MAX`. Los más viejos no cuentan: uno que
+ * nadie atendió sigue abierto hasta que la oficina lo cierre.
  */
-const BUSCANDO_A_LA_VEZ = 40;
+const AVISAR_A_LA_OFICINA = 40;
 const VENTANA_DE_AVALANCHA_MIN = 30;
 /** Taxis (no pedidos) de una misma red en esa media hora: una sola no llena el tope de todos. */
-const TAXIS_POR_RED = 60;
+const TAXIS_POR_RED = 200;
 const llena = () =>
   new AppError('RATE_LIMITED', 'En este momento hay muchos pedidos. Espere unos minutos, o pida su taxi por WhatsApp.');
 /** Cuánto tiempo después de terminado sigue abriendo el enlace compartido. */
@@ -363,15 +367,19 @@ export class ClienteService {
           sql`${rides.createdAt} > now() - make_interval(mins => ${VENTANA_DE_AVALANCHA_MIN})`,
         ),
       );
-    if ((van?.n ?? 0) + cantidad <= BUSCANDO_A_LA_VEZ) return;
-    this.logger.warn({ buscando: van?.n }, 'Demasiados pedidos a la vez por la aplicación del cliente: no entran más por ahora');
-    if (await this.cabe('avalancha', 'aviso', 1, 600)) {
+    const buscando = (van?.n ?? 0) + cantidad;
+    const cerrada = buscando > this.env.APP_CLIENTE_BUSCANDO_MAX;
+    if (!cerrada && buscando <= AVISAR_A_LA_OFICINA) return;
+    if (await this.cabe('avalancha', cerrada ? 'cerrada' : 'aviso', 1, 600)) {
+      this.logger.warn({ buscando, cerrada }, 'Muchos taxis buscando a la vez por la aplicación del cliente');
       this.realtime.alertOffice({
         kind: 'app_cliente_llena',
-        message: `Hay ${van?.n} taxis buscando pedidos por la aplicación del cliente. Revise que no sean falsos: por ahora no entran más por ahí.`,
+        message: cerrada
+          ? `Hay ${van?.n} taxis buscando pedidos por la aplicación del cliente. Revise que no sean falsos: por ahora no entran más por ahí.`
+          : `Hay ${buscando} taxis buscando pedidos por la aplicación del cliente. Siguen entrando; revise que no sean falsos.`,
       });
     }
-    throw llena();
+    if (cerrada) throw llena();
   }
 
   /** Los viajes pedidos desde este celular. `vivos`: solo los abiertos y los que acaban de cerrarse. */
@@ -617,7 +625,7 @@ export class ClienteService {
   private cupo(id: string, ip: string): () => Promise<boolean> {
     return async () => {
       if (!(await this.cabe('consultas', id, CONSULTAS_POR_DIA, 86_400))) return false;
-      const lleno = !(await this.cabe('consultas-red', ip, CONSULTAS_POR_DIA_Y_RED, 86_400))
+      const lleno = !(await this.cabe('consultas-red', ip, Math.ceil(this.env.APP_CLIENTE_CONSULTAS_DIA * PARTE_DE_UNA_RED), 86_400))
         ? 'una red'
         : !(await this.cabe('consultas', 'todas', this.env.APP_CLIENTE_CONSULTAS_DIA, 86_400))
           ? 'toda la aplicación'

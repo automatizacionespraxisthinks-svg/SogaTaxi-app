@@ -22,7 +22,9 @@ interface AlcanceDelWorker {
 
 const worker = self as unknown as AlcanceDelWorker;
 
-precacheAndRoute(self.__WB_MANIFEST);
+// MapLibre pide su worker con la versión en la dirección (`?v=6.15.0`). Sin
+// esto lo guardado no se reconocía y se volvía a pedir siempre (31/12/2026).
+precacheAndRoute(self.__WB_MANIFEST, { ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^v$/] });
 
 worker.addEventListener('install', (() => void worker.skipWaiting()) as never);
 worker.addEventListener('activate', ((e: Espera) => e.waitUntil(worker.clients.claim())) as never);

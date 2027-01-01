@@ -36,7 +36,7 @@ import {
   users,
 } from '../../db/schema';
 import { AppError } from '../../common/problem';
-import { AuditService } from '../audit/audit.service';
+import { AuditService, type AuditEntryInput } from '../audit/audit.service';
 import { OutboxService } from '../integrations/outbox.service';
 import { TrayectosService } from '../pricing/trayectos.service';
 import { GeocodingService, type MotivoGeocodificacion } from '../pricing/geocoding.service';
@@ -50,9 +50,11 @@ import { DispatchService, type RevisionDeCambio } from '../dispatch/dispatch.ser
 import { vueltaNueva } from '../dispatch/estado-de-busqueda';
 import { isUniqueViolation } from '../../common/pg-errors';
 import { contiene, patronDeBusqueda } from '../../common/buscar';
+import { deAPocos } from '../../common/de-a-pocos';
 import { RealtimeGateway, restan } from '../../realtime/realtime.gateway';
 import { PushService } from '../push/push.service';
 import { enmascarar } from './titulares.service';
+import { CARRERAS_PARA_RECORDAR, nombresUsados, recogidasUsadas, type NombreUsado, type RecogidaUsada } from './lo-de-siempre';
 import { FotosService } from './fotos.service';
 import { ubicarRecogida, type RecogidaUbicada } from './ubicar-recogida';
 import { DireccionesAprendidasService, claveDeDireccion } from './direcciones-aprendidas';
@@ -171,6 +173,9 @@ export interface TransitionOptions {
 export class RidesService {
   private readonly logger = new Logger(RidesService.name);
 
+  /** Los pedidos que se guardan a la vez: el resto de las conexiones queda para aceptar, ver el taxi y despachar. */
+  private readonly alCrear = deAPocos(6);
+
   /**
    * Mas alla de esto, la lectura del GPS no se cree. Paipa-Bogota son unos
    * 180 km, asi que un intermunicipal largo sigue cabiendo; lo que no cabe
@@ -261,8 +266,15 @@ export class RidesService {
    * simultáneas no obtienen el mismo número. La primera carrera de un año
    * crea la fila partiendo del último código ya usado ese año, por si hubiera
    * alguno: nunca se entrega un número menor.
+   *
+   * Por fuera de la transacción que guarda la carrera (31/12/2026): adentro,
+   * la fila del año quedaba bloqueada hasta el final y cada carrera nueva
+   * esperaba a que las de adelante terminaran de guardarse. En una hora pico
+   * pedir un taxi llegó a tardar diez segundos. A cambio, si una carrera no
+   * se alcanza a guardar, su número queda sin usar.
    */
-  private async siguienteCodigo(tx: Tx): Promise<string> {
+  private async siguienteCodigo(): Promise<string> {
+    const tx = this.db;
     const anio = sql`extract(year from now() at time zone 'America/Bogota')::int`;
     const siguiente = await tx.execute<{ year: number; last: number }>(sql`
       update ride_code_counters set last = last + 1
@@ -459,9 +471,9 @@ export class RidesService {
 
     const line = await this.lineaRegistrada(input.line);
 
-    const creadas = await this.db
+    const creadas = await this.alCrear(() => this.db
       .transaction(async (tx) => {
-        const customerId = await this.upsertCustomer(tx, input.customerPhone, input.customerName, input.consent);
+        const { id: customerId, nombre: nombreCliente } = await this.upsertCustomer(tx, input.customerPhone, input.customerName, input.consent);
 
         /*
          * Tope de taxis por teléfono.
@@ -500,13 +512,19 @@ export class RidesService {
           );
         }
 
+        // Todos de una vez y antes de guardar nada: pide otra conexión, y con
+        // la bitácora ya tomada las demás podrían estar todas esperándola.
+        const codigos: string[] = [];
+        for (let i = 0; i < cantidad; i++) codigos.push(await this.siguienteCodigo());
+
         const filas: (typeof rides.$inferSelect)[] = [];
-        for (const numero of numeros) {
+        const bitacora: AuditEntryInput[] = [];
+        for (const [i, numero] of numeros.entries()) {
           const rideId = uuidv7();
           // El móvil que escogió la oficina es para el primer taxi del pedido (27/12/2026).
           const movil = !reserva && numero === input.numeroEnPedido ? opciones.movil : undefined;
 
-          const code = await this.siguienteCodigo(tx);
+          const code = codigos[i]!;
 
           const [ride] = await tx
             .insert(rides)
@@ -518,6 +536,7 @@ export class RidesService {
               scheduledLeadMinutes: reserva?.anticipacionMin,
               version: 1,
               customerId,
+              nombreCliente,
               pickupText,
               pickupReference: input.pickup.reference,
               pickupLat: point.lat,
@@ -599,27 +618,26 @@ export class RidesService {
             }),
           );
 
-          await this.audit.record(
-            {
-              actorId: actor.id,
-              actorName: actor.name,
-              role: actor.role ?? actor.kind,
-              action: reserva ? 'Reservó carrera' : 'Creó carrera',
-              entity: 'rides',
-              entityId: code,
-              after: {
-                code,
-                status: reserva ? 'SCHEDULED' : 'PENDING',
-                ...(reserva ? { para: reserva.para.toISOString(), anticipacionMin: reserva.anticipacionMin } : {}),
-                ...(cantidad > 1 ? { pedido: `${numero - input.numeroEnPedido + 1} de ${cantidad}` } : {}),
-              },
-              ip: actor.ip,
+          bitacora.push({
+            actorId: actor.id,
+            actorName: actor.name,
+            role: actor.role ?? actor.kind,
+            action: reserva ? 'Reservó carrera' : 'Creó carrera',
+            entity: 'rides',
+            entityId: code,
+            after: {
+              code,
+              status: reserva ? 'SCHEDULED' : 'PENDING',
+              ...(reserva ? { para: reserva.para.toISOString(), anticipacionMin: reserva.anticipacionMin } : {}),
+              ...(cantidad > 1 ? { pedido: `${numero - input.numeroEnPedido + 1} de ${cantidad}` } : {}),
             },
-            tx as unknown as Database,
-          );
+            ip: actor.ip,
+          });
 
           filas.push(ride!);
         }
+        // De último: la bitácora la espera toda la API hasta que esto se guarde.
+        for (const entrada of bitacora) await this.audit.record(entrada, tx as unknown as Database);
         return filas;
       })
       .catch((error: unknown) => {
@@ -630,7 +648,7 @@ export class RidesService {
           );
         }
         throw error;
-      });
+      }));
 
     /*
      * Una línea por carrera con de dónde salió el punto. Es lo que permite
@@ -703,7 +721,7 @@ export class RidesService {
     phone: string,
     name?: string,
     consent?: { version: string; channel: string },
-  ): Promise<string> {
+  ): Promise<{ id: string; nombre: string | null }> {
     /*
      * Primero se asegura que la fila exista, y después se bloquea.
      *
@@ -748,7 +766,7 @@ export class RidesService {
     if (Object.keys(cambios).length > 0) {
       await tx.update(customers).set(cambios).where(eq(customers.id, cliente.id));
     }
-    return cliente.id;
+    return { id: cliente.id, nombre: name || cliente.name };
   }
 
   /* ---------------------------------------------------------- transición */
@@ -1120,7 +1138,8 @@ export class RidesService {
     return this.db
       .select({
         ride: opciones.rondasDelIntento ? CARRERA_CON_RONDAS_DEL_INTENTO : rides,
-        customerName: customers.name,
+        // El de esta carrera; en las que no dijeron ninguno, el del cliente (01/01/2027).
+        customerName: sql<string | null>`coalesce(${rides.nombreCliente}, ${customers.name})`,
         customerPhone: customers.phone,
         customerEsPrueba: customers.esPrueba,
         /*
@@ -1153,8 +1172,10 @@ export class RidesService {
     vehiclePlate?: string | null;
     vehicleInternalNumber?: string | null;
   }) {
+    // `customerName` ya lo trae: no va dos veces.
+    const { nombreCliente: _nombre, ...ride } = row.ride;
     return {
-      ...row.ride,
+      ...ride,
       customerName: row.customerName,
       customerPhone: row.customerPhone,
       customerEsPrueba: row.customerEsPrueba,
@@ -1326,7 +1347,9 @@ export class RidesService {
     nombre: string | null;
     /** La nota de la oficina sobre este cliente; nulo si no tiene. */
     nota: NotaDelCliente | null;
-    recogidas: { texto: string; referencia: string | null; punto: Point | null; veces: number }[];
+    /** A nombre de quiénes ha pedido, del más reciente al más viejo (01/01/2027). */
+    nombres: NombreUsado[];
+    recogidas: RecogidaUsada[];
     /** Cuántas carreras ha pedido y cuántas se cancelaron: una línea para la operadora. */
     carreras: number;
     canceladas: number;
@@ -1367,6 +1390,8 @@ export class RidesService {
     const [ultimas, [cuenta], activas, reservas] = await Promise.all([
       this.db
       .select({
+        nombre: rides.nombreCliente,
+        creada: rides.createdAt,
         texto: rides.pickupText,
         referencia: rides.pickupReference,
         lat: rides.pickupLat,
@@ -1376,7 +1401,7 @@ export class RidesService {
       .from(rides)
       .where(eq(rides.customerId, cliente.id))
       .orderBy(desc(rides.createdAt))
-      .limit(40),
+      .limit(CARRERAS_PARA_RECORDAR),
       this.db
         .select({
           carreras: sql<number>`count(*)::int`,
@@ -1406,28 +1431,14 @@ export class RidesService {
         .limit(MAX_CARRERAS_ACTIVAS),
     ]);
 
-    // La misma dirección escrita dos veces es una sola sugerencia.
-    const porTexto = new Map<string, { texto: string; referencia: string | null; punto: Point | null; veces: number }>();
-    for (const r of ultimas) {
-      const clave = normalizarParaBuscar(r.texto);
-      const vista = porTexto.get(clave);
-      if (vista) {
-        vista.veces += 1;
-        continue;
-      }
-      porTexto.set(clave, {
-        texto: r.texto,
-        referencia: r.referencia,
-        punto: r.origen !== 'sin_ubicar' && r.lat !== null && r.lng !== null ? { lat: r.lat, lng: r.lng } : null,
-        veces: 1,
-      });
-    }
+    const nombres = nombresUsados(ultimas, cliente.name);
 
     return {
       nombre: cliente.name,
+      nombres,
       nota: notaDe(cliente),
       reservas: reservas.map((r) => ({ ...r, para: (r.para ?? new Date()).toISOString() })),
-      recogidas: [...porTexto.values()].slice(0, 4),
+      recogidas: recogidasUsadas(ultimas),
       carreras: cuenta?.carreras ?? 0,
       canceladas: cuenta?.canceladas ?? 0,
       activas: activas.map((a) => ({ ...a, creada: a.creada.toISOString() })),
@@ -1516,7 +1527,7 @@ export class RidesService {
       const soloDigitos = q.replace(/\D/g, '');
       const busqueda = or(
         ilike(rides.code, patron),
-        contiene(customers.name, patron),
+        contiene(sql`coalesce(${rides.nombreCliente}, ${customers.name})`, patron),
         contiene(rides.pickupText, patron),
         contiene(drivers.name, patron),
         ilike(vehicles.plate, patron),

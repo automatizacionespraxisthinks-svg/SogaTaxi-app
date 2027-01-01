@@ -126,6 +126,13 @@ export const rides = pgTable(
     customerId: uuid('customer_id')
       .notNull()
       .references(() => customers.id),
+    /**
+     * A nombre de quién se pidió ESTA carrera (01/01/2027). De un mismo
+     * celular piden varias personas, y `customers.name` es solo el último:
+     * sin esto, la carrera de Marta pasaba a decir «Carlos» cuando Carlos
+     * pedía la suya. Nulo si no se dijo ninguno; ahí vale el del cliente.
+     */
+    nombreCliente: text('nombre_cliente'),
 
     pickupText: text('pickup_text').notNull(),
     pickupReference: text('pickup_reference'),

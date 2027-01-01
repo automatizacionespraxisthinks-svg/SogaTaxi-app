@@ -14,6 +14,9 @@ export function rutaDeLimite(request: { url: string; routeOptions?: { url?: stri
 /** El registro del cliente: crear cuentas en serie también se frena por IP. */
 const esRegistro = (url: string) => url.split('?')[0] === '/v1/cliente/registro';
 
+/** El acceso de los conductores, aparte del de la oficina: ver `topePorMinuto`. */
+const esAccesoDeConductor = (url: string) => url.split('?')[0] === '/v1/auth/driver';
+
 /** Rutas donde se prueba una credencial, y el registro del cliente. */
 export function esAcceso(url: string): boolean {
   const ruta = url.split('?')[0];
@@ -29,6 +32,38 @@ export function esAcceso(url: string): boolean {
 export const POSICIONES_POR_MINUTO = 120;
 export function esPosicion(url: string): boolean {
   return url.split('?')[0] === '/v1/driver/position';
+}
+
+/** El viaje compartido: se abre sin sesión y pregunta cada cinco segundos. */
+const esCompartido = (url: string) => url.startsWith('/v1/cliente/compartido/');
+
+/**
+ * Cuántas peticiones por minuto caben en cada cubo (31/12/2026).
+ *
+ * Los celulares de un mismo operador salen a internet por la misma dirección,
+ * así que lo que se cuenta por IP lo comparten muchas personas:
+ *
+ *  - **Acceso de la oficina** (contraseñas): 20. Es donde se prueban claves ajenas.
+ *  - **Acceso de los conductores**: 60. Con 20, al cambiar de turno o de
+ *    versión media flota del mismo operador se quedaba esperando. Lo que frena
+ *    a quien adivina son los fallos: ver `FALLOS_POR_RED` en `auth.controller`.
+ *  - **Registro del cliente**: 150. Con los mismos 20, el día que se anunciara
+ *    la aplicación solo entraban veinte personas por minuto. Ahí no hay clave
+ *    que adivinar; los registros en serie los frena el tope por hora.
+ *  - **Viaje compartido**: 1200, unas cien personas mirando a la vez.
+ *  - **Clave de API**: 600. Por la de n8n pasan todas las conversaciones de
+ *    WhatsApp, y cada pedido hace varias consultas.
+ *  - **Sesión de la oficina**: 600. En hora pico cada pestaña del panel gasta
+ *    unas cien, y las de un mismo navegador comparten la sesión: con dos o tres
+ *    abiertas, los 240 se llenaban y crear una carrera podía dar 429.
+ */
+export function topePorMinuto(ruta: string, clave: string): number {
+  if (esRegistro(ruta)) return 150;
+  if (esAccesoDeConductor(ruta)) return 60;
+  if (esAcceso(ruta)) return 20;
+  if (esPosicion(ruta)) return POSICIONES_POR_MINUTO;
+  if (esCompartido(ruta)) return 1200;
+  return clave.startsWith('k:') || clave.startsWith('s:') ? 600 : 240;
 }
 
 /** Un token de conductor de verdad es largo; algo más corto no merece cubo propio. */
@@ -70,7 +105,9 @@ export function claveDeLimite(peticion: {
   // Aparte (24/12/2026): muchos clientes registrándose desde la red de un
   // operador móvil no pueden dejar sin entrar a los conductores de esa red.
   if (esRegistro(peticion.url)) return `registro:${peticion.ip}`;
+  if (esAccesoDeConductor(peticion.url)) return `acceso-conductor:${peticion.ip}`;
   if (esAcceso(peticion.url)) return `acceso:${peticion.ip}`;
+  if (esCompartido(peticion.url)) return `compartido:${peticion.ip}`;
   if (peticion.apiKey) return `k:${sha256Hex(peticion.apiKey)}`;
   // Las posiciones cuentan aparte: no le quitan cupo a «Aceptar» ni a «Llegué».
   const cubo = esPosicion(peticion.url) ? 'pos:' : '';

@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { MapPin, Pencil } from 'lucide-react';
-import { MapaParaEscoger } from '../mapa/Mapa';
+import { MapaParaEscoger } from '../mapa/MapaAlVuelo';
 import type { EstadoDeRecogida } from '../piezas/estado';
 import { Cabecera, Falla } from '../piezas/piezas';
 

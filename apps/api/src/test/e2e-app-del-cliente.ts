@@ -315,23 +315,28 @@ async function main(): Promise<void> {
     assert(respuesta.status === 400 && !/curso|cupo|taxis/.test(String(respuesta.body.detail)), `a otro con su número no se le dice que ella tiene taxis (${respuesta.status})`, respuesta.body);
     const canal = (await db.query<{ c: string }>(`select consent_channel as c from customers where phone = $1`, [`+57${maria.celular}`])).rows[0]!.c;
     assert(canal === 'whatsapp', `la autorización que dio por WhatsApp no se reemplaza (${canal})`);
-    // Cuarenta taxis buscando a la vez por la aplicación: no entran más.
+    // Una hora pico de verdad (31/12/2026): con cuarenta buscando siguen entrando; con trescientos ya no.
     const uno40 = (await vivos(maria)).find((x) => x.etapa === 'buscando')!;
-    await db.query(
+    const avalancha = (desde: number, hasta: number) => db.query(
       `insert into rides select (jsonb_populate_record(r, jsonb_build_object('id', gen_random_uuid(), 'code', 'AVA-' || n, 'status', 'UNASSIGNED', 'allows_concurrent', true))).*
-         from rides r, generate_series(1, 40) n where r.id = $1`,
+         from rides r, generate_series(${desde}, ${hasta}) n where r.id = $1`,
       [uno40.id],
     );
+    await avalancha(1, 40);
     const otroMas = await registrar('Otro Vecino');
     clientes.push(otroMas);
-    const lleno40 = await pedir(otroMas);
-    assert(lleno40.status === 429, `con cuarenta buscando a la vez no entran más (${lleno40.status})`, lleno40.body);
+    const con40 = await pedir(otroMas);
+    assert(con40.status === 201, `con cuarenta buscando a la vez siguen entrando (${con40.status})`, con40.body);
+    for (const x of await vivos(otroMas)) if (x.etapa === 'buscando') await cancelar(otroMas, x.id);
+    await avalancha(41, 300);
+    const con300 = await pedir(otroMas);
+    assert(con300.status === 429, `con trescientos no entran más (${con300.status})`, con300.body);
     await db.query(`delete from rides where code like 'AVA-%'`);
     assert((await pedir(otroMas)).status === 201, 'y al bajar vuelven a entrar');
     for (const c of [maria, otroMas]) for (const x of await vivos(c)) if (x.etapa === 'buscando') await cancelar(c, x.id);
     // Registros en serie desde la misma red.
     const claves = await redis.keys('*registros-red*');
-    for (const k of claves) await redis.set(k, 200, 'KEEPTTL');
+    for (const k of claves) await redis.set(k, 2000, 'KEEPTTL');
     const serie = await llamar('/v1/cliente/registro', {}, { body: { nombre: 'Uno Más', celular: celularNuevo(), instalacion: randomUUID() } });
     assert(claves.length > 0 && serie.status === 429, `los registros en serie desde una red se frenan (${serie.status})`, serie.body);
     await quitarTopesPorRed(redis);
@@ -340,13 +345,13 @@ async function main(): Promise<void> {
     clientes.push(vecino);
     await pedir(vecino);
     const [taxis] = await redis.keys('*taxis-red*');
-    await redis.set(taxis!, 58, 'KEEPTTL');
+    await redis.set(taxis!, 198, 'KEEPTTL');
     const tercero = await registrar('Tercer Vecino');
     clientes.push(tercero);
     const antesDelTercero = (await redis.keys('*cliente:pedidos:*')).length;
     const cinco = await pedir(tercero, { cantidad: 5 });
     assert(cinco.status === 429, `muchos taxis desde una red se frenan (${cinco.status})`, cinco.body);
-    assert((await redis.get(taxis!)) === '58', 'y lo que se rechazó no le gasta el cupo a los demás', await redis.get(taxis!));
+    assert((await redis.get(taxis!)) === '198', 'y lo que se rechazó no le gasta el cupo a los demás', await redis.get(taxis!));
     const personales = await redis.keys('*cliente:pedidos:*');
     assert(personales.length === antesDelTercero, 'ni el suyo: podrá pedir cuando baje', { antesDelTercero, ahora: personales.length });
     await quitarTopesPorRed(redis);

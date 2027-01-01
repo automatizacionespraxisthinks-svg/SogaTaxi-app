@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizarDireccion, tieneNomenclatura } from './direcciones';
 import { pointSchema } from './geo';
 import { AJUSTES_TURNOS_DE_FABRICA, ajustesTurnosSchema } from './turnos';
 
@@ -22,6 +23,30 @@ export function normalizarParaBuscar(texto: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+}
+
+/**
+ * Para saber si dos direcciones escritas son el mismo lugar (01/01/2027):
+ * «cl 11 no 10 45» y «Calle 11 # 10-45» sí; con otro apartamento, no.
+ */
+export function claveDeLugar(texto: string): string {
+  /*
+   * Al crear la carrera, la API le antepone el sitio conocido que queda en ese
+   * punto: «Plaza de la Villa. Calle 11 # 10-45» es la misma «Calle 11 # 10-45»
+   * que escribe la operadora. Si lo de adelante es el pueblo, sí cuenta.
+   */
+  const partes = /^([^.#\d]+)\.\s+(\D.+)$/.exec(texto.trim());
+  const sitioDelante = partes && tieneNomenclatura(partes[2]!) && !OTRO_PUEBLO.test(normalizarParaBuscar(partes[1]!));
+  return normalizarParaBuscar(normalizarDireccion(sitioDelante ? partes[2]! : texto));
+}
+const OTRO_PUEBLO = /nobsa|nazareth?|firavitoba|tibasosa|corrales|mongui/;
+
+/**
+ * Un texto que no nombra un sitio: dos carreras con «Punto marcado en el mapa»
+ * pueden ser de puntos distintos. Recibe lo que da `claveDeLugar`.
+ */
+export function esPuntoSinNombre(clave: string): boolean {
+  return /^(punto (marcado )?en el mapa|ubicacion (compartida|enviada))/.test(clave);
 }
 
 // `tieneNomenclatura` vive en ./direcciones (30/11/2026), con la lectura de

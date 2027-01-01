@@ -255,7 +255,7 @@ async function main() {
     console.log('\n8. Límite propio de los accesos');
     {
       const respuestas = await Promise.all(
-        Array.from({ length: 25 }, (_, i) =>
+        Array.from({ length: 70 }, (_, i) =>
           call('/v1/auth/driver', {
             method: 'POST',
             headers: { 'x-api-key': `inventada-${i}-${Math.random()}` },
@@ -264,7 +264,7 @@ async function main() {
         ),
       );
       const frenadas = respuestas.filter((r) => r.status === 429).length;
-      assert(frenadas >= 5, `25 accesos seguidos, cada uno con una clave inventada: ${frenadas} frenados con 429`);
+      assert(frenadas >= 5, `70 accesos seguidos, cada uno con una clave inventada: ${frenadas} frenados con 429`);
     }
     void t102;
   } finally {
